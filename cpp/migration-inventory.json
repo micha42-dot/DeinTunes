@@ -1,0 +1,1569 @@
+{
+  "reference": "Python source snapshot; inventory is not a port-completion claim",
+  "module_count": 218,
+  "lines": 86478,
+  "modules_with_direct_qt_imports": 8,
+  "areas": {
+    "device": 35,
+    "itunesdb_shared": 18,
+    "itunesdb_parser": 19,
+    "itunesdb_writer": 16,
+    "artworkdb_shared": 7,
+    "artworkdb_parser": 10,
+    "artworkdb_writer": 7,
+    "sqlitedb_writer": 9,
+    "sync": 40,
+    "application": 30,
+    "podcasts": 14,
+    "infrastructure": 13
+  },
+  "modules": [
+    {
+      "path": "native/src/iopenpod/device/__init__.py",
+      "area": "device",
+      "lines": 158,
+      "sha256": "61ded29b8093dafaffbae7105136fe9e86efcbf32e4b4ce0f7d2fbf3a3615c11",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/artwork.py",
+      "area": "device",
+      "lines": 184,
+      "sha256": "0b64e08a995e5e0d92dbe179228a028eded4b04c8d5d75c6e308a73416091b42",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/artwork_presets.py",
+      "area": "device",
+      "lines": 119,
+      "sha256": "9f42625bc46ea8efc74aa44aa34383e879b08ff07511ba57e8b7d2e68236ae4d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/authority.py",
+      "area": "device",
+      "lines": 764,
+      "sha256": "b7c9381302078d93f1b77d905bcb5a62d8e59023fcf0d546f0302510930257f1",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/bootstrap.py",
+      "area": "device",
+      "lines": 210,
+      "sha256": "308a784b5d0fe7df72131ad00384c2453c013072672f581e34a44edb702bad52",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/capabilities.py",
+      "area": "device",
+      "lines": 737,
+      "sha256": "fb9f8bb78c6e9e9e1d533a4dc4333c044eacc9730692e16c3fa4b03ac4ac3494",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/checksum.py",
+      "area": "device",
+      "lines": 41,
+      "sha256": "97c6a3e05872fec133389bc4c9900f84388642edb99b9b223307227d1ce9cbec",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/diagnostic_log.py",
+      "area": "device",
+      "lines": 180,
+      "sha256": "71fc945bfd12cdc4bbbc343582e37b1d8d4bef75fdc6b16df7ce7fe0fca7e8cd",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/dump.py",
+      "area": "device",
+      "lines": 496,
+      "sha256": "44179a3afd2dd83cebd6dd434b4b430c0336890a91aab22b628679ae98407dd8",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/durability.py",
+      "area": "device",
+      "lines": 431,
+      "sha256": "c5c0d920ed011fdc30a7b19f570897a7ff1f4739d32509f57b32d8b946057994",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/eject.py",
+      "area": "device",
+      "lines": 1153,
+      "sha256": "9b3f35297a5348128c3fb036039f60c5ae8f8ad37611031dd8dfaba1d25a9f53",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/filesystem.py",
+      "area": "device",
+      "lines": 181,
+      "sha256": "63949999f63315fcdcd60936c383b1884c5773b83e5179c8d9f6f1b21796dffc",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/filesystem_profile.py",
+      "area": "device",
+      "lines": 633,
+      "sha256": "e6fc49110616851f2eccfcb0ccab50a30752a4541c8150cf0fc5f55fea944129",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/images.py",
+      "area": "device",
+      "lines": 409,
+      "sha256": "61ee2624d00dda22d245137ab2e9b3f6e9a35b39c11f8a77c2029b6117a67a70",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/info.py",
+      "area": "device",
+      "lines": 2752,
+      "sha256": "7757801af3fb0292aa1b8cf21be73fe46e5416cbcdc87fd30ca93e9e61d971a9",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/linux_identity.py",
+      "area": "device",
+      "lines": 557,
+      "sha256": "6ec4244fa7ee4b2cd1f9067ad773aadde1b9efb2458fe9f9f4d35a3a65606192",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/linux_integration.py",
+      "area": "device",
+      "lines": 370,
+      "sha256": "9183ca1519cc04b1d31a4124c32cf706c890f5cb999902c2605a7923df8d7a5a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/lookup.py",
+      "area": "device",
+      "lines": 204,
+      "sha256": "f5a4ec8611129f324d09999c4a8700880daf942002582ad4de31d4f936dfd948",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/metadata_write.py",
+      "area": "device",
+      "lines": 201,
+      "sha256": "8b454f699b6561cb00e0e78eb0fdf80bce3c860653471455d85930d9675a3075",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/models.py",
+      "area": "device",
+      "lines": 715,
+      "sha256": "8d37109a99c33e53964fd7acdb1616f7b5b95edd1d5dddf04adcddceb6a99388",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/path_safety.py",
+      "area": "device",
+      "lines": 140,
+      "sha256": "dc808f1a93b9f5d25863128dbfa9a7803bbd46600b4564ced1abb570848fa26c",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/recovery.py",
+      "area": "device",
+      "lines": 147,
+      "sha256": "fa099a5f15fb3e4aa63aff637356f62f9ed627e55e98b5173ff82f05fd946256",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/scanner.py",
+      "area": "device",
+      "lines": 2653,
+      "sha256": "0693813b5a077ed8fae562c82a035d1d251a374c9f0a0946b356776cd679ef78",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/storage_safety.py",
+      "area": "device",
+      "lines": 104,
+      "sha256": "fdde8e29fe4f32292cabaf86ccff3fd3b7fe3e7b686c502f07ce2d766189df95",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/sysinfo.py",
+      "area": "device",
+      "lines": 528,
+      "sha256": "45c8eea4b6ee2b0ae7c32188424a7693b70c49cc444f876820a51d2c2ef45db3",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/usb_backend.py",
+      "area": "device",
+      "lines": 132,
+      "sha256": "51a13469b2f19dacdbf3673fb28add1de4ad850b7c41923f693f3485da1076ee",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/virtual.py",
+      "area": "device",
+      "lines": 490,
+      "sha256": "2d6d42b3589dce1b88b467620b79d6a23bd7b63bc10055042995c56d50d6a32f",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/virtual_identity.py",
+      "area": "device",
+      "lines": 50,
+      "sha256": "3895abde4e96bf83153bd0fafd91656842f40ef0b26de7548629d21cdfa1b25f",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/vpd_iokit.py",
+      "area": "device",
+      "lines": 617,
+      "sha256": "615fcd3b3eda31b87f3fc490343a5dd07e47f7d5e3ed7fd95ef98d3ce37bc5bf",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/vpd_libusb.py",
+      "area": "device",
+      "lines": 1464,
+      "sha256": "2c065023d6f34bbde4d820afce4c3a9e4f4a30868de59eac4b27f95b2af567fb",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/vpd_linux.py",
+      "area": "device",
+      "lines": 256,
+      "sha256": "92b2e1504594f7df51d904c1b73e72e462239053ad1f7639add5b7498d42a9cb",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/vpd_usb_control.py",
+      "area": "device",
+      "lines": 211,
+      "sha256": "40bfde557aed52f4648a954d5ef6ae7a1db1618c2948be62e182fff0afef89ac",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/vpd_windows.py",
+      "area": "device",
+      "lines": 311,
+      "sha256": "dcf69a4892c2e6f3a462142c0173b7b7caeed40883a04b12dec5da54dbd4bdb1",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/write_guard.py",
+      "area": "device",
+      "lines": 563,
+      "sha256": "e22f5a0075e277023073959e31d6d37b34e61f13d4adeb9d343b8563bf736be3",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/device/write_readiness.py",
+      "area": "device",
+      "lines": 208,
+      "sha256": "b67d03792358ee74fad646813bebc8db58549b7c8a5c18562b9b3eb6d371da68",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/__init__.py",
+      "area": "itunesdb_shared",
+      "lines": 32,
+      "sha256": "8c43aff9e5fd86fab8f6bf7a19ad3a8032f9f2022d9396fbb13a4c693a38c788",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/album_identity.py",
+      "area": "itunesdb_shared",
+      "lines": 93,
+      "sha256": "8f8c140e80681bc1d29145601efb882606554990ad932bcd8c472b7af04b1888",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/constants.py",
+      "area": "itunesdb_shared",
+      "lines": 393,
+      "sha256": "710e24e82b0d68ba9d6c04a6d9d5a4cef189e0d8be0bd808ea2b4559a3b20760",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/device_time.py",
+      "area": "itunesdb_shared",
+      "lines": 250,
+      "sha256": "7f2c15ff73e029d081a44df43d047b05dbfa051236fb6013bdda40e85af1cdfc",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/extraction.py",
+      "area": "itunesdb_shared",
+      "lines": 173,
+      "sha256": "6e5f2d87b04127fe0ae93ca9d666b4e0b9bf055f88f3c858996e9bd6811c66f6",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/field_base.py",
+      "area": "itunesdb_shared",
+      "lines": 478,
+      "sha256": "066a3c092dd50a31af09717aac777d38f3c9f500f15a4f6ca9304ec652b4b0f1",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/mhbd_defs.py",
+      "area": "itunesdb_shared",
+      "lines": 57,
+      "sha256": "e9e9bfb6374877d3ca4d9fd780ed0d59cbe08c7d89730edf35deb81ac36d8e54",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/mhia_defs.py",
+      "area": "itunesdb_shared",
+      "lines": 39,
+      "sha256": "96b77361d0be1e03ac1cbc87b310fc638db2431c197f457d083cd17968a3d485",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/mhii_defs.py",
+      "area": "itunesdb_shared",
+      "lines": 18,
+      "sha256": "780e934b63c57ae94b6e17c200119a75fc9c56dc69010aa38445561f0f58701e",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/mhip_defs.py",
+      "area": "itunesdb_shared",
+      "lines": 33,
+      "sha256": "371e8b88c4c982f571cd76d4d24fb521b697d8b518f25ab71267a74a7c843c4d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/mhit_defs.py",
+      "area": "itunesdb_shared",
+      "lines": 237,
+      "sha256": "088c76d63e501e76841e2b7e97d8ff988e7b201f8dca34f05e3c6c1a3581afc0",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/mhod_defs.py",
+      "area": "itunesdb_shared",
+      "lines": 811,
+      "sha256": "a3df6c106d0b191476f1bb34e4f8b27e94546a7f9a5d0ea76bbceea3f977610c",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/mhsd_defs.py",
+      "area": "itunesdb_shared",
+      "lines": 15,
+      "sha256": "af1a2ebe7459eb4fa791e94ca697065a79a88aee42e49cd428e33ee901313edb",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/mhyp_defs.py",
+      "area": "itunesdb_shared",
+      "lines": 58,
+      "sha256": "1a1f37894b79211d6e0e8e6f490c3a63b9d537a8ec5c89f2a18cf6a8cf6dc1ec",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/playlist_hierarchy.py",
+      "area": "itunesdb_shared",
+      "lines": 285,
+      "sha256": "78ffdec60abeca80c4b66f6db67b5e9d37139f286ba020d64f27179c8f13f0f8",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/playlist_kinds.py",
+      "area": "itunesdb_shared",
+      "lines": 41,
+      "sha256": "30d585b9ee5a18c16c32ceb13715a712c6530abccbf368ca387e0ff5df5abad6",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/playlist_lifecycle.py",
+      "area": "itunesdb_shared",
+      "lines": 55,
+      "sha256": "72af86e97b102d16c56941c2dd007256b7ca206c941d09dca5458abd9e09210a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_shared/playlist_properties.py",
+      "area": "itunesdb_shared",
+      "lines": 193,
+      "sha256": "2cd7d5ac8cf658fc2df9b0adf97dbfaeb52ec797f18b819042f127618ca904b4",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/__init__.py",
+      "area": "itunesdb_parser",
+      "lines": 22,
+      "sha256": "04b0abfa32f6c59041f76310fc7fe0b52e3e3022241a002592f551a846e91bc0",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/_parsing.py",
+      "area": "itunesdb_parser",
+      "lines": 120,
+      "sha256": "87a6cdecbfca459a87b9fb57373a1e8e7f08f0671f7566d8ed9886b8a9f48e0b",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/artwork_links.py",
+      "area": "itunesdb_parser",
+      "lines": 108,
+      "sha256": "a2cbca7d6ac577984ea7ba9ff62696a79468e03c52a8bce3caa235625afaa9e4",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/byte_walk.py",
+      "area": "itunesdb_parser",
+      "lines": 586,
+      "sha256": "1cb9a47bd4a90a8d322fa5d0e332b44dabcc6f7eda46b3b5d45392a1da516768",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/chunk_parser.py",
+      "area": "itunesdb_parser",
+      "lines": 203,
+      "sha256": "3d97f094cf59831c2be44776704adcc126c98bafbe2f509565be7e853ed3bd13",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/exceptions.py",
+      "area": "itunesdb_parser",
+      "lines": 59,
+      "sha256": "cf4b0cbdbf106cdb7646d4c3fe1a803af5c39f54721613c9db7b2a8b97f6cdb1",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/forensics.py",
+      "area": "itunesdb_parser",
+      "lines": 851,
+      "sha256": "a3ff526f2141e15dc8f2868eeb1405c711e5879311055ef4c307e2641de7da01",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/ipod_library.py",
+      "area": "itunesdb_parser",
+      "lines": 174,
+      "sha256": "c84d6584325020c7cda02d61a836d8a87aadb333203b49e426cfcab42c2c97d9",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/mhbd_parser.py",
+      "area": "itunesdb_parser",
+      "lines": 43,
+      "sha256": "1cdf84adc3baf5ed700377cb67eb1c1d6fc3e74a243cc8210a600d060f896153",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/mhia_parser.py",
+      "area": "itunesdb_parser",
+      "lines": 31,
+      "sha256": "2d450d7c9f3c852ec5171c0d695fbb696eee05ad37a8bb3e095503e9e7805e34",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/mhii_parser.py",
+      "area": "itunesdb_parser",
+      "lines": 34,
+      "sha256": "d84443e0eae8d3cf2f74b73089424f28392a52268751e29afcb0c27ac13d3ba7",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/mhip_parser.py",
+      "area": "itunesdb_parser",
+      "lines": 31,
+      "sha256": "512bc3f8f81c3b7e63a1fa89497534cc4e75e73d2c2e7ee5bd76923122e63de0",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/mhit_parser.py",
+      "area": "itunesdb_parser",
+      "lines": 34,
+      "sha256": "8a733a52fbcd658d89bbaf187748aefe554fa8f38b786924674e52e780477018",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/mhod_parser.py",
+      "area": "itunesdb_parser",
+      "lines": 674,
+      "sha256": "e32a1be1f1b91488382c125637d06cbc95ad30456aff4b258060f39833e8ee7d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/mhsd_parser.py",
+      "area": "itunesdb_parser",
+      "lines": 48,
+      "sha256": "afeb9c299c763f29bb8021fe87613ea01cce2490b911047cae0aee66eb51a09f",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/mhyp_parser.py",
+      "area": "itunesdb_parser",
+      "lines": 50,
+      "sha256": "7826da5dadb27ca625328651cab9f52d92f636d9e3a88a65675b4609991207ec",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/otg.py",
+      "area": "itunesdb_parser",
+      "lines": 187,
+      "sha256": "88e74caa1c1cec177f4ecca1a65faa9d3d4f93423f962bffddd430ae826b6121",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/parser.py",
+      "area": "itunesdb_parser",
+      "lines": 140,
+      "sha256": "a296837e27ac862aee3a6024be3ec9f66d7f1d6c87df9f2389b2b80eace242f0",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_parser/playcounts.py",
+      "area": "itunesdb_parser",
+      "lines": 281,
+      "sha256": "2f3cc1e805dd964896c60c8354e504f7424847215d63c0eee3008b40039c0c15",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/__init__.py",
+      "area": "itunesdb_writer",
+      "lines": 146,
+      "sha256": "673156b7eacc03462d0e1b4f5b5f9af302befa621ae867bd3072a351e9845c19",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/hash58.py",
+      "area": "itunesdb_writer",
+      "lines": 279,
+      "sha256": "64902247243eb316b6bf0134de2c80ce43832e3435557afc15a3cbcfe55636ef",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/hash72.py",
+      "area": "itunesdb_writer",
+      "lines": 496,
+      "sha256": "3aac1b5e931bb926366982c8b35f2332933645171d98f6be163e233e8cd2fd4e",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/hashab.py",
+      "area": "itunesdb_writer",
+      "lines": 290,
+      "sha256": "05e77c456f2adf6874e5a6fe00a7fb0eefb0f0cea1ec99c78abc4b32b49093aa",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhbd_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 1588,
+      "sha256": "ad43c99cc6870c77961cc53f384c0a49f89bd04407250c36f86e36d876e9e0da",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhip_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 150,
+      "sha256": "a07da139bb1910c841eb836927db036e32d2c7c756fae61308e5c484e3b72127",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhit_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 511,
+      "sha256": "5df546125da29d981068c3df5b3754b85bf355725c3db4086485c473b55432e7",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhla_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 211,
+      "sha256": "51df3c4200582b285c68580dc094aba37bf57160f81e29ac52737ecf3ef9cfa4",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhli_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 141,
+      "sha256": "0ffca0554da40c1b53240b113aa75ddc7499d3c0fd721f828f2a79b52f961f78",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhlp_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 261,
+      "sha256": "c0670d7268a4157a4c6f6b78304b76c6e38147375e8f9f5a0836934e803718ba",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhlt_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 52,
+      "sha256": "3799c2881905d37d51f9937cc974721c3356d7dcf7ac0b7de29e6358cafacb57",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhod52_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 344,
+      "sha256": "19eb9521d28ad7cb80a683e06367c0410a0c1f0478bd63b75496bea7b02ec71e",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhod_spl_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 448,
+      "sha256": "b732af054039d4dd4ceab9854094f0f596abf582090ae20d532e7de8d7b25e89",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhod_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 589,
+      "sha256": "7f7d5aec0329149f525fc0750ff30aac2320895a1a207775da7b97702b7ca22e",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhsd_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 98,
+      "sha256": "ce3f643cfbd58bcae5915b3377730495fb132ff11a982b78641283e34c83c51d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/itunesdb_writer/mhyp_writer.py",
+      "area": "itunesdb_writer",
+      "lines": 641,
+      "sha256": "b055e2f3ce558bdbf4fa398e8a1e1bd874d6eeee74bb27a88487507198957a8d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_shared/__init__.py",
+      "area": "artworkdb_shared",
+      "lines": 2,
+      "sha256": "7ad4da19f715dc37cf14b96fe6791c7029901a4b3bbdc121c5de00e0bdd23d67",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_shared/binary.py",
+      "area": "artworkdb_shared",
+      "lines": 66,
+      "sha256": "fc6008c6da656fc615a7a1c4e5b263d411901b814957f87574107b320515c92e",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_shared/constants.py",
+      "area": "artworkdb_shared",
+      "lines": 72,
+      "sha256": "2aaa00dff638d991df3ff760793f2e897879fa8604b31cd3057aa1a879cba4e9",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_shared/ithmb_paths.py",
+      "area": "artworkdb_shared",
+      "lines": 27,
+      "sha256": "b702dc2c0e96c92d21c11640152995427baa4e03b634b7e22b836eb6699acb58",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_shared/mhlf.py",
+      "area": "artworkdb_shared",
+      "lines": 47,
+      "sha256": "643e712a228e8ae708d943d3d3ff2d50c22431b2a394ef3988a20b2459c5b164",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_shared/mhni.py",
+      "area": "artworkdb_shared",
+      "lines": 184,
+      "sha256": "e35b7c6e44ff28762a850521820d115b12325a0c77a7a7f79fed8dff9016523a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_shared/mhod.py",
+      "area": "artworkdb_shared",
+      "lines": 72,
+      "sha256": "c3dd402685bcffdbe9f89cd41369cdedaf2276e9eccfcf16254f4c907f29ae2b",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/__init__.py",
+      "area": "artworkdb_parser",
+      "lines": 3,
+      "sha256": "143a1da878c97962e6ebfa33b59b0cd3a6b244da6cc4234e0755c244b837effc",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/chunk_parser.py",
+      "area": "artworkdb_parser",
+      "lines": 66,
+      "sha256": "4921186512bbe9dc0132fe2df0d7aaa1bfc8a2e73e9385e02adb691a9cf7968e",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/constants.py",
+      "area": "artworkdb_parser",
+      "lines": 11,
+      "sha256": "08b0e301178d882574785e0a461617843508c419da2cb54ddc32ddcc2016d1c8",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/mhfd_parser.py",
+      "area": "artworkdb_parser",
+      "lines": 61,
+      "sha256": "2396e096a663128ebb95179c9deac47a3f48c85b2975d2d74b2c3ee26a48945a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/mhii_parser.py",
+      "area": "artworkdb_parser",
+      "lines": 60,
+      "sha256": "95e5254c0803294dd0a414892ffa995c8684d251905685970d4247c949a3510d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/mhli_parser.py",
+      "area": "artworkdb_parser",
+      "lines": 16,
+      "sha256": "40e5af57e263ba173e22656951a439955a1ac62529c9cdd86aabd3190eb867a9",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/mhni_parser.py",
+      "area": "artworkdb_parser",
+      "lines": 47,
+      "sha256": "bebf52b816d9237bbd161bd13ce2eb33b1a73594c550a415d1d57902bb1cbebb",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/mhod_parser.py",
+      "area": "artworkdb_parser",
+      "lines": 59,
+      "sha256": "0265aafa3b599f81aab40a2117644a6096de7cec78ea41b374762812df8e47cb",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/mhsd_parser.py",
+      "area": "artworkdb_parser",
+      "lines": 16,
+      "sha256": "4abcc8686a9ac04cdecb068d7e0c18c4f78413e60a3e294f38d30cd7bc50d9c7",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_parser/parser.py",
+      "area": "artworkdb_parser",
+      "lines": 15,
+      "sha256": "326463e5370efc892974eafd3b75df6b0ea5612909dfbfe6f00481ddcfa40276",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_writer/__init__.py",
+      "area": "artworkdb_writer",
+      "lines": 64,
+      "sha256": "2e076fb56e2ceca8e3f7c9f437f9c0c0fca6c5b6902d1730bd2e6e8fa7128b1a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_writer/art_extractor.py",
+      "area": "artworkdb_writer",
+      "lines": 319,
+      "sha256": "a54e995785d6f45367b31f0b1128a6c9369f86a67a662499874e09b0b6175a2a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_writer/artwork_types.py",
+      "area": "artworkdb_writer",
+      "lines": 115,
+      "sha256": "25bdf41961a5ddf3221f5605f87e9df09c67364b7167edb551da86d5c876fd37",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_writer/artwork_writer.py",
+      "area": "artworkdb_writer",
+      "lines": 1482,
+      "sha256": "79ff17d55ab7ee6f3a000549a203595b7e57cb0513c2dfe81d4bed3792524b0d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_writer/artworkdb_chunks.py",
+      "area": "artworkdb_writer",
+      "lines": 475,
+      "sha256": "cc80bf992bf223bbdb6dc84cc81eeaa00e30ef9acb73111512678802d2705a0a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_writer/ithmb_codecs.py",
+      "area": "artworkdb_writer",
+      "lines": 723,
+      "sha256": "19eb9cf57aae858cd6cf46c07ab6e90f7ac30371feadf124a0fcc90798199043",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/artworkdb_writer/rgb565.py",
+      "area": "artworkdb_writer",
+      "lines": 227,
+      "sha256": "26701055e38c42715c58a638d7755033b951b5edd53b77e0630a514f120839dd",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sqlitedb_writer/__init__.py",
+      "area": "sqlitedb_writer",
+      "lines": 21,
+      "sha256": "b1e4ae8dc1a38738f8ab18989768cc45288e1bb6571d11c6a7e9d521be1ba2a2",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sqlitedb_writer/_helpers.py",
+      "area": "sqlitedb_writer",
+      "lines": 62,
+      "sha256": "ac2e486202faff0cb1605a484362285e115ab34271a4ed1fd248faaddc9d4eba",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sqlitedb_writer/cbk_writer.py",
+      "area": "sqlitedb_writer",
+      "lines": 183,
+      "sha256": "8dc8e32bb265a1e6695eafd4a966077925610bf43a52045d09630d699ca688be",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sqlitedb_writer/dynamic_writer.py",
+      "area": "sqlitedb_writer",
+      "lines": 123,
+      "sha256": "c6d74134e31fee76dcab94208d51d5ab7844011aa633913280239e4ff47aab7a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sqlitedb_writer/extras_writer.py",
+      "area": "sqlitedb_writer",
+      "lines": 84,
+      "sha256": "a92507576a5d2c53cba9bb7268803bcea6661d5e3e4d93dd409a3e6c5adf4572",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sqlitedb_writer/genius_writer.py",
+      "area": "sqlitedb_writer",
+      "lines": 56,
+      "sha256": "79272971da5b3cec08cd9ab33a44cfac8e8aca268366e5da2324aee6119f11f5",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sqlitedb_writer/library_writer.py",
+      "area": "sqlitedb_writer",
+      "lines": 1187,
+      "sha256": "857f2389203f1193f34896185ebb47c1959cd427e2bd2ff87d8a2520271073ed",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sqlitedb_writer/locations_writer.py",
+      "area": "sqlitedb_writer",
+      "lines": 145,
+      "sha256": "559d8875dce92c205d08e6d4b4ed8ff647b9df751f05bdff7f2eee4ffc2e281a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sqlitedb_writer/sqlite_writer.py",
+      "area": "sqlitedb_writer",
+      "lines": 310,
+      "sha256": "a481dfa298170a711284592598284e67c7d2d4fa710a33d50af507d8de5d8d2b",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/__init__.py",
+      "area": "sync",
+      "lines": 289,
+      "sha256": "23792b4a2947562b19ed65738c3d4a455df2036c362b5a1b8bdb42f0380c05d0",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/_db_io.py",
+      "area": "sync",
+      "lines": 580,
+      "sha256": "11e2f21e481215d06d607cf4c2b40a716516e953b4b80f481de13493d6e45f8d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/_formats.py",
+      "area": "sync",
+      "lines": 79,
+      "sha256": "657ead7247551da50d2a48a698943e67f35326a9413b9fecfb4821e4198e00e8",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/_playlist_builder.py",
+      "area": "sync",
+      "lines": 673,
+      "sha256": "40ccf584af51c240a2256f25ddca09bfc140a67744f13dc31d683de3f0047585",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/_track_conversion.py",
+      "area": "sync",
+      "lines": 462,
+      "sha256": "4daf4f5ac509dd962ddd5348cd16b2a75834b23323a7cce5ee68a53375105abd",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/album_chapters.py",
+      "area": "sync",
+      "lines": 1185,
+      "sha256": "d8b337223bda46ccc0fbc9e376183152bff4e2f7e8f701a07fff0e06902fdfea",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/audio_fingerprint.py",
+      "area": "sync",
+      "lines": 517,
+      "sha256": "999cfcf1158748ddc8bb9bfc42cc523634f160d1b9b087d73443d072f9d1af29",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/backup_manager.py",
+      "area": "sync",
+      "lines": 3768,
+      "sha256": "52c89effa2c02189794784d26ac601e9a417cf742e9c1fa92aa5678c7d9b17e4",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/capability_filter.py",
+      "area": "sync",
+      "lines": 61,
+      "sha256": "aa053de61af9114a38eb9d5b43c54e63f14e7e2dce08f11053a769b41fd7801c",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/contracts.py",
+      "area": "sync",
+      "lines": 591,
+      "sha256": "dd2bed02e04504546470347f209926554ecffc3bc9b5c22dd3b499fbfb68680c",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/core/__init__.py",
+      "area": "sync",
+      "lines": 27,
+      "sha256": "1e2f56a77595a01185d9a51aea3e3b6646b7f40ca5909ff9d7d49565229ade00",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/core/context.py",
+      "area": "sync",
+      "lines": 115,
+      "sha256": "26cdc0efad957971ee64b9dcfdaf29b8ee87780a515c4251fa72da9f115252c2",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/core/engine.py",
+      "area": "sync",
+      "lines": 274,
+      "sha256": "636e557eba3485b8f826352b8ebf00fab8ec016bc9c7329919e2446df99f4dd5",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/core/models.py",
+      "area": "sync",
+      "lines": 132,
+      "sha256": "c5dd62e9e238ba9fad76a4cd16c743ffc33cc79e468a5ace70fabcadb0e9565b",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/database_commit.py",
+      "area": "sync",
+      "lines": 251,
+      "sha256": "9d9a49a0627e7c8bdc293daabfb945f86339e78dc3ac21be90af2bb47f18efed",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/dependency_manager.py",
+      "area": "sync",
+      "lines": 352,
+      "sha256": "ffa2eca53942bc6833a63fd21d12e08a61c1d0d8c6ce736c7722e14a12af0efd",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/existing_track_matcher.py",
+      "area": "sync",
+      "lines": 268,
+      "sha256": "0de0d40a503e0aea5de1574f9bccb180afc6838550ef528187d6393320cf9209",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/fingerprint_diff_engine.py",
+      "area": "sync",
+      "lines": 2131,
+      "sha256": "54a4d4947fe12b4a701f5e92a0824a9d13498639be6ce463d90b8f6968ecfd9b",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/integrity.py",
+      "area": "sync",
+      "lines": 333,
+      "sha256": "57f0f61d8e22ee126714ea527664699970244448b2f9ef0c66d6fb79c0b3ece0",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/ipod_track_paths.py",
+      "area": "sync",
+      "lines": 272,
+      "sha256": "f84e2aa299cf93be6383e030376cb34ee4f055960fe6c01f99db80c4177bd4f2",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/itunes_prefs.py",
+      "area": "sync",
+      "lines": 666,
+      "sha256": "bb0c55955bdd00cbed92f2af4908ab645ed5e18ee61755a051a34a5c8c274a6a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/mapping.py",
+      "area": "sync",
+      "lines": 604,
+      "sha256": "dccfa220f120da49ff083fd113159aa539e9fc33213d34be67830aff96a601cc",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/path_identity.py",
+      "area": "sync",
+      "lines": 34,
+      "sha256": "7bee3bc3c480b3dbb33d8a3983b69af580a6db7ca8c752387afbd0e15f431f7b",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/pc_library.py",
+      "area": "sync",
+      "lines": 1782,
+      "sha256": "947752a505ea33a7af68a3bee4b06491deea388b6fab59010e2f53cfb9b2e30a",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/photos.py",
+      "area": "sync",
+      "lines": 2706,
+      "sha256": "3c393ecd586ecc06f164ddc33d5c8224e3accc48ad5dc9c5e42571a84514364d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/plan_validator.py",
+      "area": "sync",
+      "lines": 595,
+      "sha256": "ae4d0ccdef370ba34d56ee18fc8ef276b1fcb214242529f5c63d74f466af3df4",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/planning_stages.py",
+      "area": "sync",
+      "lines": 229,
+      "sha256": "00f1de53646328599e6a6c22699bad89bf3ee296ffabfe7577964c7d69fa0fd1",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/playlist_parser.py",
+      "area": "sync",
+      "lines": 355,
+      "sha256": "6e9e1e0b8cd964f225a9c27500d7d458cb813bf0a71946f472008ed399db6922",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/quick_writes.py",
+      "area": "sync",
+      "lines": 384,
+      "sha256": "9a020aca63aedcd8ea7c219350edf96684428f61374685520dca6e3c896f8277",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/review_selection.py",
+      "area": "sync",
+      "lines": 257,
+      "sha256": "079defb9c1cbc900bf1a635046f40884bee035519ab304d036a8b9e6221a3106",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/rockbox_metadata.py",
+      "area": "sync",
+      "lines": 1341,
+      "sha256": "f394c9443e8b886c67b5cafa2939ec16397af88dc46354db138d4e9e5ed02c77",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/source_identity.py",
+      "area": "sync",
+      "lines": 255,
+      "sha256": "0ab00bc04a4b5a6a58426afb0580a9e529afa25412732a94e584b32c7449299f",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/spl_evaluator.py",
+      "area": "sync",
+      "lines": 569,
+      "sha256": "45fab9005b164f1f365096d256e66d398a78a82321b04e8fcee2839421ced19d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/sync_executor.py",
+      "area": "sync",
+      "lines": 4311,
+      "sha256": "4867361402ee44cb50f880dc486119942e9f212412050418630e14f184a07039",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/sync_playlist_files.py",
+      "area": "sync",
+      "lines": 191,
+      "sha256": "f48b7cd3bfe3b15243549e91d100bb8e34592076b0710b1c39f9cb9f53941a8e",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/sync_playlist_planner.py",
+      "area": "sync",
+      "lines": 204,
+      "sha256": "ad734b695bd3dc4c7c6e5da3a68d25c16fa9da0b411e02c851462035870668d9",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/track_identity.py",
+      "area": "sync",
+      "lines": 194,
+      "sha256": "c867ef99cc6c09a3085792401cc6b8383cbe647f7799c4f34493c5bb0101d464",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/transcode_cache.py",
+      "area": "sync",
+      "lines": 829,
+      "sha256": "bcb7215e3fc7bd2d77b7a150e3331d27de0f7206ba679e72499d3990f9899b72",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/transcoder.py",
+      "area": "sync",
+      "lines": 2292,
+      "sha256": "73339b97f7b5ce2e2fc358693349ea88c29b7c7343281f3beb7da4b4fb36b14c",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/sync/unknown_metadata.py",
+      "area": "sync",
+      "lines": 307,
+      "sha256": "d99ea6de76c7eb384a42b222ac0313920dc46e0dc43d70cb4f84c1a222820dc4",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/__init__.py",
+      "area": "application",
+      "lines": 232,
+      "sha256": "982d8c42197fcffd625c09921dd7892ac2adbee2c15f26bfc0db5958971aee30",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/bootstrap.py",
+      "area": "application",
+      "lines": 249,
+      "sha256": "9e144c31fbdae5d3e45e0a9711959cc193130d5d82878256c12c8367fbbd7afa",
+      "direct_qt_imports": [
+        "PyQt6.QtCore",
+        "PyQt6.QtGui",
+        "PyQt6.QtWidgets"
+      ]
+    },
+    {
+      "path": "native/src/iopenpod/application/bundle_check.py",
+      "area": "application",
+      "lines": 211,
+      "sha256": "8bacb51f2986dae6d2995658e8e8bdbc08c962ae65ca9a1b843618b3775b880a",
+      "direct_qt_imports": [
+        "PyQt6",
+        "PyQt6.QtCore",
+        "PyQt6.QtMultimedia",
+        "PyQt6.QtTest"
+      ]
+    },
+    {
+      "path": "native/src/iopenpod/application/context.py",
+      "area": "application",
+      "lines": 220,
+      "sha256": "56d98dcdbcc99a16d2c3e1fd14707d1bb1f8dc10481b9417760d2b6d48a32003",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/controllers.py",
+      "area": "application",
+      "lines": 319,
+      "sha256": "182f0f903d284708f4f0718e5914c95c5f68db99c6c297bf794f4df9cebbd51b",
+      "direct_qt_imports": [
+        "PyQt6.QtCore"
+      ]
+    },
+    {
+      "path": "native/src/iopenpod/application/database_storage.py",
+      "area": "application",
+      "lines": 853,
+      "sha256": "664950c46da6ec440251a7c299a50e5113cc65b2acb58ed95b7c19e5825b6493",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/device_access.py",
+      "area": "application",
+      "lines": 88,
+      "sha256": "de2f411b62c2b49205e147944238a2b36c0b4baef6c14553751864d942927560",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/device_identity.py",
+      "area": "application",
+      "lines": 147,
+      "sha256": "6dd1dd38d491d53427835c64f735c5704400d56ba6822e373f0bd00e06764bb5",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/dropped_files.py",
+      "area": "application",
+      "lines": 256,
+      "sha256": "832955086c6438c3d7e450e3ce4023a3f39c024c6b5b3833ee798a89284db750",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/errors.py",
+      "area": "application",
+      "lines": 19,
+      "sha256": "d78f619ee0a484fe70577317a6e62dfbfd69f95fd9342cafc368c8f92ed88423",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/jobs.py",
+      "area": "application",
+      "lines": 3169,
+      "sha256": "772488bd9ddcb778564e77fd142865d8776b9dadb83ff7f599ee79619d5c48d9",
+      "direct_qt_imports": [
+        "PyQt6.QtCore"
+      ]
+    },
+    {
+      "path": "native/src/iopenpod/application/legacy_library.py",
+      "area": "application",
+      "lines": 121,
+      "sha256": "2100acd6363c1a6755689c070d5bab690b6e584cc4c02511e3690ddd45ba2d18",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/library_backup.py",
+      "area": "application",
+      "lines": 174,
+      "sha256": "c4ff681ece8620e90fb1628ba0ab0e856db91c520095719e4dcac004e06ebb9e",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/local_index.py",
+      "area": "application",
+      "lines": 125,
+      "sha256": "7574d0ad58390e50174164104e094087277eb191a0ad792f2f05f6741d697854",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/local_playback.py",
+      "area": "application",
+      "lines": 65,
+      "sha256": "b9ddf934eba46ca6081e3551cc2a42db01ccece04bd445bac984a367ad007213",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/local_playlists.py",
+      "area": "application",
+      "lines": 232,
+      "sha256": "979f8dde397d22aac00486cfc7f2b982d4466045f8f7a3cb4e29fdcdfa5b7a13",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/m3u_edit.py",
+      "area": "application",
+      "lines": 73,
+      "sha256": "28352a1de978506e483eaa46272143ba17c02e624d33239fe41fe69adb50e621",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/manual_import.py",
+      "area": "application",
+      "lines": 14,
+      "sha256": "af15737406c7a9cd8318c20702a2534eeb1b7915693dcc1475e1aef73d5f288c",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/playback_store.py",
+      "area": "application",
+      "lines": 49,
+      "sha256": "d987737674ad8ea3389a6ec8b426a31cbef24d705c3caafd6ad1b0190c796bca",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/policy_plan.py",
+      "area": "application",
+      "lines": 99,
+      "sha256": "a1d8b7ad55e1aede677c1e655bf380d34c0d7eeafb276494b21a0ffb6401ab33",
+      "direct_qt_imports": [
+        "PyQt6.QtCore"
+      ]
+    },
+    {
+      "path": "native/src/iopenpod/application/progress.py",
+      "area": "application",
+      "lines": 210,
+      "sha256": "6f6cfc053458c054fa4d39c70fb4e24aac7ba7bd1a3692fbf636a8159f2c1a79",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/qt_runtime.py",
+      "area": "application",
+      "lines": 239,
+      "sha256": "ab04ef7574d89651387c6236225900e3eb44b8953b080cec47642025f5f57f95",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/runtime.py",
+      "area": "application",
+      "lines": 2086,
+      "sha256": "54531cafbbce8cdcfb9f2bb53044bb679c6d676e28d68680959dee054e8e14b8",
+      "direct_qt_imports": [
+        "PyQt6.QtCore"
+      ]
+    },
+    {
+      "path": "native/src/iopenpod/application/services.py",
+      "area": "application",
+      "lines": 594,
+      "sha256": "f793b24408e18c51613e538960b9e60446b69a1be100a688a0b3c6cc4a57608e",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/smart_playlist_preview.py",
+      "area": "application",
+      "lines": 104,
+      "sha256": "4d7179a09b30db8d244f698e65cf09d255c3e54011b957fa3bb085d4fa9de5e7",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/sync_options.py",
+      "area": "application",
+      "lines": 13,
+      "sha256": "9546df269dc0a9d5b667dfd377c8364e2a1dcb64f51b9eb00f8073a4ed0d2101",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/sync_plan_builder.py",
+      "area": "application",
+      "lines": 95,
+      "sha256": "cea2b9f0057745712adb59f43df6ff699f147785e4723a2800adad5536e7f5c9",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/sync_policy.py",
+      "area": "application",
+      "lines": 237,
+      "sha256": "2d58653280fc3d5556ba9a1206d707254cf30fb80af4c1686a4afae6a1da7dc4",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/sync_review_model.py",
+      "area": "application",
+      "lines": 233,
+      "sha256": "e0de0f2d24004ec98d043d43f83187ad1507c664b5f576797ebdf96a6811897d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/application/sync_session.py",
+      "area": "application",
+      "lines": 554,
+      "sha256": "c368c2c07685fd2d4182bba613d86b366991eba056dd92d3f651a52d71520430",
+      "direct_qt_imports": [
+        "PyQt6.QtCore"
+      ]
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/__init__.py",
+      "area": "podcasts",
+      "lines": 1,
+      "sha256": "7fd28e1e92cb2d580b7d28e13caca8b58ae160badf6527bcb52acf46ef182b65",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/artwork.py",
+      "area": "podcasts",
+      "lines": 330,
+      "sha256": "c310f61fa878bc9352bdec8be53d26c0b5352a52eda1dcaf963572b280607f3f",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/downloader.py",
+      "area": "podcasts",
+      "lines": 859,
+      "sha256": "397af679d40332af354bfd2c447a43648d66a68fbbbca401be7144f38fbab720",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/feed_parser.py",
+      "area": "podcasts",
+      "lines": 368,
+      "sha256": "c03687af336a47beab67ff2f60153b66de72adc43875b40da0265dda2bc58d80",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/itunes_search.py",
+      "area": "podcasts",
+      "lines": 103,
+      "sha256": "4e6b6046e84554f05a02ea50aa81dc6f2ac3e226a52dd1a4e560ad5e3e149569",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/listening_store.py",
+      "area": "podcasts",
+      "lines": 77,
+      "sha256": "c302daae363527b87e1f50ba011d14d097d90be19abc593ac233ed9e59315107",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/local_store.py",
+      "area": "podcasts",
+      "lines": 281,
+      "sha256": "6ad4a7bdf746391e1eb04cdc7b00e381f688b88a186ff61114500413041508a6",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/models.py",
+      "area": "podcasts",
+      "lines": 282,
+      "sha256": "c27a0d204ed7337d5589656f78c9ae5ddb4b509d6e1bada86926a6ff1ead339d",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/network_errors.py",
+      "area": "podcasts",
+      "lines": 96,
+      "sha256": "f60416f8c5f4e1417540bb519191ff5984cad6e483725342bf413a03b0be0d98",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/podcast_sync.py",
+      "area": "podcasts",
+      "lines": 857,
+      "sha256": "9a8cde74909b46e037efadb39e99790028e92bdd0a1ae9cb782b1e70683facf2",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/resumable_download.py",
+      "area": "podcasts",
+      "lines": 110,
+      "sha256": "70f7949377b162351bef2603aef62f9d1fa87f38a7650646e1e9af4ae0339ac0",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/subscription_import.py",
+      "area": "podcasts",
+      "lines": 173,
+      "sha256": "a49ef9c6e2e4948ff5cab2b175fcf6275620289fb772b8c0c8eb5868268d9792",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/subscription_store.py",
+      "area": "podcasts",
+      "lines": 373,
+      "sha256": "fb086f935b5dc939d9e87bc2d9d1992714797356dadb6b626121e786333b48c8",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/podcasts/text.py",
+      "area": "podcasts",
+      "lines": 34,
+      "sha256": "92ddde674bcac549c9134cda37b8ad54de0c9b8aa50ca03c68acadb2a767ee13",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/__init__.py",
+      "area": "infrastructure",
+      "lines": 1,
+      "sha256": "eec4602ae7cf741023c8816939bb85054ea1a8206891b3240a71d925ae3dba1b",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/backup_reminders.py",
+      "area": "infrastructure",
+      "lines": 37,
+      "sha256": "7cf00326a96f92692913932a25cffbebada6644dee7c7435877eeed768409d7c",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/i18n.py",
+      "area": "infrastructure",
+      "lines": 42,
+      "sha256": "3fa5bba3f40f2bc2d48534c0645e9ec953566242f346f8601c3d1e1aa37db032",
+      "direct_qt_imports": [
+        "PyQt6.QtCore"
+      ]
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/media_folders.py",
+      "area": "infrastructure",
+      "lines": 180,
+      "sha256": "64b72df22a5d07fed5a5bd6450a5dc5e843ecd1b9e10629168819123497a92c3",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/settings_paths.py",
+      "area": "infrastructure",
+      "lines": 95,
+      "sha256": "61d4ae71ee7e9ef8c3ef7d8fa4c8bab5cf240c238f14beefd8b6b54483770e8c",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/settings_persistence.py",
+      "area": "infrastructure",
+      "lines": 146,
+      "sha256": "e52c9179d1c59106e347f182802907c7e9fa1d732ee4c926e5fc4e76ca000980",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/settings_runtime.py",
+      "area": "infrastructure",
+      "lines": 526,
+      "sha256": "f2986ca63d063d9f3f619fc0d8bc06ac0c923b9737fffa8d8fe3026b69a87236",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/settings_schema.py",
+      "area": "infrastructure",
+      "lines": 344,
+      "sha256": "99a821e5ff5623941edc5fe0d3a218f424b59c2a3e733344d569818ae8a1e527",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/settings_secrets.py",
+      "area": "infrastructure",
+      "lines": 127,
+      "sha256": "b34e5b76e9e767ced8a4e33dbb845539f2573afad12807f060cc5dd05e75b586",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/theme_catalog.py",
+      "area": "infrastructure",
+      "lines": 396,
+      "sha256": "3fc0d7d34777220213c943727d3ab9fdbf94572f3059ef3c7843d735b1d5badb",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/theme_renderer.py",
+      "area": "infrastructure",
+      "lines": 1109,
+      "sha256": "caea38f706f546fa943868b652357b332b401f50112d95aa53f4ae480ce3dd94",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/theme_runtime.py",
+      "area": "infrastructure",
+      "lines": 28,
+      "sha256": "7565520af05c6670316cbe4d3cb195c274653cbf82541c190b2c3fa7f9a2a8ee",
+      "direct_qt_imports": []
+    },
+    {
+      "path": "native/src/iopenpod/infrastructure/version.py",
+      "area": "infrastructure",
+      "lines": 7,
+      "sha256": "108b281fd08171aa863c082dae5b7aff14845ed7e156bb4d6da2786fd01cbbd2",
+      "direct_qt_imports": []
+    }
+  ]
+}

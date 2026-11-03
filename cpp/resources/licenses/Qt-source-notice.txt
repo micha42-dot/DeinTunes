@@ -1,0 +1,13 @@
+This local C++ desktop preview uses unmodified Qt 6.11.3 dynamic libraries
+from The Qt Company and other Qt contributors, downloaded from the official
+Qt online repository. Qt Widgets/Core/Gui are used under their LGPL v3 terms.
+The LGPL v3 and incorporated GPL v3 texts accompany this notice.
+
+Matching Qt source and license information:
+https://code.qt.io/cgit/qt/qtbase.git/tree/?h=v6.11.3
+https://download.qt.io/archive/qt/6.11/6.11.3/submodules/
+https://doc.qt.io/qt-6.11/licenses-used-in-qt.html
+
+DeinTunes application sources are in cpp/desktop, cpp/src and cpp/include.
+Their MIT notice and the retained iOpenPod MIT notice accompany the preview.
+The development SDK and compiler are not application runtime requirements.

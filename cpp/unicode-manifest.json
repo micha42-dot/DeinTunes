@@ -1,0 +1,19 @@
+{
+  "unicode": "15.0.0",
+  "python": "CPython 3.12",
+  "generator_sha256": "f4952b23c5e9040cb872c78db286e4812c5bed6c93154b690153be917c53b30d",
+  "reference_sha256": {
+    "itunesdb_writer/mhod52_writer.py": "19eb9521d28ad7cb80a683e06367c0410a0c1f0478bd63b75496bea7b02ec71e",
+    "itunesdb_shared/field_base.py": "066a3c092dd50a31af09717aac777d38f3c9f500f15a4f6ca9304ec652b4b0f1"
+  },
+  "generated_sha256": "439bdd4fd2f84db0dab331261e67b847f032055b0571d269cf2eff7682f4943d",
+  "counts": {
+    "nfkd": 5857,
+    "casefold": 1530,
+    "combining": 922,
+    "upper_first": 1525,
+    "alnum_ranges": 747,
+    "digit_ranges": 83,
+    "whitespace_ranges": 10
+  }
+}

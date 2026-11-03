@@ -1,0 +1,1125 @@
+from __future__ import annotations
+
+from PyQt6.QtCore import (
+    QEvent,
+    QPoint,
+    QPointF,
+    QRect,
+    QRectF,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    pyqtSignal,
+)
+from PyQt6.QtGui import (
+    QColor,
+    QCursor,
+    QFont,
+    QFontMetrics,
+    QImage,
+    QLinearGradient,
+    QMouseEvent,
+    QPainter,
+    QPixmap,
+    QRadialGradient,
+)
+from PyQt6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from iopenpod.infrastructure.i18n import tr
+from iopenpod.infrastructure.settings_schema import (
+    PLAYER_POSITION_TOP,
+    normalize_player_position,
+)
+
+from ..glyphs import glyph_icon, glyph_pixmap, set_glyph_pixmap
+from ..hidpi import effective_device_pixel_ratio, logical_to_physical
+from ..styles import (
+    FONT_FAMILY,
+    Metrics,
+    current_theme,
+    paint_css,
+)
+from ..theme_refresh import apply_widget_stylesheet
+from .formatters import format_duration_mmss
+
+_PLAYER_PAINT_NAMES = {
+    "accent": "player.accent",
+    "art_bg": "player.art.fill",
+    "art_border": "player.art.border",
+    "bar_top": "player.chrome.top",
+    "bar_mid": "player.chrome.middle",
+    "bar_bottom": "player.chrome.bottom",
+    "border": "player.slider.border",
+    "border_subtle": "player.slider.disabled_fill",
+    "disabled": "player.icon.disabled",
+    "groove_top": "player.slider.groove.top",
+    "groove_mid": "player.slider.groove.middle",
+    "groove_bottom": "player.slider.groove.bottom",
+    "groove_fill_top": "player.slider.fill.top",
+    "groove_fill_bottom": "player.slider.fill.bottom",
+    "handle_top": "player.slider.handle.top",
+    "handle_mid": "player.slider.handle.middle",
+    "handle_bottom": "player.slider.handle.bottom",
+    "hover": "player.control.hover_fill",
+    "icon": "player.icon",
+    "icon_disabled": "player.icon.disabled",
+    "inactive_star": "player.star.inactive",
+    "panel_top": "player.surface.top",
+    "panel_mid": "player.surface.middle",
+    "panel_bottom": "player.surface.bottom",
+    "panel_border": "player.surface.border",
+    "panel_highlight": "player.surface.highlight",
+    "pressed": "player.control.pressed_fill",
+    "star": "player.star.active",
+    "text": "player.text",
+    "text_secondary": "player.text.secondary",
+    "text_tertiary": "player.text.tertiary",
+}
+
+
+def _first_text(track: dict, *keys: str) -> str:
+    for key in keys:
+        value = track.get(key)
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
+
+def _int_value(value: object) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int | float):
+        return max(0, int(value))
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return 0
+        try:
+            return max(0, int(text))
+        except ValueError:
+            return 0
+    try:
+        return max(0, int(str(value)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _track_duration_ms(track: dict) -> int:
+    for key in ("length", "duration_ms", "duration", "Time"):
+        duration = _int_value(track.get(key))
+        if duration > 0:
+            return duration
+    return 0
+
+
+def _duration_text(ms: int) -> str:
+    return format_duration_mmss(ms) if ms > 0 else "0:00"
+
+
+def _rating_value(value: object) -> int:
+    rating = _int_value(value)
+    if rating <= 0:
+        return 0
+    return max(0, min(100, round(rating / 20) * 20))
+
+
+def _paint_color(value: str, fallback: str = "#888888") -> QColor:
+    color = QColor(value)
+    if color.isValid():
+        return color
+    if value.startswith("rgba"):
+        try:
+            raw_parts = value[value.index("(") + 1 : value.rindex(")")].split(",")
+            r, g, b = (int(raw_parts[index].strip()) for index in range(3))
+            alpha_raw = float(raw_parts[3].strip()) if len(raw_parts) > 3 else 255.0
+            alpha = int(alpha_raw * 255) if alpha_raw <= 1 else int(alpha_raw)
+            return QColor(r, g, b, max(0, min(255, alpha)))
+        except (ValueError, IndexError):
+            pass
+    return QColor(fallback)
+
+
+def _player_theme_colors() -> dict[str, str]:
+    """Expose the renderer-owned player paint catalog to Qt stylesheets."""
+
+    theme = current_theme()
+    return {name: theme.paint(paint_name).css for name, paint_name in _PLAYER_PAINT_NAMES.items()}
+
+
+class _PlayerTextLabel(QLabel):
+    """Single-line player label that elides during paint instead of clipping."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(text, parent)
+        colors = _player_theme_colors()
+        self._paint_color_value = colors["text"]
+        self._disabled_paint_color = colors["disabled"]
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+    def setPaintColor(self, color: str, disabled_color: str | None = None) -> None:
+        self._paint_color_value = color
+        if disabled_color is not None:
+            self._disabled_paint_color = disabled_color
+        self.update()
+
+    def paintEvent(self, a0) -> None:
+        painter = QPainter(self)
+        painter.setFont(self.font())
+        color = self._disabled_paint_color if not self.isEnabled() else self._paint_color_value
+        painter.setPen(_paint_color(color))
+
+        text = self.text()
+        if text:
+            fm = QFontMetrics(self.font())
+            text = fm.elidedText(
+                text,
+                Qt.TextElideMode.ElideRight,
+                max(0, self.width()),
+            )
+            painter.drawText(self.rect(), self.alignment(), text)
+        painter.end()
+
+
+class RatingStars(QWidget):
+    """Compact 0-5 star rating editor using iPod rating units (stars x 20)."""
+
+    rating_changed = pyqtSignal(int)
+    _STAR_COUNT = 5
+    _BASE_STAR_CELL_W = 16
+    _BASE_STAR_H = 18
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._rating = 0
+        self._hover_rating: int | None = None
+        self._star_cell_w = self._BASE_STAR_CELL_W
+        colors = _player_theme_colors()
+        self._active_color = colors["star"]
+        self._inactive_color = colors["inactive_star"]
+        self._disabled_color = colors["disabled"]
+        self.setObjectName("playerRatingStars")
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setMouseTracking(True)
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+
+        self.refreshStyle()
+        self.setRating(0)
+
+    def rating(self) -> int:
+        return self._rating
+
+    def previewRating(self) -> int:
+        return self._hover_rating if self._hover_rating is not None else self._rating
+
+    def setRating(self, value: object) -> None:
+        self._rating = _rating_value(value)
+        self._sync_tooltip()
+        self.update()
+
+    def refreshStyle(self) -> None:
+        self.setFont(QFont(FONT_FAMILY, Metrics.FONT_SM, QFont.Weight.DemiBold))
+        fm = QFontMetrics(self.font())
+        self._star_cell_w = max(
+            self._BASE_STAR_CELL_W,
+            fm.horizontalAdvance("★") + 4,
+        )
+        star_height = max(self._BASE_STAR_H, fm.height() + 2)
+        self.setFixedSize(self._STAR_COUNT * self._star_cell_w, star_height)
+        self.update()
+
+    def setColors(self, active: str, inactive: str, disabled: str) -> None:
+        self._active_color = active
+        self._inactive_color = inactive
+        self._disabled_color = disabled
+        self.update()
+
+    def paintEvent(self, a0) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setFont(self.font())
+
+        active_stars = self.previewRating() // 20
+        active_color = self._active_color if self.isEnabled() else self._disabled_color
+        inactive_color = self._inactive_color if self.isEnabled() else self._disabled_color
+        for index in range(self._STAR_COUNT):
+            rect = QRect(index * self._star_cell_w, 0, self._star_cell_w, self.height())
+            is_active = index < active_stars
+            if not is_active and active_stars == 0 and self._hover_rating is None:
+                continue
+            painter.setPen(_paint_color(active_color if is_active else inactive_color))
+            painter.drawText(
+                rect,
+                Qt.AlignmentFlag.AlignCenter,
+                "★" if is_active else "☆",
+            )
+        painter.end()
+
+    def mouseMoveEvent(self, a0: QMouseEvent | None) -> None:
+        if a0 is None or not self.isEnabled():
+            return
+        self._hover_rating = self._rating_for_x(int(a0.position().x()))
+        self._sync_tooltip()
+        self.update()
+
+    def mousePressEvent(self, a0: QMouseEvent | None) -> None:
+        if a0 is None or not self.isEnabled() or a0.button() != Qt.MouseButton.LeftButton:
+            return
+        value = self._rating_for_x(int(a0.position().x()))
+        rating = 0 if self._rating == value else value
+        self._hover_rating = None
+        self.setRating(rating)
+        self.rating_changed.emit(rating)
+
+    def leaveEvent(self, a0: QEvent | None) -> None:
+        self._hover_rating = None
+        self._sync_tooltip()
+        self.update()
+        super().leaveEvent(a0)
+
+    def starCenter(self, star: int) -> QPoint:
+        clamped = max(1, min(self._STAR_COUNT, int(star)))
+        return QPoint(
+            (clamped - 1) * self._star_cell_w + self._star_cell_w // 2,
+            self.height() // 2,
+        )
+
+    def _rating_for_x(self, x: int) -> int:
+        star = max(1, min(self._STAR_COUNT, x // self._star_cell_w + 1))
+        return star * 20
+
+    def _sync_tooltip(self) -> None:
+        rating = self.previewRating()
+        if rating <= 0:
+            self.setToolTip(tr('No rating'))
+            return
+        stars = rating // 20
+        self.setToolTip(tr('Rate {v0} star{v1}', v0=stars, v1='s' if stars != 1 else ''))
+
+
+class _PlayerSlider(QSlider):
+    """Player slider with a consistently rounded handle on every Qt platform."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self._player_colors: dict[str, str] = {}
+        self._handle_size = 12
+        self._groove_height = 4
+        self.setMouseTracking(True)
+        # The platform style still owns keyboard and mouse interaction. Painting
+        # the player-specific chrome ourselves avoids the occasional native
+        # rectangular fallback for QSlider stylesheet subcontrols on macOS.
+        self.setStyleSheet("QSlider { background: transparent; border: none; }")
+
+    def setPlayerAppearance(
+        self,
+        *,
+        handle_size: int,
+        groove_height: int,
+        colors: dict[str, str],
+    ) -> None:
+        self._handle_size = max(1, handle_size)
+        self._groove_height = max(1, groove_height)
+        self._player_colors = colors
+        self.update()
+
+    def _handle_rect(self) -> QRectF:
+        """Return the visible gently-oval handle bounds in widget coordinates."""
+
+        width = max(1.0, min(float(self._handle_size), float(self.width())))
+        height = max(1.0, min(round(width * 0.82), self.height() - 2))
+        radius = width / 2
+        span = max(0.0, float(self.width()) - width)
+        value_range = self.maximum() - self.minimum()
+        fraction = (self.sliderPosition() - self.minimum()) / value_range if value_range > 0 else 0.0
+        if self.invertedAppearance():
+            fraction = 1.0 - fraction
+        center = QPointF(radius + span * fraction, self.height() / 2)
+        return QRectF(center.x() - radius, center.y() - height / 2, width, height)
+
+    def paintEvent(self, ev) -> None:
+        if not self._player_colors:
+            super().paintEvent(ev)
+            return
+
+        colors = self._player_colors
+        handle = self._handle_rect()
+        groove_height = min(float(self._groove_height), max(1.0, float(self.height() - 2)))
+        groove = QRectF(
+            handle.width() / 2,
+            (self.height() - groove_height) / 2,
+            max(1.0, float(self.width()) - handle.width()),
+            groove_height,
+        )
+        fill = QRectF(
+            groove.left(),
+            groove.top(),
+            max(0.0, handle.center().x() - groove.left()),
+            groove.height(),
+        )
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        radius = groove.height() / 2
+
+        if self.isEnabled():
+            groove_gradient = QLinearGradient(groove.topLeft(), groove.bottomLeft())
+            groove_gradient.setColorAt(0, _paint_color(colors["groove_top"]))
+            groove_gradient.setColorAt(0.5, _paint_color(colors["groove_mid"]))
+            groove_gradient.setColorAt(1, _paint_color(colors["groove_bottom"]))
+            painter.setBrush(groove_gradient)
+            painter.setPen(_paint_color(colors["border"]))
+        else:
+            painter.setBrush(_paint_color(colors["border_subtle"]))
+            painter.setPen(_paint_color(colors["border"]))
+        painter.drawRoundedRect(groove, radius, radius)
+
+        if fill.width() > 0:
+            if self.isEnabled():
+                fill_gradient = QLinearGradient(fill.topLeft(), fill.bottomLeft())
+                fill_gradient.setColorAt(0, _paint_color(colors["groove_fill_top"]))
+                fill_gradient.setColorAt(1, _paint_color(colors["groove_fill_bottom"]))
+                painter.setBrush(fill_gradient)
+            else:
+                painter.setBrush(_paint_color(colors["border"]))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(fill, radius, radius)
+
+        handle_center = handle.center()
+        if self.isEnabled():
+            handle_gradient = QRadialGradient(
+                handle_center - QPointF(handle.width() * 0.15, handle.height() * 0.2),
+                handle.width() * 0.85,
+            )
+            handle_gradient.setColorAt(0, _paint_color(colors["handle_top"]))
+            handle_gradient.setColorAt(0.45, _paint_color(colors["handle_mid"]))
+            handle_gradient.setColorAt(1, _paint_color(colors["handle_bottom"]))
+            painter.setBrush(handle_gradient)
+            border_color = colors["accent"] if self.underMouse() or self.isSliderDown() else colors["border"]
+        else:
+            painter.setBrush(_paint_color(colors["disabled"]))
+            border_color = colors["border"]
+        painter.setPen(_paint_color(border_color))
+        painter.drawEllipse(handle)
+        painter.end()
+
+
+class MusicPlayerBar(QFrame):
+    """Dockable player chrome for local iPod track playback."""
+
+    _BAR_MARGIN_X = 24
+    _BAR_MARGIN_Y = 2
+
+    play_pause_requested = pyqtSignal(bool)
+    previous_requested = pyqtSignal()
+    next_requested = pyqtSignal()
+    seek_requested = pyqtSignal(int)
+    rating_changed = pyqtSignal(int)
+    volume_changed = pyqtSignal(int)
+    close_requested = pyqtSignal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._is_playing = False
+        self._duration_ms = 0
+        self._artwork_data: tuple[int, int, bytes] | None = None
+        self._track: dict | None = None
+        self._dock_position = PLAYER_POSITION_TOP
+        self._player_colors = _player_theme_colors()
+
+        self.setObjectName("MusicPlayerBar")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        self.surface = QFrame()
+        self.surface.setObjectName("MusicPlayerSurface")
+        self.surface.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        self.left_chrome = QWidget()
+        self.left_chrome.setObjectName("MusicPlayerLeftChrome")
+        self.left_chrome.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+        self.center_chrome = QWidget()
+        self.center_chrome.setObjectName("MusicPlayerCenterChrome")
+        self.center_chrome.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        self.right_chrome = QWidget()
+        self.right_chrome.setObjectName("MusicPlayerRightChrome")
+        self.right_chrome.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+        self.art_label = QLabel()
+        self.art_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.art_label.setFixedSize(56, 56)
+
+        self.title_label = _PlayerTextLabel("Kein Titel ausgewählt")
+        self.title_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_LG, QFont.Weight.DemiBold))
+        self.title_label.setMinimumWidth(0)
+        self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.detail_label = _PlayerTextLabel("")
+        self.detail_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_SM))
+        self.detail_label.setMinimumWidth(0)
+        self.detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.queue_label = _PlayerTextLabel("")
+        self.queue_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_XS))
+        self.queue_label.setMinimumWidth(0)
+        self.queue_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.queue_label.setVisible(False)
+
+        self._text_layout = QVBoxLayout()
+        text_layout = self._text_layout
+        text_layout.setContentsMargins(0, 0, 0, 0)
+        text_layout.setSpacing(1)
+
+        self.current_time_label = QLabel("0:00")
+        self.current_time_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_XS))
+        self.current_time_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.progress_slider = _PlayerSlider()
+        self.progress_slider.setRange(0, 0)
+        self.progress_slider.setSingleStep(1000)
+        self.progress_slider.setPageStep(10_000)
+        self.progress_slider.setEnabled(False)
+        self.progress_slider.sliderMoved.connect(self.seek_requested.emit)
+
+        self.duration_label = QLabel("0:00")
+        self.duration_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_XS))
+        self.duration_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        progress_layout = QHBoxLayout()
+        progress_layout.setContentsMargins(0, 0, 0, 0)
+        progress_layout.setSpacing(8)
+        progress_layout.addWidget(self.current_time_label)
+        progress_layout.addWidget(self.progress_slider, 1)
+        progress_layout.addWidget(self.duration_label)
+
+        metadata = QHBoxLayout()
+        metadata.setSpacing(12)
+        metadata.addWidget(self.title_label, 1)
+        metadata.addWidget(self.detail_label, 1)
+        text_layout.addLayout(metadata)
+        text_layout.addLayout(progress_layout)
+
+        self.previous_button = self._make_icon_button("skip-back", "Previous track", size=34)
+        self.play_button = self._make_icon_button("play", "Play", size=44, accent=True)
+        self.next_button = self._make_icon_button("skip-forward", "Next track", size=34)
+        self.close_button = self._make_icon_button("close", "Close player", size=44)
+        self.queue_button = self._make_icon_button("playlist", "Playback queue", size=24)
+
+        self.previous_button.clicked.connect(self.previous_requested.emit)
+        self.play_button.clicked.connect(self._toggle_playing)
+        self.next_button.clicked.connect(self.next_requested.emit)
+        self.close_button.clicked.connect(self.close_requested.emit)
+
+        self._controls_layout = QHBoxLayout()
+        controls = self._controls_layout
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(6)
+        controls.addWidget(self.previous_button)
+        controls.addWidget(self.play_button)
+        controls.addWidget(self.next_button)
+
+        self.rating_control = RatingStars()
+        self.rating_control.rating_changed.connect(self.rating_changed.emit)
+
+        self.volume_icon_label = QLabel()
+        self.volume_icon_label.setFixedSize(14, 14)
+        self.volume_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.volume_icon_label.setVisible(False)
+
+        self.volume_slider = _PlayerSlider()
+        self.volume_slider.setObjectName("playerVolumeSlider")
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setValue(100)
+        self.volume_slider.setFixedWidth(138)
+        self.volume_slider.valueChanged.connect(self._on_volume_slider_changed)
+
+        self.volume_label = QLabel("100%")
+        self.volume_label.setObjectName("playerVolumeLabel")
+        self.volume_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_XS))
+        self.volume_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.volume_label.setFixedWidth(30)
+        self.volume_label.setVisible(False)
+
+        self._volume_layout = QHBoxLayout()
+        volume_layout = self._volume_layout
+        volume_layout.setContentsMargins(0, 0, 0, 0)
+        volume_layout.setSpacing(6)
+        volume_layout.addWidget(self.volume_icon_label)
+        volume_layout.addWidget(self.volume_slider)
+        volume_layout.addWidget(self.volume_label)
+
+        self._left_chrome_layout = QHBoxLayout(self.left_chrome)
+        self._left_chrome_layout.setContentsMargins(0, 0, 0, 0)
+        self._left_chrome_layout.setSpacing(16)
+        self._left_chrome_layout.addLayout(controls)
+        self._left_chrome_layout.addLayout(volume_layout)
+
+        self._utility_layout = QVBoxLayout()
+        utility_layout = self._utility_layout
+        utility_layout.setContentsMargins(0, 0, 0, 0)
+        utility_layout.setSpacing(3)
+        utility_layout.addStretch(1)
+        utility_layout.addWidget(self.queue_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        utility_layout.addWidget(self.rating_control, 0, Qt.AlignmentFlag.AlignHCenter)
+        utility_layout.addStretch(1)
+
+        self._surface_layout = QHBoxLayout(self.surface)
+        surface_layout = self._surface_layout
+        surface_layout.setContentsMargins(7, 2, 8, 2)
+        surface_layout.setSpacing(8)
+        surface_layout.addWidget(self.art_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        surface_layout.addLayout(text_layout, 1)
+        surface_layout.addLayout(utility_layout, 0)
+
+        self._center_chrome_layout = QHBoxLayout(self.center_chrome)
+        self._center_chrome_layout.setContentsMargins(0, 0, 0, 0)
+        self._center_chrome_layout.setSpacing(0)
+        self._center_chrome_layout.addWidget(self.surface, 1)
+
+        self._right_chrome_layout = QHBoxLayout(self.right_chrome)
+        self._right_chrome_layout.setContentsMargins(0, 0, 0, 0)
+        self._right_chrome_layout.setSpacing(0)
+        self._right_chrome_layout.addStretch(1)
+        self._right_chrome_layout.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._bar_layout = QHBoxLayout(self)
+        layout = self._bar_layout
+        layout.setContentsMargins(
+            self._BAR_MARGIN_X,
+            self._BAR_MARGIN_Y,
+            self._BAR_MARGIN_X,
+            self._BAR_MARGIN_Y,
+        )
+        layout.setSpacing(20)
+        layout.addWidget(self.left_chrome)
+        layout.addWidget(self.center_chrome, 1)
+        layout.addWidget(self.right_chrome)
+
+        self.refreshStyle()
+        self.setTransportAvailability(False, False)
+        self.setQueueContext(-1, 0)
+
+    def setDockPosition(self, position: str) -> None:
+        position = normalize_player_position(position)
+        if position == self._dock_position:
+            return
+        self._dock_position = position
+        self.refreshStyle()
+
+    def refreshStyle(self) -> None:
+        self._player_colors = _player_theme_colors()
+        colors = self._player_colors
+        geometry = self._refresh_scaled_geometry()
+        height = geometry["bar_height"]
+        surface_height = geometry["surface_height"]
+        border_top = "none" if self._dock_position == PLAYER_POSITION_TOP else f"1px solid {colors['panel_border']}"
+        border_bottom = f"1px solid {colors['panel_border']}" if self._dock_position == PLAYER_POSITION_TOP else "none"
+        self.setFixedHeight(height)
+        self.surface.setFixedHeight(surface_height)
+        apply_widget_stylesheet(self, f"""
+            QFrame#MusicPlayerBar {{
+                background: {paint_css('chrome.sidebar.fill')};
+                border-top: {border_top};
+                border-left: none;
+                border-right: none;
+                border-bottom: {border_bottom};
+            }}
+            QFrame#MusicPlayerSurface {{
+                background: transparent;
+                border: none;
+            }}
+            QWidget#MusicPlayerLeftChrome,
+            QWidget#MusicPlayerCenterChrome,
+            QWidget#MusicPlayerRightChrome {{
+                background: transparent;
+                border: none;
+            }}
+        """)
+        apply_widget_stylesheet(self.art_label, f"""
+            QLabel {{
+                background: {colors["art_bg"]};
+                border: 1px solid {colors["art_border"]};
+                border-radius: 2px;
+            }}
+        """)
+        apply_widget_stylesheet(self.title_label, """
+            QLabel {
+                background: transparent;
+                border: none;
+                padding: 0px;
+            }
+        """)
+        apply_widget_stylesheet(self.detail_label, """
+            QLabel {
+                background: transparent;
+                border: none;
+                padding: 0px;
+            }
+        """)
+        apply_widget_stylesheet(self.queue_label, f"""
+            QLabel {{
+                color: {colors["text_tertiary"]};
+                background: transparent;
+                border: none;
+            }}
+        """)
+        label_css = f"color: {colors['text_tertiary']}; background: transparent; border: none;"
+        apply_widget_stylesheet(self.current_time_label, label_css)
+        apply_widget_stylesheet(self.duration_label, label_css)
+        self.title_label.setPaintColor(colors["text"], colors["disabled"])
+        self.detail_label.setPaintColor(colors["text_secondary"], colors["disabled"])
+        self.queue_label.setPaintColor(colors["text_tertiary"], colors["disabled"])
+        self.rating_control.setColors(
+            colors["star"],
+            colors["inactive_star"],
+            colors["disabled"],
+        )
+        self.progress_slider.setPlayerAppearance(
+            handle_size=geometry["slider_handle"],
+            groove_height=geometry["slider_groove"],
+            colors=colors,
+        )
+        self.volume_slider.setPlayerAppearance(
+            handle_size=geometry["volume_handle"],
+            groove_height=geometry["volume_groove"],
+            colors=colors,
+        )
+        apply_widget_stylesheet(self.volume_label, label_css)
+        volume_pixmap = glyph_pixmap(
+            "volume",
+            geometry["volume_icon_size"],
+            colors["icon"],
+        )
+        if volume_pixmap is not None:
+            set_glyph_pixmap(self.volume_icon_label, volume_pixmap)
+        self._configure_icon_button(
+            self.previous_button,
+            "skip-back",
+            "Previous track",
+            geometry["transport_button_size"],
+        )
+        self._configure_icon_button(
+            self.next_button,
+            "skip-forward",
+            "Next track",
+            geometry["transport_button_size"],
+        )
+        self._configure_icon_button(
+            self.close_button,
+            "close",
+            "Close player",
+            geometry["close_button_size"],
+        )
+        self._configure_icon_button(
+            self.queue_button,
+            "playlist",
+            self.queue_label.toolTip() or "Playback queue",
+            geometry["queue_button_size"],
+        )
+        self._configure_icon_button(
+            self.play_button,
+            "play",
+            "Play",
+            geometry["play_button_size"],
+            accent=True,
+        )
+        self._sync_surface_margins()
+        self._apply_current_artwork()
+        self._sync_play_icon()
+
+    def setTrack(self, track: dict | None) -> None:
+        self._track = track if isinstance(track, dict) else None
+        if not track:
+            self._duration_ms = 0
+            self.title_label.setText(tr('Kein Titel ausgewählt'))
+            self.title_label.setToolTip("")
+            self.detail_label.setText("")
+            self.detail_label.setToolTip("")
+            self.queue_label.setText("")
+            self.queue_label.setVisible(False)
+            self.progress_slider.setRange(0, 0)
+            self.progress_slider.setEnabled(False)
+            self.current_time_label.setText("0:00")
+            self.duration_label.setText("0:00")
+            self.rating_control.setRating(0)
+            self.rating_control.setEnabled(False)
+            self._artwork_data = None
+            self._set_fallback_art()
+            self.setPlaying(False)
+            return
+
+        title = _first_text(track, "Title", "title", "name") or "Untitled Track"
+        artist = _first_text(track, "Artist", "artist")
+        album = _first_text(track, "Album", "album")
+        detail = " - ".join(part for part in (artist, album) if part)
+
+        self._duration_ms = _track_duration_ms(track)
+        self.title_label.setText(title)
+        self.title_label.setToolTip(title)
+        self.detail_label.setText(detail)
+        self.detail_label.setToolTip(detail)
+        self.current_time_label.setText("0:00")
+        self.duration_label.setText(_duration_text(self._duration_ms))
+        self.progress_slider.setValue(0)
+        self.progress_slider.setRange(0, self._duration_ms)
+        self.progress_slider.setEnabled(self._duration_ms > 0)
+        self.rating_control.setRating(track.get("rating", 0))
+        self.rating_control.setEnabled(True)
+        self._artwork_data = None
+        self._set_fallback_art()
+        self.setPlaying(False)
+
+    def setPlaying(self, playing: bool) -> None:
+        self._is_playing = bool(playing)
+        self._sync_play_icon()
+
+    def isPlaying(self) -> bool:
+        return self._is_playing
+
+    def setPosition(self, position_ms: int) -> None:
+        position = min(max(0, _int_value(position_ms)), self._duration_ms)
+        self.progress_slider.setValue(position)
+        self.current_time_label.setText(_duration_text(position))
+
+    def setDuration(self, duration_ms: int) -> None:
+        duration = _int_value(duration_ms)
+        if duration <= 0:
+            return
+        self._duration_ms = duration
+        self.duration_label.setText(_duration_text(duration))
+        self.progress_slider.setRange(0, duration)
+        self.progress_slider.setEnabled(True)
+
+    def setTransportAvailability(self, has_previous: bool, has_next: bool) -> None:
+        self.previous_button.setEnabled(bool(has_previous))
+        self.next_button.setEnabled(bool(has_next))
+
+    def setQueueContext(self, index: int, total: int) -> None:
+        if total <= 0 or index < 0:
+            self.queue_label.setText("")
+            self.queue_label.setToolTip("")
+            if hasattr(self, "queue_button"):
+                self.queue_button.setToolTip(tr('Playback queue'))
+            self.queue_label.setVisible(False)
+            return
+        text = f"Track {index + 1:,} of {total:,}"
+        self.queue_label.setText(text)
+        self.queue_label.setToolTip(text)
+        if hasattr(self, "queue_button"):
+            self.queue_button.setToolTip(text)
+        self.queue_label.setVisible(False)
+
+    def setArtworkData(self, artwork: tuple[int, int, bytes] | None) -> None:
+        self._artwork_data = artwork
+        self._apply_current_artwork()
+
+    def setVolumePercent(self, percent: int) -> None:
+        value = max(0, min(100, _int_value(percent)))
+        blocker = QSignalBlocker(self.volume_slider)
+        self.volume_slider.setValue(value)
+        del blocker
+        self.volume_label.setText(f"{value}%")
+
+    def volumePercent(self) -> int:
+        return int(self.volume_slider.value())
+
+    def _apply_current_artwork(self) -> None:
+        artwork = self._artwork_data
+        if artwork is None:
+            self._set_fallback_art()
+            return
+
+        width, height, rgba = artwork
+        if width <= 0 or height <= 0 or not rgba:
+            self._set_fallback_art()
+            return
+
+        qimage = QImage(
+            rgba,
+            width,
+            height,
+            width * 4,
+            QImage.Format.Format_RGBA8888,
+        ).copy()
+        pixmap = self._contained_artwork_pixmap(QPixmap.fromImage(qimage))
+        if pixmap.isNull():
+            self._set_fallback_art()
+            return
+        self.art_label.setPixmap(pixmap)
+
+    def _contained_artwork_pixmap(self, source: QPixmap) -> QPixmap:
+        target = self.art_label.size()
+        if source.isNull() or target.isEmpty():
+            return QPixmap()
+
+        inset = 0
+        content_width = max(1, target.width() - inset * 2)
+        content_height = max(1, target.height() - inset * 2)
+        scaled = source.scaled(
+            content_width,
+            content_height,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+
+        dpr = effective_device_pixel_ratio(self.art_label)
+        canvas = QPixmap(
+            logical_to_physical(target.width(), dpr),
+            logical_to_physical(target.height(), dpr),
+        )
+        canvas.setDevicePixelRatio(dpr)
+        canvas.fill(Qt.GlobalColor.transparent)
+
+        x = (target.width() - scaled.width()) // 2
+        y = (target.height() - scaled.height()) // 2
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawPixmap(x, y, scaled)
+        painter.end()
+        return canvas
+
+    def _toggle_playing(self) -> None:
+        self.setPlaying(not self._is_playing)
+        self.play_pause_requested.emit(self._is_playing)
+
+    def _on_volume_slider_changed(self, value: int) -> None:
+        percent = max(0, min(100, int(value)))
+        self.volume_label.setText(f"{percent}%")
+        self.volume_changed.emit(percent)
+
+    def _sync_play_icon(self) -> None:
+        colors = self._player_colors
+        name = "pause" if self._is_playing else "play"
+        tooltip = "Pause" if self._is_playing else "Play"
+        icon_size = max(20, min(30, self.play_button.width() - 12))
+        icon = glyph_icon(name, icon_size, colors["icon"])
+        if icon is not None:
+            self.play_button.setIcon(icon)
+            self.play_button.setIconSize(QSize(icon_size, icon_size))
+        self.play_button.setToolTip(tooltip)
+
+    def _set_fallback_art(self) -> None:
+        pixmap = glyph_pixmap(
+            "music",
+            max(20, self.art_label.width() // 2),
+            self._player_colors["icon_disabled"],
+        )
+        if pixmap is not None:
+            set_glyph_pixmap(self.art_label, pixmap)
+
+    def _make_icon_button(
+        self,
+        icon_name: str,
+        tooltip: str,
+        *,
+        size: int = 30,
+        accent: bool = False,
+    ) -> QPushButton:
+        button = QPushButton()
+        button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._configure_icon_button(button, icon_name, tooltip, size, accent=accent)
+        return button
+
+    def _configure_icon_button(
+        self,
+        button: QPushButton,
+        icon_name: str,
+        tooltip: str,
+        size: int,
+        *,
+        accent: bool = False,
+    ) -> None:
+        colors = self._player_colors
+        button.setFixedSize(size, size)
+        button.setToolTip(tooltip)
+        apply_widget_stylesheet(button, self._accent_button_css(size, colors) if accent else self._icon_button_css(size, colors))
+        icon_size = max(14, min(30 if accent else 28, size - 10))
+        icon = glyph_icon(
+            icon_name,
+            icon_size,
+            colors["icon"],
+        )
+        if icon is not None:
+            button.setIcon(icon)
+            button.setIconSize(QSize(icon_size, icon_size))
+
+    def _refresh_scaled_geometry(self) -> dict[str, int]:
+        self.title_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_MD, QFont.Weight.Bold))
+        self.detail_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_SM, QFont.Weight.DemiBold))
+        self.queue_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_XS))
+        self.current_time_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_XS, QFont.Weight.DemiBold))
+        self.duration_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_XS, QFont.Weight.DemiBold))
+        self.volume_label.setFont(QFont(FONT_FAMILY, Metrics.FONT_XS))
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.current_time_label.setVisible(True)
+        self.duration_label.setVisible(True)
+
+        title_h = max(14, QFontMetrics(self.title_label.font()).height())
+        detail_h = max(12, QFontMetrics(self.detail_label.font()).height())
+        meta_h = max(12, QFontMetrics(self.volume_label.font()).height() + 2)
+        self.title_label.setFixedHeight(title_h)
+        self.detail_label.setFixedHeight(detail_h)
+        self.queue_label.setFixedHeight(meta_h)
+        self.current_time_label.setFixedHeight(meta_h)
+        self.duration_label.setFixedHeight(meta_h)
+        self.volume_label.setFixedHeight(meta_h)
+        time_w = max(
+            42,
+            QFontMetrics(self.current_time_label.font()).horizontalAdvance("-00:00") + 6,
+        )
+        self.current_time_label.setFixedWidth(time_w)
+        self.duration_label.setFixedWidth(time_w)
+
+        slider_handle = max(8, round(Metrics.FONT_XS * 1.05))
+        slider_groove = max(3, round(slider_handle * 0.32))
+        slider_h = max(meta_h, slider_handle + 3)
+        self.progress_slider.setFixedHeight(slider_h)
+
+        volume_handle = max(12, round(Metrics.FONT_MD * 1.15))
+        volume_groove = max(5, round(volume_handle * 0.32))
+        self.volume_slider.setFixedHeight(max(meta_h, volume_handle + 3))
+
+        volume_label_w = max(
+            30,
+            QFontMetrics(self.volume_label.font()).horizontalAdvance("100%") + 6,
+        )
+        self.volume_label.setFixedWidth(volume_label_w)
+
+        volume_icon_size = max(14, min(20, Metrics.FONT_XS + 6))
+        self.volume_icon_label.setFixedSize(volume_icon_size, volume_icon_size)
+        volume_slider_w = max(96, min(122, Metrics.FONT_MD * 9))
+        self.volume_slider.setFixedWidth(volume_slider_w)
+        self._volume_layout.setSpacing(max(5, Metrics.FONT_XS // 2))
+
+        art_size = max(32, min(40, round(Metrics.FONT_MD * 3.1)))
+        self.art_label.setFixedSize(art_size, art_size)
+
+        transport_button_size = max(34, min(40, round(Metrics.FONT_MD * 2.6)))
+        play_button_size = max(36, min(42, round(Metrics.FONT_MD * 2.8)))
+        close_button_size = max(30, min(38, round(Metrics.FONT_MD * 2.5)))
+        queue_button_size = max(24, min(30, round(Metrics.FONT_MD * 1.9)))
+        control_spacing = max(6, round(Metrics.FONT_MD * 0.45))
+        left_group_spacing = max(16, round(Metrics.FONT_MD * 1.25))
+        surface_spacing = max(8, round(Metrics.FONT_MD * 0.55))
+        surface_margin_y = max(2, Metrics.FONT_XS // 4)
+        playback_gap = max(18, round(Metrics.FONT_MD * 1.8))
+        self._controls_layout.setSpacing(control_spacing)
+        self._left_chrome_layout.setSpacing(left_group_spacing)
+        self._surface_layout.setSpacing(surface_spacing)
+        self._text_layout.setSpacing(1)
+        self._utility_layout.setSpacing(max(3, Metrics.FONT_XS // 3))
+        self.rating_control.refreshStyle()
+        self._sync_surface_margins(surface_margin_y)
+
+        rating_height = self.rating_control.height()
+        utility_h = queue_button_size + rating_height + self._utility_layout.spacing()
+        text_h = max(title_h, detail_h) + slider_h + self._text_layout.spacing()
+        self._text_layout.invalidate()
+        self._utility_layout.invalidate()
+        self._surface_layout.invalidate()
+        text_h = max(text_h, self._text_layout.minimumSize().height())
+        utility_h = max(utility_h, self._utility_layout.minimumSize().height())
+        content_h = max(art_size, play_button_size, text_h, utility_h)
+        surface_height = max(
+            38,
+            content_h + surface_margin_y * 2,
+            self._surface_layout.minimumSize().height(),
+        )
+        bar_height = max(44, surface_height + self._BAR_MARGIN_Y * 2)
+
+        controls_width = transport_button_size + play_button_size + transport_button_size + control_spacing * 2
+        left_width = controls_width + left_group_spacing + volume_slider_w
+        self.left_chrome.setFixedWidth(left_width)
+        self.left_chrome.setFixedHeight(surface_height)
+        self.center_chrome.setMinimumHeight(surface_height)
+        self.center_chrome.setFixedHeight(surface_height)
+        self.right_chrome.setFixedWidth(close_button_size)
+        self.right_chrome.setFixedHeight(surface_height)
+        center_min_width = max(340, min(440, Metrics.FONT_MD * 30))
+        center_max_width = max(920, min(1200, Metrics.FONT_MD * 110))
+        self.surface.setMinimumWidth(center_min_width)
+        self.surface.setMaximumWidth(center_max_width)
+
+        self._bar_layout.setContentsMargins(
+            self._BAR_MARGIN_X,
+            self._BAR_MARGIN_Y,
+            self._BAR_MARGIN_X,
+            self._BAR_MARGIN_Y,
+        )
+        self._bar_layout.setSpacing(playback_gap)
+
+        return {
+            "bar_height": bar_height,
+            "close_button_size": close_button_size,
+            "play_button_size": play_button_size,
+            "queue_button_size": queue_button_size,
+            "slider_groove": slider_groove,
+            "slider_handle": slider_handle,
+            "surface_height": surface_height,
+            "transport_button_size": transport_button_size,
+            "volume_groove": volume_groove,
+            "volume_handle": volume_handle,
+            "volume_icon_size": volume_icon_size,
+        }
+
+    def _sync_surface_margins(self, surface_margin_y: int | None = None) -> None:
+        if surface_margin_y is None:
+            surface_margin_y = max(2, Metrics.FONT_XS // 4)
+        left = max(7, round(Metrics.FONT_MD * 0.6))
+        right = max(8, round(Metrics.FONT_MD * 0.65))
+        self._surface_layout.setContentsMargins(
+            left,
+            surface_margin_y,
+            right,
+            surface_margin_y,
+        )
+
+    def resizeEvent(self, a0) -> None:
+        super().resizeEvent(a0)
+        if hasattr(self, "_surface_layout"):
+            self._sync_surface_margins()
+
+    @staticmethod
+    def _icon_button_css(size: int, colors: dict[str, str]) -> str:
+        radius = max(4, size // 2)
+        return f"""
+            QPushButton {{
+                background: transparent;
+                border: none;
+                border-radius: {radius}px;
+                padding: 0px;
+                min-width: {size}px;
+                max-width: {size}px;
+                min-height: {size}px;
+                max-height: {size}px;
+            }}
+            QPushButton:hover {{
+                background: {colors["hover"]};
+            }}
+            QPushButton:pressed {{
+                background: {colors["pressed"]};
+                padding-top: 1px;
+            }}
+            QPushButton:disabled {{
+                background: transparent;
+                color: {colors["disabled"]};
+            }}
+        """
+
+    @staticmethod
+    def _accent_button_css(size: int, colors: dict[str, str]) -> str:
+        return MusicPlayerBar._icon_button_css(size, colors)

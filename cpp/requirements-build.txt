@@ -1,0 +1,5 @@
+# Optional private Windows development toolchain. Never a runtime dependency.
+ziglang==0.15.2
+cmake==4.4.4
+ninja==1.13.2
+tzdata==2026.4

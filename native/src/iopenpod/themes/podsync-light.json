@@ -1,0 +1,21 @@
+{
+  "name": "DeinTunes Light",
+  "type": "light",
+  "colors": {
+    "accent": "#1264D1",
+    "accent_light": "#3382E8",
+    "background": "#FFFFFF",
+    "background_alt": "#F5F6F8",
+    "surface": "#EFF1F4",
+    "surface_raised": "#FFFFFF",
+    "text_primary": "#20242B",
+    "text_secondary": "#515963",
+    "text_tertiary": "#666F7B",
+    "text_disabled": "#89919B",
+    "border": "#D1D6DD",
+    "danger": "#C72C36",
+    "success": "#168044",
+    "warning": "#A86500",
+    "info": "#1264D1"
+  }
+}

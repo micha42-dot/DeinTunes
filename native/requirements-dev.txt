@@ -1,0 +1,7 @@
+# Private development environment (includes runtime packages).
+-c constraints-windows-py312.txt
+-r requirements.txt
+pytest==9.1.1
+pytest-qt==4.5.0
+ruff==0.16.8
+pyinstaller==6.16.0

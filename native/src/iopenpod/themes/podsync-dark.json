@@ -1,0 +1,21 @@
+{
+  "name": "DeinTunes Dark",
+  "type": "dark",
+  "colors": {
+    "accent": "#73ADFF",
+    "accent_light": "#9AC3FF",
+    "background": "#1C1D20",
+    "background_alt": "#222428",
+    "surface": "#292C31",
+    "surface_raised": "#33373D",
+    "text_primary": "#F1F2F4",
+    "text_secondary": "#C3C8D0",
+    "text_tertiary": "#A0A8B4",
+    "text_disabled": "#7D8794",
+    "border": "#454C57",
+    "danger": "#FF8993",
+    "success": "#65D49A",
+    "warning": "#EFBC69",
+    "info": "#73ADFF"
+  }
+}

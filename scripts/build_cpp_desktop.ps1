@@ -1,0 +1,66 @@
+param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Release', [switch]$Deploy)
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$pythonPath = Join-Path $projectRoot '.venv\Scripts\python.exe'
+& $pythonPath (Join-Path $PSScriptRoot 'setup_cpp_qt.py')
+if ($LASTEXITCODE -ne 0) { throw 'Private Qt SDK is missing or incomplete' }
+& $pythonPath (Join-Path $PSScriptRoot 'generate_cpp_authoring.py') --check
+if ($LASTEXITCODE -ne 0) { throw 'C++ authoring defaults differ from the Python reference' }
+$sdkRoot = Join-Path $projectRoot 'cpp\.cache\qt-sdk\sdk'
+$qtRoot = Join-Path $sdkRoot '6.11.3\mingw_64'
+$compilerRoot = Join-Path $sdkRoot 'Tools\mingw1310_64\bin'
+$cmakePath = Join-Path $projectRoot '.venv\Scripts\cmake.exe'
+$ctestPath = Join-Path $projectRoot '.venv\Scripts\ctest.exe'
+$ninjaPath = Join-Path $projectRoot '.venv\Scripts\ninja.exe'
+$buildPath = Join-Path $projectRoot "cpp\build-Qt-$Configuration"
+$originalPath = $env:PATH
+try {
+    $env:PATH = "$compilerRoot;$qtRoot\bin;$originalPath"
+    & $cmakePath -S (Join-Path $projectRoot 'cpp') -B $buildPath -G Ninja "-DCMAKE_BUILD_TYPE=$Configuration" "-DCMAKE_CXX_COMPILER=$compilerRoot\g++.exe" "-DCMAKE_C_COMPILER=$compilerRoot\gcc.exe" "-DCMAKE_MAKE_PROGRAM=$ninjaPath" "-DCMAKE_PREFIX_PATH=$qtRoot" -DDEINTUNES_BUILD_DESKTOP=ON
+    if ($LASTEXITCODE -ne 0) { throw 'Qt desktop configuration failed' }
+    & $cmakePath --build $buildPath --parallel 2
+    if ($LASTEXITCODE -ne 0) { throw 'Qt desktop build failed' }
+    foreach ($dllName in @('libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll')) {
+        Copy-Item -LiteralPath (Join-Path $compilerRoot $dllName) -Destination $buildPath -Force
+    }
+    & $ctestPath --test-dir $buildPath -C $Configuration --output-on-failure
+    if ($LASTEXITCODE -ne 0) { throw 'Qt desktop tests failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\host_index_parity.py') --executable (Join-Path $buildPath 'host-index-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ PC-index compatibility failed' }
+    if ($Deploy) {
+        $appPath = Join-Path $buildPath 'app'
+        $resolvedApp = [IO.Path]::GetFullPath($appPath)
+        if (-not $resolvedApp.StartsWith(([IO.Path]::GetFullPath($projectRoot) + '\'), [StringComparison]::OrdinalIgnoreCase) -or (Split-Path -Leaf $resolvedApp) -ne 'app') { throw 'Deployment target is outside the project build directory' }
+        $checkedParent = Get-Item -LiteralPath $buildPath -Force
+        while ($checkedParent.FullName.Length -ge $projectRoot.Length) {
+            if ($checkedParent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Deployment parent must not be a link' }
+            if ($checkedParent.FullName -eq $projectRoot) { break }
+            $checkedParent = $checkedParent.Parent
+        }
+        if (Test-Path -LiteralPath $resolvedApp) {
+            if ((Get-Item -LiteralPath $resolvedApp -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Deployment target must not be a link' }
+            Remove-Item -LiteralPath $resolvedApp -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $appPath -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $buildPath 'deintunes-desktop.exe') -Destination (Join-Path $appPath 'DeinTunes.exe') -Force
+        & (Join-Path $qtRoot 'bin\windeployqt.exe') --release --no-translations --skip-plugin-types generic,networkinformation,tls,sqldrivers --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-compiler-runtime (Join-Path $appPath 'DeinTunes.exe')
+        if ($LASTEXITCODE -ne 0) { throw 'Qt desktop deployment failed' }
+        $sqlPlugins = Join-Path $appPath 'sqldrivers'
+        New-Item -ItemType Directory -Path $sqlPlugins -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $qtRoot 'plugins\sqldrivers\qsqlite.dll') -Destination $sqlPlugins -Force
+        foreach ($dllName in @('libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll')) {
+            Copy-Item -LiteralPath (Join-Path $compilerRoot $dllName) -Destination $appPath -Force
+        }
+        $translationsPath = Join-Path $appPath 'translations'
+        New-Item -ItemType Directory -Path $translationsPath -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $qtRoot 'translations\qtbase_de.qm') -Destination $translationsPath -Force
+        "[Paths]`nPlugins=." | Set-Content -LiteralPath (Join-Path $appPath 'qt.conf') -Encoding ASCII
+        Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $appPath 'LICENSE-DeinTunes.txt') -Force
+        Copy-Item -LiteralPath (Join-Path $projectRoot 'native\LICENSE-iOpenPod') -Destination (Join-Path $appPath 'LICENSE-iOpenPod.txt') -Force
+        Copy-Item -LiteralPath (Join-Path $projectRoot 'cpp\resources\licenses') -Destination (Join-Path $appPath 'licenses') -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $projectRoot 'cpp\vendor\zlib\LICENSE') -Destination (Join-Path $appPath 'licenses\zlib.txt') -Force
+        & $pythonPath (Join-Path $PSScriptRoot 'check_cpp_desktop_runtime.py') --build-dir $buildPath
+        if ($LASTEXITCODE -ne 0) { throw 'Standalone C++ runtime verification failed' }
+        Write-Output (Join-Path $appPath 'DeinTunes.exe')
+    }
+} finally { $env:PATH = $originalPath }

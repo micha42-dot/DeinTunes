@@ -1,0 +1,88 @@
+name: C++ core
+on:
+  push:
+  pull_request:
+jobs:
+  core:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check reference field layouts
+        run: python scripts/generate_cpp_fields.py --check
+      - name: Check HASH58 constants
+        run: python scripts/generate_cpp_hash58.py --check
+      - name: Check HASH72 constants
+        run: python scripts/generate_cpp_hash72.py --check
+      - name: Check pinned compression sources
+        run: python scripts/vendor_cpp_zlib.py
+      - name: Check Unicode sorting data
+        run: python scripts/generate_cpp_unicode.py --check
+      - name: Check ITHMB format registry
+        run: python scripts/generate_cpp_ithmb_formats.py --check
+      - name: Install timezone generation input
+        run: python -m pip install tzdata==2026.4 pycryptodome==3.23.0 Pillow==11.3.0 numpy==2.5.3
+      - name: Check fresh authoring defaults
+        run: python scripts/generate_cpp_authoring.py --check
+      - name: Check bundled timezone inputs
+        run: python scripts/generate_cpp_timezones.py --check
+      - name: Install Linux crypto development files
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y libssl-dev
+      - name: Install macOS crypto development files
+        if: runner.os == 'macOS'
+        run: brew install openssl@3
+      - name: Locate macOS crypto development files
+        if: runner.os == 'macOS'
+        run: echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake -S cpp -B cpp/build-ci -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build cpp/build-ci --config Release --parallel 2
+      - name: Test
+        run: ctest --test-dir cpp/build-ci -C Release --output-on-failure
+      - name: Compare database index with Python reference
+        run: python cpp/tests/reference_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/deintunes-db-inspect.exe' || 'deintunes-db-inspect' }}"
+      - name: Compare metadata reader with Python reference
+        run: python cpp/tests/metadata_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/deintunes-db-inspect.exe' || 'deintunes-db-inspect' }}"
+      - name: Compare device time and smart playlists with Python reference
+        run: python cpp/tests/time_smart_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare HASH58 with Python reference
+        run: python cpp/tests/hash58_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare text and chapters with Python reference
+        run: python cpp/tests/mhod_codec_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare record editing and playlist entries with Python reference
+        run: python cpp/tests/record_codec_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare database drafts with Python reference
+        run: python cpp/tests/database_rewrite_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare list insertion, removal and order with Python reference
+        run: python cpp/tests/database_rebuild_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Check identities and references in Python-produced databases
+        run: python cpp/tests/database_references_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare single and batch MP3/playlist drafts with Python reference
+        run: python cpp/tests/music_addition_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare Unicode and library indices with Python reference
+        run: python cpp/tests/library_index_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare smart playlist selections with Python reference
+        run: python cpp/tests/smart_evaluation_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare smart playlist membership drafts with Python reference
+        run: python cpp/tests/smart_materialization_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare smart playlist dependency batches with Python reference
+        run: python cpp/tests/smart_refresh_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare HASH72 with Python reference
+        run: python cpp/tests/hash72_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare compressed databases with Python reference
+        run: python cpp/tests/database_compression_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare podcast grouping with Python reference
+        run: python cpp/tests/podcast_grouping_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare ArtworkDB metadata with Python reference
+        run: python cpp/tests/artwork_database_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare ITHMB raster codecs with Python reference
+        run: python cpp/tests/ithmb_codec_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare desktop read model with Python reference
+        run: python cpp/tests/desktop_library_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"

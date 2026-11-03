@@ -1,0 +1,279 @@
+
+from PyQt6.QtCore import QPoint, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QAction, QFont
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
+
+from iopenpod.infrastructure.i18n import tr
+from iopenpod.infrastructure.theme_renderer import TrackTitleBarPaints, render_track_title_bar_paints
+
+from ..glyphs import glyph_icon
+from ..styles import (
+    FONT_FAMILY,
+    Design,
+    Metrics,
+    current_theme,
+    input_css,
+    paint_css,
+)
+from ..theme_refresh import apply_widget_stylesheet
+
+_TITLE_BAR_SEARCH_WIDTH = 190
+_TITLE_BAR_SEARCH_HEIGHT = 32
+
+
+
+
+
+
+class TrackListTitleBar(QFrame):
+    """Draggable title bar for the track list panel."""
+
+    search_changed = pyqtSignal(str)
+
+    def __init__(self, splitterToControl):
+        super().__init__()
+        self.splitter = splitterToControl
+        self.dragging = False
+        self.dragStartPos = QPoint()
+        self._fullscreen_mode = False
+        self.setMouseTracking(True)
+        self.titleBarLayout = QHBoxLayout(self)
+        self.titleBarLayout.setContentsMargins((14), 0, (10), 0)
+        self.splitter.splitterMoved.connect(self.enforceMinHeight)
+
+        title_bar_height = max(40, Metrics.FONT_TITLE * 2)
+        self.setMinimumHeight(title_bar_height)
+        self.setMaximumHeight(title_bar_height)
+        self.setFixedHeight(title_bar_height)
+
+        self.title = QLabel(tr('Tracks'))
+        self.title.setFont(QFont(FONT_FAMILY, Metrics.FONT_BROWSER_TITLE, QFont.Weight.Bold))
+
+        self.button1 = QPushButton()
+        self._icon_size = QSize(18, 18)
+        self.button1.setToolTip(tr('Minimize'))
+        self.button1.clicked.connect(self._toggleMinimize)
+
+        self.button2 = QPushButton()
+        self.button2.setToolTip(tr('Maximize'))
+        self.button2.clicked.connect(self._toggleMaximize)
+
+        self.search = QLineEdit(self)
+        self.search.setObjectName("trackListTitleSearchField")
+        self.search.setPlaceholderText(tr('Search tracks'))
+        self.search.setAccessibleName("Search tracks")
+        self.search.setToolTip(
+            tr('Search visible and hidden track metadata in the current list')
+        )
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedSize(
+            _TITLE_BAR_SEARCH_WIDTH,
+            _TITLE_BAR_SEARCH_HEIGHT,
+        )
+        self._search_icon_action: QAction | None = None
+        self.search.textChanged.connect(self.search_changed.emit)
+
+        self.titleBarLayout.addWidget(self.title)
+        self.titleBarLayout.addStretch()
+        self.titleBarLayout.addWidget(self.search)
+        self.titleBarLayout.addWidget(self.button1)
+        self.titleBarLayout.addWidget(self.button2)
+
+        self.resetColor()
+
+    def setTitle(self, title: str):
+        """Set the title text."""
+        self.title.setText(tr(title))
+
+    def setSearchQuery(self, query: str) -> None:
+        """Synchronize the title-bar field with its attached track list."""
+        self.search.setText(query)
+
+    def setColor(
+        self,
+        r: int,
+        g: int,
+        b: int,
+        text: tuple[int, int, int] | None = None,
+        text_secondary: tuple[int, int, int] | None = None,
+        contrast_ensured: bool = False,
+    ):
+        """Set the title bar color using a limited, contrast-aware palette."""
+        self._theme_color_args = (r, g, b, text, text_secondary, contrast_ensured)
+        paints = render_track_title_bar_paints(
+            current_theme(),
+            (r, g, b),
+            text_rgb=text,
+            text_secondary_rgb=text_secondary,
+            contrast_ensured=contrast_ensured,
+        )
+        self._apply_paints(paints)
+
+    def setFullscreenMode(self, fullscreen: bool):
+        """Enable/disable fullscreen mode. Hides buttons and disables dragging."""
+        self._fullscreen_mode = fullscreen
+        self.button1.setVisible(not fullscreen)
+        self.button2.setVisible(not fullscreen)
+        self.unsetCursor()
+
+    def resetColor(self):
+        """Reset to the default limited title-bar palette."""
+        self._theme_color_args = None
+        self._apply_paints(
+            render_track_title_bar_paints(
+                current_theme(),
+                current_theme().paint("playlist.regular").color.rgb,
+            )
+        )
+
+    def refresh_theme_colors(self):
+        if self._theme_color_args is None:
+            self.resetColor()
+        else:
+            self.setColor(*self._theme_color_args)
+
+    def _set_handle_color(self):
+        """Keep the splitter handle invisible in every interaction state."""
+        apply_widget_stylesheet(self.splitter, """
+            QSplitter::handle:vertical {{
+                background: transparent;
+            }}
+            QSplitter::handle:vertical:hover {{
+                background: transparent;
+            }}
+            QSplitter::handle:vertical:pressed {{
+                background: transparent;
+            }}
+        """)
+
+    def _apply_paints(self, paints: TrackTitleBarPaints) -> None:
+        apply_widget_stylesheet(self,
+            f"QFrame {{ background: {paint_css('canvas.default')}; border: none; "
+            f"border-bottom: 1px solid {paint_css('border.subtle')}; border-radius: 0px; }} "
+            f"QLabel {{ color: {paint_css('text.primary')}; font-size: {Metrics.FONT_MD}pt; "
+            "font-weight: 500; background: transparent; border: none; }")
+        self.titleBarLayout.setContentsMargins(Design.PAGE_MARGIN, 6, Design.PAGE_MARGIN, 6)
+        self.setFixedHeight(48)
+        self._set_handle_color()
+        self._refresh_button_icons(paints.icon_text.css)
+        self._refresh_search_style(paints)
+        self.search.setFixedHeight(32)
+
+    def _refresh_search_style(self, paints: TrackTitleBarPaints) -> None:
+        apply_widget_stylesheet(self.search, input_css())
+        icon = glyph_icon("search", 15, paints.icon_text.css)
+        if icon is None:
+            return
+        if self._search_icon_action is None:
+            self._search_icon_action = self.search.addAction(
+                icon,
+                QLineEdit.ActionPosition.LeadingPosition,
+            )
+        else:
+            self._search_icon_action.setIcon(icon)
+
+    def _refresh_button_icons(self, color: str) -> None:
+        down_icon = glyph_icon("chevron-down", 18, color)
+        if down_icon:
+            self.button1.setIcon(down_icon)
+            self.button1.setIconSize(self._icon_size)
+            self.button1.setText("")
+        else:
+            self.button1.setText("▼")
+
+        up_icon = glyph_icon("chevron-up", 18, color)
+        if up_icon:
+            self.button2.setIcon(up_icon)
+            self.button2.setIconSize(self._icon_size)
+            self.button2.setText("")
+        else:
+            self.button2.setText("▲")
+
+    def _toggleMinimize(self):
+        """Minimize the track list panel."""
+        total = self._available_splitter_height()
+        min_height = self.minimumHeight()
+        # Set track panel to minimum (just title bar)
+        self.splitter.setSizes([max(total - min_height, 0), min_height])
+        self.enforceMinHeight()
+
+    def _toggleMaximize(self):
+        """Maximize the track list panel."""
+        total = self._available_splitter_height()
+        track_height = max(int(total * 0.8), self.minimumHeight() + 1)
+        grid_height = max(total - track_height, 0)
+        self.splitter.setSizes([grid_height, track_height])
+        self.enforceMinHeight()
+
+    def _available_splitter_height(self) -> int:
+        """Return the real splitter height even during collapsed-size transitions."""
+
+        sizes = self.splitter.sizes()
+        reported_total = sum(sizes)
+        widget_height = self.splitter.height()
+        return max(reported_total, widget_height, self.minimumHeight())
+
+    def mousePressEvent(self, a0):
+        if a0 and a0.button() == Qt.MouseButton.LeftButton:
+            if not self._fullscreen_mode and self.childAt(a0.pos()) is None:
+                self.dragging = True
+                self.dragStartPos = a0.globalPosition().toPoint()
+                a0.accept()
+            else:
+                a0.ignore()
+
+    def mouseMoveEvent(self, a0):
+        if self.dragging and a0:
+            self.dragStartPos = a0.globalPosition().toPoint()
+
+            new_pos = self.splitter.mapFromGlobal(
+                a0.globalPosition().toPoint()).y()
+
+            parent = self.splitter.parent()
+            max_pos = parent.height() - self.splitter.handleWidth() if parent else 0
+
+            new_pos = max(0, min(new_pos, max_pos))
+
+            # move the splitter handle
+            self.splitter.moveSplitter(new_pos, 1)
+            a0.accept()
+        elif a0:
+            a0.ignore()
+
+    def mouseReleaseEvent(self, a0):
+        if a0 and a0.button() == Qt.MouseButton.LeftButton:
+            self.dragging = False
+            a0.accept()
+
+    def enterEvent(self, event):  # type: ignore[override]
+        if event and not self._fullscreen_mode:
+            pos = event.position().toPoint()
+            if self.childAt(pos) is None:
+                self.setCursor(Qt.CursorShape.SizeVerCursor)
+            else:
+                self.unsetCursor()
+
+    def leaveEvent(self, a0):
+        self.unsetCursor()
+        super().leaveEvent(a0)
+
+    def enforceMinHeight(self):
+        sizes = self.splitter.sizes()
+        min_height = self.minimumHeight()
+        parent = self.parent()
+        if sizes[1] <= min_height:
+            if parent:
+                for child in parent.children():
+                    if isinstance(child, QWidget) and child != self:
+                        child.hide()
+        else:
+            if parent:
+                for child in parent.children():
+                    if isinstance(child, QWidget):
+                        child.show()
+
+        if sizes[1] < min_height:
+            total = sizes[0] + sizes[1]
+            sizes[1] = min_height
+            sizes[0] = max(total - min_height, 0)
+            self.splitter.setSizes(sizes)

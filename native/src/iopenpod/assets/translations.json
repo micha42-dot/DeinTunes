@@ -1,0 +1,5126 @@
+{
+  "DeinTunes · iOpenPod": {
+    "de": "DeinTunes · iOpenPod",
+    "en": "DeinTunes · iOpenPod"
+  },
+  "Deine Mediathek auf dem iPod": {
+    "de": "Deine Mediathek auf dem iPod",
+    "en": "Your library on your iPod"
+  },
+  "Schließe deinen iPod an und wähle ihn aus.\nDanach kannst du Musik, Podcasts und Playlists verwalten.": {
+    "de": "Schließe deinen iPod an und wähle ihn aus.\nDanach kannst du Musik, Podcasts und Playlists verwalten.",
+    "en": "Connect and select your iPod.\nThen manage your music, podcasts and playlists."
+  },
+  "iPod auswählen": {
+    "de": "iPod auswählen",
+    "en": "Select iPod"
+  },
+  "Loading iPod...": {
+    "de": "iPod wird geladen…",
+    "en": "Loading iPod..."
+  },
+  "Reading library and device settings.": {
+    "de": "Mediathek und Geräteeinstellungen werden gelesen.",
+    "en": "Reading library and device settings."
+  },
+  "Could Not Load iPod": {
+    "de": "iPod konnte nicht geladen werden",
+    "en": "Could Not Load iPod"
+  },
+  "Rename Failed": {
+    "de": "Umbenennen fehlgeschlagen",
+    "en": "Rename Failed"
+  },
+  "Failed to rename iPod:\n{v0}": {
+    "de": "iPod konnte nicht umbenannt werden:\n{v0}",
+    "en": "Failed to rename iPod:\n{v0}"
+  },
+  "Eject Failed": {
+    "de": "Auswerfen fehlgeschlagen",
+    "en": "Eject Failed"
+  },
+  "Failed to eject the iPod:\n{v0}": {
+    "de": "iPod konnte nicht ausgeworfen werden:\n{v0}",
+    "en": "Failed to eject the iPod:\n{v0}"
+  },
+  "Save Failed": {
+    "de": "Speichern fehlgeschlagen",
+    "en": "Save Failed"
+  },
+  "Could not save quick changes to iPod:\n{v0}\n\niOpenPod is reloading the device view from the iPod.": {
+    "de": "Änderungen konnten nicht auf dem iPod gespeichert werden:\n{v0}\n\nDie Geräteansicht wird neu vom iPod geladen.",
+    "en": "Could not save quick changes to iPod:\n{v0}\n\niOpenPod is reloading the device view from the iPod."
+  },
+  "Download Failed": {
+    "de": "Download fehlgeschlagen",
+    "en": "Download Failed"
+  },
+  "Could not download sync tools:\n\n{v0}": {
+    "de": "Sync-Werkzeuge konnten nicht geladen werden:\n\n{v0}",
+    "en": "Could not download sync tools:\n\n{v0}"
+  },
+  "Ausgewählte Inhalte werden vom iPod entfernt…": {
+    "de": "Ausgewählte Inhalte werden vom iPod entfernt…",
+    "en": "Removing selected items from the iPod…"
+  },
+  "Could Not Trim Database": {
+    "de": "Datenbank konnte nicht verkleinert werden",
+    "en": "Could Not Trim Database"
+  },
+  "Not Enough Space": {
+    "de": "Nicht genügend Speicherplatz",
+    "en": "Not Enough Space"
+  },
+  "The selected sync is larger than the iPod's free space.": {
+    "de": "Die ausgewählten Inhalte benötigen mehr Platz, als auf dem iPod frei ist.",
+    "en": "The selected sync is larger than the iPod's free space."
+  },
+  "Sync Failed": {
+    "de": "Synchronisierung fehlgeschlagen",
+    "en": "Sync Failed"
+  },
+  "Sync Error": {
+    "de": "Sync-Fehler",
+    "en": "Sync Error"
+  },
+  "Save Partial Sync?": {
+    "de": "Teilweise Synchronisierung speichern?",
+    "en": "Save Partial Sync?"
+  },
+  "{v0} {v1} were successfully copied to your iPod before the sync was cancelled.": {
+    "de": "Vor dem Abbruch erfolgreich auf den iPod kopiert: {v0} {v1}.",
+    "en": "{v0} {v1} were successfully copied to your iPod before the sync was cancelled."
+  },
+  "Reading dropped files...": {
+    "de": "Hineingezogene Dateien werden gelesen…",
+    "en": "Reading dropped files..."
+  },
+  "Set Up Sync Tools": {
+    "de": "Sync-Werkzeuge einrichten",
+    "en": "Set Up Sync Tools"
+  },
+  "Set up Sync Tools": {
+    "de": "Sync-Werkzeuge einrichten",
+    "en": "Set up Sync Tools"
+  },
+  "Downloading": {
+    "de": "Wird heruntergeladen",
+    "en": "Downloading"
+  },
+  "Downloading Tools…": {
+    "de": "Werkzeuge werden geladen…",
+    "en": "Downloading Tools…"
+  },
+  "Preparing download…": {
+    "de": "Download wird vorbereitet…",
+    "en": "Preparing download…"
+  },
+  "Quick Changes Still Saving": {
+    "de": "Änderungen werden noch gespeichert",
+    "en": "Quick Changes Still Saving"
+  },
+  "iOpenPod is still saving pending quick changes. Please wait for {v0} to finish before starting a full sync.": {
+    "de": "Ausstehende Änderungen werden noch gespeichert. Bitte warten, bis {v0} abgeschlossen ist, bevor du einen vollständigen Sync startest.",
+    "en": "iOpenPod is still saving pending quick changes. Please wait for {v0} to finish before starting a full sync."
+  },
+  "Library Loading": {
+    "de": "Mediathek wird geladen",
+    "en": "Library Loading"
+  },
+  "Please wait for the iPod library to finish loading.": {
+    "de": "Bitte warten, bis die iPod-Mediathek vollständig geladen ist.",
+    "en": "Please wait for the iPod library to finish loading."
+  },
+  "No Device": {
+    "de": "Kein Gerät",
+    "en": "No Device"
+  },
+  "No iPod device selected.": {
+    "de": "Kein iPod ausgewählt.",
+    "en": "No iPod device selected."
+  },
+  "Sync Running": {
+    "de": "Sync läuft",
+    "en": "Sync Running"
+  },
+  "Please wait for the current sync to finish.": {
+    "de": "Bitte warten, bis die aktuelle Synchronisierung abgeschlossen ist.",
+    "en": "Please wait for the current sync to finish."
+  },
+  "Normalize iPod Tags": {
+    "de": "iPod-Tags normalisieren",
+    "en": "Normalize iPod Tags"
+  },
+  "Load an iPod library before running tag normalization.": {
+    "de": "Vor der Tag-Normalisierung bitte eine iPod-Mediathek laden.",
+    "en": "Load an iPod library before running tag normalization."
+  },
+  "No tracks were found in this iPod library.": {
+    "de": "In dieser iPod-Mediathek wurden keine Titel gefunden.",
+    "en": "No tracks were found in this iPod library."
+  },
+  "No iPod-specific metadata fixes were found for this library.": {
+    "de": "Für diese Mediathek wurden keine iPod-spezifischen Metadatenkorrekturen gefunden.",
+    "en": "No iPod-specific metadata fixes were found for this library."
+  },
+  "Save In Progress": {
+    "de": "Speichern läuft",
+    "en": "Save In Progress"
+  },
+  "iOpenPod is still saving {v0} to the iPod. Try ejecting again when the save finishes.": {
+    "de": "{v0} wird noch auf dem iPod gespeichert. Bitte nach Abschluss erneut auswerfen.",
+    "en": "iOpenPod is still saving {v0} to the iPod. Try ejecting again when the save finishes."
+  },
+  "Still Reading iPod": {
+    "de": "iPod wird noch gelesen",
+    "en": "Still Reading iPod"
+  },
+  "iOpenPod is still finishing background reads from the iPod. Try ejecting again in a moment.": {
+    "de": "Im Hintergrund wird noch vom iPod gelesen. Bitte gleich erneut auswerfen.",
+    "en": "iOpenPod is still finishing background reads from the iPod. Try ejecting again in a moment."
+  },
+  "Sync In Progress": {
+    "de": "Synchronisierung läuft",
+    "en": "Sync In Progress"
+  },
+  "Please wait for the current sync to finish before ejecting.": {
+    "de": "Bitte vor dem Auswerfen den laufenden Sync abschließen lassen.",
+    "en": "Please wait for the current sync to finish before ejecting."
+  },
+  "Sync-Einstellungen": {
+    "de": "Sync-Einstellungen",
+    "en": "Sync settings"
+  },
+  "Bitte zuerst einen iPod auswählen. Jeder neue iPod wird zunächst vollständig manuell verwaltet.": {
+    "de": "Bitte zuerst einen iPod auswählen. Jeder neue iPod wird zunächst vollständig manuell verwaltet.",
+    "en": "Select an iPod first. Every new iPod starts with fully manual management."
+  },
+  "Sync läuft": {
+    "de": "Sync läuft",
+    "en": "Sync in progress"
+  },
+  "Bitte den laufenden Vorgang zuerst abschließen oder abbrechen.": {
+    "de": "Bitte den laufenden Vorgang zuerst abschließen oder abbrechen.",
+    "en": "Finish or cancel the current operation first."
+  },
+  "Unsupported iPod": {
+    "de": "Nicht unterstützter iPod",
+    "en": "Unsupported iPod"
+  },
+  "This iPod does not support podcasts.": {
+    "de": "Dieser iPod unterstützt keine Podcasts.",
+    "en": "This iPod does not support podcasts."
+  },
+  "Übertragung läuft bereits. Bitte anschließend erneut hineinziehen.": {
+    "de": "Übertragung läuft bereits. Bitte anschließend erneut hineinziehen.",
+    "en": "A transfer is already in progress. Please drag the items again afterwards."
+  },
+  "Die ausgewählten Medien sind bereits auf dem iPod oder konnten nicht eingelesen werden.": {
+    "de": "Die ausgewählten Medien sind bereits auf dem iPod oder konnten nicht eingelesen werden.",
+    "en": "The selected media are already on the iPod or could not be read."
+  },
+  "Please wait for the current sync to finish before converting an album.": {
+    "de": "Bitte vor der Albumkonvertierung den laufenden Sync abschließen lassen.",
+    "en": "Please wait for the current sync to finish before converting an album."
+  },
+  "Please select an iPod device first.": {
+    "de": "Bitte zuerst einen iPod auswählen.",
+    "en": "Please select an iPod device first."
+  },
+  "Album Conversion": {
+    "de": "Albumkonvertierung",
+    "en": "Album Conversion"
+  },
+  "Choose an album with at least two tracks.": {
+    "de": "Bitte ein Album mit mindestens zwei Titeln auswählen.",
+    "en": "Choose an album with at least two tracks."
+  },
+  "Please wait for the current sync to finish before splitting chapters.": {
+    "de": "Bitte vor dem Aufteilen der Kapitel den laufenden Sync abschließen lassen.",
+    "en": "Please wait for the current sync to finish before splitting chapters."
+  },
+  "Database Storage Updated": {
+    "de": "Datenbankspeicher aktualisiert",
+    "en": "Database Storage Updated"
+  },
+  "Shortened this field on {v0:,} track(s) and rewrote the database.": {
+    "de": "Dieses Feld bei {v0:,} Titeln gekürzt und die Datenbank neu geschrieben.",
+    "en": "Shortened this field on {v0:,} track(s) and rewrote the database."
+  },
+  "Löschvorgang abgeschlossen. Mediathek wird aktualisiert.": {
+    "de": "Löschvorgang abgeschlossen. Mediathek wird aktualisiert.",
+    "en": "Deletion completed. Refreshing library."
+  },
+  "Nicht gelöscht": {
+    "de": "Nicht gelöscht",
+    "en": "Not deleted"
+  },
+  "iOpenPod needs these tools to prepare and sync your media.\nDownload them automatically now? (~80 MB)": {
+    "de": "Diese Werkzeuge werden zum Vorbereiten und Übertragen deiner Medien benötigt.\nJetzt automatisch herunterladen? (ca. 80 MB)",
+    "en": "iOpenPod needs these tools to prepare and sync your media.\nDownload them automatically now? (~80 MB)"
+  },
+  "Not now": {
+    "de": "Nicht jetzt",
+    "en": "Not now"
+  },
+  "Download tools": {
+    "de": "Werkzeuge herunterladen",
+    "en": "Download tools"
+  },
+  "OK": {
+    "de": "OK",
+    "en": "OK"
+  },
+  "Invalid iPod Folder": {
+    "de": "Ungültiger iPod-Ordner",
+    "en": "Invalid iPod Folder"
+  },
+  "The selected folder does not appear to be a valid iPod root.\n\nExpected structure:\n  <selected folder>/iPod_Control/iTunes/\n\nPlease select the root folder of your iPod.": {
+    "de": "Der gewählte Ordner ist kein gültiges iPod-Hauptverzeichnis.\n\nErwartete Struktur:\n  <gewählter Ordner>/iPod_Control/iTunes/\n\nBitte das Hauptverzeichnis deines iPods auswählen.",
+    "en": "The selected folder does not appear to be a valid iPod root.\n\nExpected structure:\n  <selected folder>/iPod_Control/iTunes/\n\nPlease select the root folder of your iPod."
+  },
+  "iPod Not Writable": {
+    "de": "iPod nicht beschreibbar",
+    "en": "iPod Not Writable"
+  },
+  "Sync-Einstellungen nicht verfügbar": {
+    "de": "Sync-Einstellungen nicht verfügbar",
+    "en": "Sync settings unavailable"
+  },
+  "Sync-Einstellungen nicht gespeichert": {
+    "de": "Sync-Einstellungen nicht gespeichert",
+    "en": "Sync settings not saved"
+  },
+  "Manuelle Verwaltung": {
+    "de": "Manuelle Verwaltung",
+    "en": "Manual management"
+  },
+  "Es ist kein regelbasierter Sync aktiviert. Medien per Drag-and-drop oder über „Medien manuell auswählen“ hinzufügen.": {
+    "de": "Es ist kein regelbasierter Sync aktiviert. Medien per Drag-and-drop oder über „Medien manuell auswählen“ hinzufügen.",
+    "en": "Rule-based sync is disabled. Add media using drag and drop or “Select media manually”."
+  },
+  "Chapter Split": {
+    "de": "Kapitel aufteilen",
+    "en": "Chapter Split"
+  },
+  "Podcast auf iPod: loslassen, um die Übertragung zu starten": {
+    "de": "Podcast auf iPod: loslassen, um die Übertragung zu starten",
+    "en": "Podcast to iPod: release to start the transfer"
+  },
+  "Passende Kategorie auswählen": {
+    "de": "Passende Kategorie auswählen",
+    "en": "Select the matching category"
+  },
+  "Die Mediendaten passen nicht zum gewählten Ziel. Bitte Musik auf Musik, Podcasts auf Podcasts, Hörbücher auf Hörbücher und Videos auf die passende Video-Kategorie ziehen. Es wurde nichts übertragen.": {
+    "de": "Die Mediendaten passen nicht zum gewählten Ziel. Bitte Musik auf Musik, Podcasts auf Podcasts, Hörbücher auf Hörbücher und Videos auf die passende Video-Kategorie ziehen. Es wurde nichts übertragen.",
+    "en": "The media do not match this destination. Drag music to Music, podcasts to Podcasts, audiobooks to Audiobooks and videos to the matching video category. Nothing was transferred."
+  },
+  "Wiedergabefortschritt konnte nicht gespeichert werden.": {
+    "de": "Wiedergabefortschritt konnte nicht gespeichert werden.",
+    "en": "Playback progress could not be saved."
+  },
+  "iPod Busy": {
+    "de": "iPod beschäftigt",
+    "en": "iPod Busy"
+  },
+  "Another iOpenPod process is currently writing to this iPod. The iPod remains selected; wait for that save to finish, then rescan it.": {
+    "de": "Ein anderer iOpenPod-Prozess schreibt gerade auf diesen iPod. Das Gerät bleibt ausgewählt. Bitte den Schreibvorgang abwarten und anschließend neu einlesen.",
+    "en": "Another iOpenPod process is currently writing to this iPod. The iPod remains selected; wait for that save to finish, then rescan it."
+  },
+  "The selected folder could not be identified as an iPod.": {
+    "de": "Der gewählte Ordner konnte nicht als iPod erkannt werden.",
+    "en": "The selected folder could not be identified as an iPod."
+  },
+  "iPod Identification Failed": {
+    "de": "iPod-Erkennung fehlgeschlagen",
+    "en": "iPod Identification Failed"
+  },
+  "Linux iPod Identification Setup": {
+    "de": "iPod-Erkennung unter Linux einrichten",
+    "en": "Linux iPod Identification Setup"
+  },
+  "Copy these commands into a host terminal and run them. They install the iOpenPod udev rule and trigger only the selected iPod block device.": {
+    "de": "Diese Befehle in ein Terminal auf dem PC kopieren und ausführen. Sie installieren die iOpenPod-udev-Regel und aktualisieren nur das ausgewählte iPod-Blockgerät.",
+    "en": "Copy these commands into a host terminal and run them. They install the iOpenPod udev rule and trigger only the selected iPod block device."
+  },
+  "When you're finished, close this window to scan for your iPod again.": {
+    "de": "Anschließend dieses Fenster schließen, um erneut nach dem iPod zu suchen.",
+    "en": "When you're finished, close this window to scan for your iPod again."
+  },
+  "Commands copied. Paste them into a host terminal, review once more, and run them.": {
+    "de": "Befehle kopiert. In ein Terminal einfügen, nochmals prüfen und ausführen.",
+    "en": "Commands copied. Paste them into a host terminal, review once more, and run them."
+  },
+  "iOpenPod needs one-time Linux host setup to read this iPod's Apple product serial.": {
+    "de": "Zum Lesen der Apple-Produktseriennummer ist eine einmalige Einrichtung auf diesem Linux-PC nötig.",
+    "en": "iOpenPod needs one-time Linux host setup to read this iPod's Apple product serial."
+  },
+  "iOpenPod could not determine this iPod's exact model number.": {
+    "de": "Die genaue Modellnummer dieses iPods konnte nicht ermittelt werden.",
+    "en": "iOpenPod could not determine this iPod's exact model number."
+  },
+  "Clipboard unavailable. Select the commands and copy them manually.": {
+    "de": "Zwischenablage nicht verfügbar. Bitte die Befehle auswählen und manuell kopieren.",
+    "en": "Clipboard unavailable. Select the commands and copy them manually."
+  },
+  "iOpenPod": {
+    "de": "iOpenPod",
+    "en": "iOpenPod"
+  },
+  "Übertragung auf den iPod bestätigen": {
+    "de": "Übertragung auf den iPod bestätigen",
+    "en": "Confirm transfer to iPod"
+  },
+  "Diesen Sync wirklich ausführen?\n\nZiel: {v0}": {
+    "de": "Diesen Sync wirklich ausführen?\n\nZiel: {v0}",
+    "en": "Run this sync?\n\nDestination: {v0}"
+  },
+  "Ich bestätige die oben aufgeführten Änderungen und Löschungen.": {
+    "de": "Ich bestätige die oben aufgeführten Änderungen und Löschungen.",
+    "en": "I confirm the changes and deletions listed above."
+  },
+  "Open With": {
+    "de": "Öffnen mit",
+    "en": "Open With"
+  },
+  "Über DeinTunes": {
+    "de": "Über DeinTunes",
+    "en": "About DeinTunes"
+  },
+  "DeinTunes": {
+    "de": "DeinTunes",
+    "en": "DeinTunes"
+  },
+  "Autor von DeinTunes: Michael Förtsch": {
+    "de": "Autor von DeinTunes: Michael Förtsch",
+    "en": "DeinTunes author: Michael Förtsch"
+  },
+  "Schließen": {
+    "de": "Schließen",
+    "en": "Close"
+  },
+  "Unify Artwork": {
+    "de": "Cover vereinheitlichen",
+    "en": "Unify Artwork"
+  },
+  "Choose Artwork": {
+    "de": "Cover auswählen",
+    "en": "Choose Artwork"
+  },
+  "{v0} - {v1} track{v2}": {
+    "de": "{v0} – Titel: {v1}{v2}",
+    "en": "{v0} - {v1} track{v2}"
+  },
+  "Cancel": {
+    "de": "Abbrechen",
+    "en": "Cancel"
+  },
+  "Add a note about this backup…": {
+    "de": "Notiz zu diesem Backup hinzufügen…",
+    "en": "Add a note about this backup…"
+  },
+  "Optional note saved with this backup snapshot": {
+    "de": "Optionale Notiz zu diesem Sicherungsstand",
+    "en": "Optional note saved with this backup snapshot"
+  },
+  "Export": {
+    "de": "Exportieren",
+    "en": "Export"
+  },
+  "Restore": {
+    "de": "Wiederherstellen",
+    "en": "Restore"
+  },
+  "Delete": {
+    "de": "Löschen",
+    "en": "Delete"
+  },
+  "Backup note saved": {
+    "de": "Backup-Notiz gespeichert",
+    "en": "Backup note saved"
+  },
+  "Back": {
+    "de": "Zurück",
+    "en": "Back"
+  },
+  "Backups": {
+    "de": "Backups",
+    "en": "Backups"
+  },
+  "Device Backups": {
+    "de": "Geräte-Backups",
+    "en": "Device Backups"
+  },
+  "Open": {
+    "de": "Öffnen",
+    "en": "Open"
+  },
+  "Open backup folder": {
+    "de": "Backup-Ordner öffnen",
+    "en": "Open backup folder"
+  },
+  "Backup Now": {
+    "de": "Jetzt sichern",
+    "en": "Backup Now"
+  },
+  "Creating backup…": {
+    "de": "Backup wird erstellt…",
+    "en": "Creating backup…"
+  },
+  "No backups yet.\n\nClick 'Backup Now' to create your first full device backup.\nBackups are stored on your PC and use content-addressable storage.\nOnly new or changed files are stored, saving disk space.": {
+    "de": "Noch keine Backups.\n\nMit „Jetzt sichern“ erstellst du dein erstes vollständiges Geräte-Backup.\nBackups liegen auf deinem PC. Identische Dateien werden gemeinsam genutzt.\nNur neue oder geänderte Dateien benötigen zusätzlichen Speicherplatz.",
+    "en": "No backups yet.\n\nClick 'Backup Now' to create your first full device backup.\nBackups are stored on your PC and use content-addressable storage.\nOnly new or changed files are stored, saving disk space."
+  },
+  "Backup Archive Could Not Be Loaded": {
+    "de": "Backup-Archiv konnte nicht geladen werden",
+    "en": "Backup Archive Could Not Be Loaded"
+  },
+  "{v0}\n\nDetails: {v1}": {
+    "de": "{v0}\n\nDetails: {v1}",
+    "en": "{v0}\n\nDetails: {v1}"
+  },
+  "{v0} backup{v1} · {v2} on disk · Latest: {v3}": {
+    "de": "Backups: {v0}{v1} · {v2} auf dem Datenträger · Letztes: {v3}",
+    "en": "{v0} backup{v1} · {v2} on disk · Latest: {v3}"
+  },
+  "Scanning Device": {
+    "de": "Gerät wird untersucht",
+    "en": "Scanning Device"
+  },
+  "Discovering files on iPod…": {
+    "de": "Dateien auf dem iPod werden erfasst…",
+    "en": "Discovering files on iPod…"
+  },
+  "Backup Failed": {
+    "de": "Backup fehlgeschlagen",
+    "en": "Backup Failed"
+  },
+  "An error occurred while creating the backup:\n\n{v0}": {
+    "de": "Beim Erstellen des Backups ist ein Fehler aufgetreten:\n\n{v0}",
+    "en": "An error occurred while creating the backup:\n\n{v0}"
+  },
+  "Choose a folder for the exported backup": {
+    "de": "Zielordner für das exportierte Backup auswählen",
+    "en": "Choose a folder for the exported backup"
+  },
+  "Export Backup Files": {
+    "de": "Backup-Dateien exportieren",
+    "en": "Export Backup Files"
+  },
+  "Export {v0:,} files ({v1}) to a new folder inside:\n\n{v2}\n\nExisting files will not be overwritten. The export will be placed in a new folder named after this snapshot.": {
+    "de": "{v0:,} Dateien ({v1}) in einen neuen Unterordner exportieren?\n\n{v2}\n\nVorhandene Dateien bleiben erhalten. Der neue Ordner wird nach diesem Sicherungsstand benannt.",
+    "en": "Export {v0:,} files ({v1}) to a new folder inside:\n\n{v2}\n\nExisting files will not be overwritten. The export will be placed in a new folder named after this snapshot."
+  },
+  "Exporting Backup Files": {
+    "de": "Backup-Dateien werden exportiert",
+    "en": "Exporting Backup Files"
+  },
+  "Preparing a safe export folder…": {
+    "de": "Sicherer Exportordner wird vorbereitet…",
+    "en": "Preparing a safe export folder…"
+  },
+  "Backup Export Failed": {
+    "de": "Backup-Export fehlgeschlagen",
+    "en": "Backup Export Failed"
+  },
+  "The backup could not be exported:\n\n{v0}\n\nThe original backup archive was not changed.": {
+    "de": "Das Backup konnte nicht exportiert werden:\n\n{v0}\n\nDas ursprüngliche Backup-Archiv wurde nicht verändert.",
+    "en": "The backup could not be exported:\n\n{v0}\n\nThe original backup archive was not changed."
+  },
+  "Confirm Restore": {
+    "de": "Wiederherstellung bestätigen",
+    "en": "Confirm Restore"
+  },
+  "Restore the iPod to this backup snapshot?\n\n{v0}Only the differences will be transferred — files that already\nmatch the backup will be left in place. Files not in the backup\nwill be removed.\n\nBefore changing anything, iOpenPod will create a verified safety\nbackup of the iPod's current state. Once file changes begin, the\nrestore will finish without cancellation to avoid leaving the\niPod halfway restored.\n\nContinue?": {
+    "de": "Den iPod auf diesen Sicherungsstand zurücksetzen?\n\n{v0}Nur Unterschiede werden übertragen. Bereits passende Dateien bleiben erhalten. Dateien, die nicht im Backup enthalten sind, werden entfernt.\n\nVor der ersten Änderung wird ein geprüftes Sicherheits-Backup des aktuellen iPod-Zustands erstellt. Sobald Dateiänderungen beginnen, wird die Wiederherstellung ohne Abbruchmöglichkeit abgeschlossen, damit der iPod nicht teilweise wiederhergestellt bleibt.\n\nFortfahren?",
+    "en": "Restore the iPod to this backup snapshot?\n\n{v0}Only the differences will be transferred — files that already\nmatch the backup will be left in place. Files not in the backup\nwill be removed.\n\nBefore changing anything, iOpenPod will create a verified safety\nbackup of the iPod's current state. Once file changes begin, the\nrestore will finish without cancellation to avoid leaving the\niPod halfway restored.\n\nContinue?"
+  },
+  "Verifying Integrity": {
+    "de": "Integrität wird geprüft",
+    "en": "Verifying Integrity"
+  },
+  "Verifying backup integrity…": {
+    "de": "Backup-Integrität wird geprüft…",
+    "en": "Verifying backup integrity…"
+  },
+  "Delete Backup": {
+    "de": "Backup löschen",
+    "en": "Delete Backup"
+  },
+  "Delete this backup snapshot?\n\nDevice: {v0}\nSnapshot: {v1}\nContents: {v2:,} files · {v3}\n\nFiles shared with other snapshots will be preserved.\nFiles unique to this snapshot will be permanently deleted.": {
+    "de": "Diesen Sicherungsstand löschen?\n\nGerät: {v0}\nSicherungsstand: {v1}\nInhalt: {v2:,} Dateien · {v3}\n\nDateien, die andere Sicherungsstände verwenden, bleiben erhalten. Ausschließlich hier verwendete Dateien werden endgültig gelöscht.",
+    "en": "Delete this backup snapshot?\n\nDevice: {v0}\nSnapshot: {v1}\nContents: {v2:,} files · {v3}\n\nFiles shared with other snapshots will be preserved.\nFiles unique to this snapshot will be permanently deleted."
+  },
+  "Deleting Backup Safely": {
+    "de": "Backup wird sicher gelöscht",
+    "en": "Deleting Backup Safely"
+  },
+  "Removing the snapshot, then preserving every file still used by another backup…": {
+    "de": "Sicherungsstand wird entfernt; Dateien anderer Backups bleiben erhalten…",
+    "en": "Removing the snapshot, then preserving every file still used by another backup…"
+  },
+  "Please wait…": {
+    "de": "Bitte warten…",
+    "en": "Please wait…"
+  },
+  "iPod": {
+    "de": "iPod",
+    "en": "iPod"
+  },
+  "LATEST": {
+    "de": "NEUESTES",
+    "en": "LATEST"
+  },
+  "SAFETY CHECKPOINT": {
+    "de": "SICHERHEITS-BACKUP",
+    "en": "SAFETY CHECKPOINT"
+  },
+  "Verified automatically immediately before a restore": {
+    "de": "Unmittelbar vor einer Wiederherstellung automatisch geprüft",
+    "en": "Verified automatically immediately before a restore"
+  },
+  "UNAVAILABLE": {
+    "de": "NICHT VERFÜGBAR",
+    "en": "UNAVAILABLE"
+  },
+  "Why unavailable: {v0}": {
+    "de": "Grund: {v0}",
+    "en": "Why unavailable: {v0}"
+  },
+  "{v0} device{v1}": {
+    "de": "Geräte: {v0}{v1}",
+    "en": "{v0} device{v1}"
+  },
+  "No devices yet": {
+    "de": "Noch keine Geräte",
+    "en": "No devices yet"
+  },
+  "Operation In Progress": {
+    "de": "Vorgang läuft",
+    "en": "Operation In Progress"
+  },
+  "Please wait for the current backup or restore to finish.": {
+    "de": "Bitte das laufende Backup oder die Wiederherstellung abwarten.",
+    "en": "Please wait for the current backup or restore to finish."
+  },
+  "Please connect and select an iPod first.": {
+    "de": "Bitte zuerst einen iPod anschließen und auswählen.",
+    "en": "Please connect and select an iPod first."
+  },
+  "{v0:,} / {v1:,} files ({v2}%)": {
+    "de": "{v0:,} / {v1:,} Dateien ({v2}%)",
+    "en": "{v0:,} / {v1:,} files ({v2}%)"
+  },
+  "Backup Complete": {
+    "de": "Backup abgeschlossen",
+    "en": "Backup Complete"
+  },
+  "{v0:,} files · {v1}": {
+    "de": "{v0:,} Dateien · {v1}",
+    "en": "{v0:,} files · {v1}"
+  },
+  "Please wait for the current backup, restore, export, or cleanup to finish.": {
+    "de": "Bitte das laufende Backup, die Wiederherstellung, den Export oder die Bereinigung abwarten.",
+    "en": "Please wait for the current backup, restore, export, or cleanup to finish."
+  },
+  "Backup Not Found": {
+    "de": "Backup nicht gefunden",
+    "en": "Backup Not Found"
+  },
+  "This backup is no longer present. Refreshing the archive.": {
+    "de": "Dieses Backup ist nicht mehr vorhanden. Das Archiv wird aktualisiert.",
+    "en": "This backup is no longer present. Refreshing the archive."
+  },
+  "Export Disabled — Catalog Needs Attention": {
+    "de": "Export deaktiviert – Katalog prüfen",
+    "en": "Export Disabled — Catalog Needs Attention"
+  },
+  "iOpenPod cannot safely materialize an invalid backup catalog.\n\nValidation details: {v0}": {
+    "de": "Ein ungültiger Backup-Katalog kann nicht sicher exportiert werden.\n\nPrüfergebnis: {v0}",
+    "en": "iOpenPod cannot safely materialize an invalid backup catalog.\n\nValidation details: {v0}"
+  },
+  "Backup Export Complete": {
+    "de": "Backup-Export abgeschlossen",
+    "en": "Backup Export Complete"
+  },
+  "Exported {v0:,} files ({v1}) to:\n\n{v2}": {
+    "de": "{v0:,} Dateien ({v1}) exportiert nach:\n\n{v2}",
+    "en": "Exported {v0:,} files ({v1}) to:\n\n{v2}"
+  },
+  "Connect the iPod this backup belongs to before restoring.": {
+    "de": "Vor der Wiederherstellung den zu diesem Backup gehörenden iPod anschließen.",
+    "en": "Connect the iPod this backup belongs to before restoring."
+  },
+  "Stable iPod Identity Required": {
+    "de": "Eindeutige iPod-Identität erforderlich",
+    "en": "Stable iPod Identity Required"
+  },
+  "iOpenPod cannot safely prove that this backup belongs to the connected iPod because no hardware serial number or FireWire GUID is available.\n\nReconnect and rescan the iPod, then complete any Linux identity setup iOpenPod offers. Restore remains disabled rather than risk overwriting a different iPod.": {
+    "de": "Ohne Hardware-Seriennummer oder FireWire-GUID lässt sich nicht sicher feststellen, ob dieses Backup zum angeschlossenen iPod gehört.\n\nDen iPod erneut anschließen und einlesen sowie gegebenenfalls die angebotene Linux-Geräteerkennung einrichten. Die Wiederherstellung bleibt gesperrt, um kein anderes Gerät zu überschreiben.",
+    "en": "iOpenPod cannot safely prove that this backup belongs to the connected iPod because no hardware serial number or FireWire GUID is available.\n\nReconnect and rescan the iPod, then complete any Linux identity setup iOpenPod offers. Restore remains disabled rather than risk overwriting a different iPod."
+  },
+  "Backup Unavailable": {
+    "de": "Backup nicht verfügbar",
+    "en": "Backup Unavailable"
+  },
+  "This backup catalog could not be validated, so iOpenPod will not use it for a destructive restore.\n\n{v0}": {
+    "de": "Dieser Backup-Katalog konnte nicht validiert werden und wird deshalb nicht für eine überschreibende Wiederherstellung verwendet.\n\n{v0}",
+    "en": "This backup catalog could not be validated, so iOpenPod will not use it for a destructive restore.\n\n{v0}"
+  },
+  "Wrong Device": {
+    "de": "Falsches Gerät",
+    "en": "Wrong Device"
+  },
+  "The connected iPod does not match this backup.\n\nPlease connect the correct device before restoring.\nBackup device: {v0}\nConnected device: {v1}": {
+    "de": "Der angeschlossene iPod gehört nicht zu diesem Backup.\n\nBitte das passende Gerät anschließen.\nBackup-Gerät: {v0}\nAngeschlossenes Gerät: {v1}",
+    "en": "The connected iPod does not match this backup.\n\nPlease connect the correct device before restoring.\nBackup device: {v0}\nConnected device: {v1}"
+  },
+  "Finishing safely…": {
+    "de": "Wird sicher abgeschlossen…",
+    "en": "Finishing safely…"
+  },
+  "Restore Complete": {
+    "de": "Wiederherstellung abgeschlossen",
+    "en": "Restore Complete"
+  },
+  "The iPod has been restored to the selected backup.\n\nThe library view will now refresh.\n\nWhen you are ready to disconnect the iPod, use iOpenPod's Eject command first so all pending writes are safely flushed.": {
+    "de": "Der iPod wurde auf den ausgewählten Sicherungsstand zurückgesetzt.\n\nDie Mediathek wird aktualisiert.\n\nVor dem Abziehen bitte „Sicher auswerfen“ verwenden, damit alle ausstehenden Schreibvorgänge abgeschlossen werden.",
+    "en": "The iPod has been restored to the selected backup.\n\nThe library view will now refresh.\n\nWhen you are ready to disconnect the iPod, use iOpenPod's Eject command first so all pending writes are safely flushed."
+  },
+  "Restore Applied — Finalizing with Safe Eject": {
+    "de": "Wiederhergestellt – sicherer Abschluss durch Auswerfen",
+    "en": "Restore Applied — Finalizing with Safe Eject"
+  },
+  "{v0}\n\nThe restored file contents were written and read back successfully, but iOpenPod has not marked this restore complete because the final volume flush is still pending.\n\nKeep the iPod connected. iOpenPod will now safely eject it to finish the flush; do not unplug or sync it first.{v1}": {
+    "de": "{v0}\n\nDie wiederhergestellten Dateien wurden geschrieben und erfolgreich zurückgelesen. Der Vorgang gilt noch nicht als abgeschlossen, weil das endgültige Schreiben auf das Laufwerk aussteht.\n\nDen iPod angeschlossen lassen. Er wird jetzt sicher ausgeworfen, um den Vorgang abzuschließen. Vorher weder abziehen noch synchronisieren.{v1}",
+    "en": "{v0}\n\nThe restored file contents were written and read back successfully, but iOpenPod has not marked this restore complete because the final volume flush is still pending.\n\nKeep the iPod connected. iOpenPod will now safely eject it to finish the flush; do not unplug or sync it first.{v1}"
+  },
+  "Delete Disabled — Catalog Needs Attention": {
+    "de": "Löschen deaktiviert – Katalog prüfen",
+    "en": "Delete Disabled — Catalog Needs Attention"
+  },
+  "iOpenPod will not delete an invalid backup catalog because it cannot safely determine which stored files are still needed by other snapshots.\n\nValidation details: {v0}": {
+    "de": "Ein ungültiger Backup-Katalog wird nicht gelöscht, da sich nicht sicher bestimmen lässt, welche Dateien andere Sicherungsstände noch benötigen.\n\nPrüfergebnis: {v0}",
+    "en": "iOpenPod will not delete an invalid backup catalog because it cannot safely determine which stored files are still needed by other snapshots.\n\nValidation details: {v0}"
+  },
+  "Backup Delete Could Not Be Confirmed": {
+    "de": "Backup-Löschung nicht bestätigt",
+    "en": "Backup Delete Could Not Be Confirmed"
+  },
+  "{v0}\n\niOpenPod will reload the archive now so its display matches what is safely present on disk.": {
+    "de": "{v0}\n\nDas Archiv wird neu eingelesen, damit die Anzeige dem sicher vorhandenen Stand auf dem Datenträger entspricht.",
+    "en": "{v0}\n\niOpenPod will reload the archive now so its display matches what is safely present on disk."
+  },
+  "Cancelling...": {
+    "de": "Wird abgebrochen…",
+    "en": "Cancelling..."
+  },
+  "Cancelling": {
+    "de": "Wird abgebrochen",
+    "en": "Cancelling"
+  },
+  "Waiting for the current file operation to stop safely.": {
+    "de": "Die laufende Dateioperation wird sicher beendet.",
+    "en": "Waiting for the current file operation to stop safely."
+  },
+  "Already Up to Date": {
+    "de": "Bereits aktuell",
+    "en": "Already Up to Date"
+  },
+  "No files changed since last backup": {
+    "de": "Seit dem letzten Backup wurden keine Dateien geändert",
+    "en": "No files changed since last backup"
+  },
+  "Export Cancelled Safely": {
+    "de": "Export sicher abgebrochen",
+    "en": "Export Cancelled Safely"
+  },
+  "The export was cancelled. Its partial export folder was removed; the backup archive was not changed.": {
+    "de": "Der Export wurde abgebrochen. Sein unvollständiger Zielordner wurde entfernt; das Backup-Archiv blieb unverändert.",
+    "en": "The export was cancelled. Its partial export folder was removed; the backup archive was not changed."
+  },
+  "Backup Note Not Saved": {
+    "de": "Backup-Notiz nicht gespeichert",
+    "en": "Backup Note Not Saved"
+  },
+  "iOpenPod could not save this note:\n\n{v0}": {
+    "de": "Die Notiz konnte nicht gespeichert werden:\n\n{v0}",
+    "en": "iOpenPod could not save this note:\n\n{v0}"
+  },
+  "Restore Cancelled Safely": {
+    "de": "Wiederherstellung sicher abgebrochen",
+    "en": "Restore Cancelled Safely"
+  },
+  "The restore was cancelled before file changes began. The iPod was not modified.": {
+    "de": "Die Wiederherstellung wurde vor der ersten Dateiänderung abgebrochen. Der iPod blieb unverändert.",
+    "en": "The restore was cancelled before file changes began. The iPod was not modified."
+  },
+  "Restore Not Started": {
+    "de": "Wiederherstellung nicht gestartet",
+    "en": "Restore Not Started"
+  },
+  "The restore stopped before file changes began. The iPod was not modified.": {
+    "de": "Die Wiederherstellung wurde vor der ersten Dateiänderung gestoppt. Der iPod blieb unverändert.",
+    "en": "The restore stopped before file changes began. The iPod was not modified."
+  },
+  "Restore Incomplete — Recovery Needed": {
+    "de": "Wiederherstellung unvollständig – Wiederherstellungshilfe nötig",
+    "en": "Restore Incomplete — Recovery Needed"
+  },
+  "{v0}\n\nThe verified safety backup made immediately before this restore remains available on the computer.{v1}": {
+    "de": "{v0}\n\nDas unmittelbar zuvor erstellte und geprüfte Sicherheits-Backup bleibt auf dem PC verfügbar.{v1}",
+    "en": "{v0}\n\nThe verified safety backup made immediately before this restore remains available on the computer.{v1}"
+  },
+  "Restore Stopped Safely": {
+    "de": "Wiederherstellung sicher gestoppt",
+    "en": "Restore Stopped Safely"
+  },
+  "The iPod was not changed.\n\n{v0}{v1}": {
+    "de": "Der iPod wurde nicht verändert.\n\n{v0}{v1}",
+    "en": "The iPod was not changed.\n\n{v0}{v1}"
+  },
+  "Backup Cancelled": {
+    "de": "Backup abgebrochen",
+    "en": "Backup Cancelled"
+  },
+  "The backup was cancelled.": {
+    "de": "Das Backup wurde abgebrochen.",
+    "en": "The backup was cancelled."
+  },
+  "The backup could not be completed.\nThe backup location may be unavailable or not writable.\n\nCheck the log for details.": {
+    "de": "Das Backup konnte nicht abgeschlossen werden.\nDer Backup-Ordner ist möglicherweise nicht erreichbar oder beschreibbar.\n\nDetails stehen im Protokoll.",
+    "en": "The backup could not be completed.\nThe backup location may be unavailable or not writable.\n\nCheck the log for details."
+  },
+  "Zeit für ein iPod-Backup? <a href=\"backup\">Backups öffnen</a> · <a href=\"later\">Später</a> · <a href=\"disable\">Nicht mehr erinnern</a>": {
+    "de": "Zeit für ein iPod-Backup? <a href=\"backup\">Backups öffnen</a> · <a href=\"later\">Später</a> · <a href=\"disable\">Nicht mehr erinnern</a>",
+    "en": "Time for an iPod backup? <a href=\"backup\">Open backups</a> · <a href=\"later\">Later</a> · <a href=\"disable\">Don't remind me again</a>"
+  },
+  "Database Storage Usage": {
+    "de": "Datenbankspeicher",
+    "en": "Database Storage Usage"
+  },
+  "Byte-Walk Inspector": {
+    "de": "Byte-Walk-Inspektor",
+    "en": "Byte-Walk Inspector"
+  },
+  "Generate or inspect a forensic iTunesDB byte-walk JSON": {
+    "de": "Forensische iTunesDB-Byte-Walk-JSON erstellen oder untersuchen",
+    "en": "Generate or inspect a forensic iTunesDB byte-walk JSON"
+  },
+  "What's this for?": {
+    "de": "Wozu dient das?",
+    "en": "What's this for?"
+  },
+  "iTunesDB, iTunesCDB, and SQLite files": {
+    "de": "iTunesDB-, iTunesCDB- und SQLite-Dateien",
+    "en": "iTunesDB, iTunesCDB, and SQLite files"
+  },
+  "The iPod must load this entire file into RAM for the iPod to function. Slimming the database by removing unnecessary data can allow for more tracks to be stored.": {
+    "de": "Der iPod muss diese Datei vollständig in den Arbeitsspeicher laden. Das Entfernen unnötiger Daten kann Platz für weitere Titel schaffen.",
+    "en": "The iPod must load this entire file into RAM for the iPod to function. Slimming the database by removing unnecessary data can allow for more tracks to be stored."
+  },
+  "Inspect…": {
+    "de": "Untersuchen…",
+    "en": "Inspect…"
+  },
+  "Inspect field sizes and values before truncating": {
+    "de": "Feldgrößen und Werte vor dem Kürzen prüfen",
+    "en": "Inspect field sizes and values before truncating"
+  },
+  "Inspect {v0}": {
+    "de": "{v0} untersuchen",
+    "en": "Inspect {v0}"
+  },
+  "Close": {
+    "de": "Schließen",
+    "en": "Close"
+  },
+  "Truncate…": {
+    "de": "Kürzen…",
+    "en": "Truncate…"
+  },
+  "Loading field values…": {
+    "de": "Feldwerte werden geladen…",
+    "en": "Loading field values…"
+  },
+  "{v0:,} of {v1:,} values": {
+    "de": "{v0:,} von {v1:,} Werten",
+    "en": "{v0:,} of {v1:,} values"
+  },
+  "Show values larger than": {
+    "de": "Werte anzeigen, die größer sind als",
+    "en": "Show values larger than"
+  },
+  "bytes": {
+    "de": "Bytes",
+    "en": "bytes"
+  },
+  "{v0:,} occurrence{v1} · {v2:,} stored bytes": {
+    "de": "Vorkommen: {v0:,}{v1} · {v2:,} gespeicherte Bytes",
+    "en": "{v0:,} occurrence{v1} · {v2:,} stored bytes"
+  },
+  "Create Virtual iPod": {
+    "de": "Virtuellen iPod erstellen",
+    "en": "Create Virtual iPod"
+  },
+  "iPod Model": {
+    "de": "iPod-Modell",
+    "en": "iPod Model"
+  },
+  "Choose a folder": {
+    "de": "Ordner auswählen",
+    "en": "Choose a folder"
+  },
+  "Browse": {
+    "de": "Durchsuchen",
+    "en": "Browse"
+  },
+  "Directory": {
+    "de": "Verzeichnis",
+    "en": "Directory"
+  },
+  "Create": {
+    "de": "Erstellen",
+    "en": "Create"
+  },
+  "Select Virtual iPod Folder": {
+    "de": "Ordner für virtuellen iPod auswählen",
+    "en": "Select Virtual iPod Folder"
+  },
+  "Select iPod Device": {
+    "de": "iPod auswählen",
+    "en": "Select iPod Device"
+  },
+  "Select your iPod": {
+    "de": "Deinen iPod auswählen",
+    "en": "Select your iPod"
+  },
+  "Scanning for connected iPods...": {
+    "de": "Angeschlossene iPods werden gesucht…",
+    "en": "Scanning for connected iPods..."
+  },
+  "No iPods found.\n\nMake sure your iPod is connected and shows as a drive letter.\nYou can also use the button below to select a folder manually.": {
+    "de": "Keine iPods gefunden.\n\nPrüfe, ob der iPod angeschlossen ist und als Laufwerk erscheint.\nMit der Schaltfläche unten kannst du einen Ordner manuell auswählen.",
+    "en": "No iPods found.\n\nMake sure your iPod is connected and shows as a drive letter.\nYou can also use the button below to select a folder manually."
+  },
+  "Browse Manually": {
+    "de": "Manuell auswählen",
+    "en": "Browse Manually"
+  },
+  "Rescan": {
+    "de": "Erneut suchen",
+    "en": "Rescan"
+  },
+  "Select": {
+    "de": "Auswählen",
+    "en": "Select"
+  },
+  "Scan failed": {
+    "de": "Suche fehlgeschlagen",
+    "en": "Scan failed"
+  },
+  "Select ({v0})": {
+    "de": "Auswählen ({v0})",
+    "en": "Select ({v0})"
+  },
+  "Select iPod Root Folder": {
+    "de": "iPod-Hauptverzeichnis auswählen",
+    "en": "Select iPod Root Folder"
+  },
+  "Missing Folder": {
+    "de": "Ordner fehlt",
+    "en": "Missing Folder"
+  },
+  "Choose a folder first.": {
+    "de": "Bitte zuerst einen Ordner auswählen.",
+    "en": "Choose a folder first."
+  },
+  "Invalid Folder": {
+    "de": "Ungültiger Ordner",
+    "en": "Invalid Folder"
+  },
+  "The selected folder does not exist.": {
+    "de": "Der ausgewählte Ordner existiert nicht.",
+    "en": "The selected folder does not exist."
+  },
+  "Identification failed": {
+    "de": "Erkennung fehlgeschlagen",
+    "en": "Identification failed"
+  },
+  "Found {v0} iPod{v1}:": {
+    "de": "Gefundene iPods: {v0}{v1}",
+    "en": "Found {v0} iPod{v1}:"
+  },
+  "No iPods found": {
+    "de": "Keine iPods gefunden",
+    "en": "No iPods found"
+  },
+  "Use Existing Folder": {
+    "de": "Vorhandenen Ordner verwenden",
+    "en": "Use Existing Folder"
+  },
+  "This folder already contains iPod data. Create virtual iPod metadata there?": {
+    "de": "Dieser Ordner enthält bereits iPod-Daten. Dort Metadaten für einen virtuellen iPod erstellen?",
+    "en": "This folder already contains iPod data. Create virtual iPod metadata there?"
+  },
+  "Virtual iPod Failed": {
+    "de": "Virtueller iPod konnte nicht erstellt werden",
+    "en": "Virtual iPod Failed"
+  },
+  "Find in {v0}": {
+    "de": "In {v0} suchen",
+    "en": "Find in {v0}"
+  },
+  "Apply": {
+    "de": "Anwenden",
+    "en": "Apply"
+  },
+  "Based on {v0}": {
+    "de": "Basierend auf {v0}",
+    "en": "Based on {v0}"
+  },
+  "Cleans metadata for better iPod browse-menu compatibility and fewer split or duplicated library entries.": {
+    "de": "Bereinigt Metadaten für die iPod-Navigation und reduziert aufgeteilte oder doppelte Mediathekseinträge.",
+    "en": "Cleans metadata for better iPod browse-menu compatibility and fewer split or duplicated library entries."
+  },
+  "iPods understand a limited set of metadata fields and have various quirks in how they group and display tracks based on that metadata. When fields are missing or formatted in certain ways, albums can be split into multiple albums, artists can be duplicated, and sorting can be inconsistent. These are the most common issues that cause that, and how this tool fixes them.": {
+    "de": "iPods unterstützen nur bestimmte Metadaten und haben Besonderheiten bei der Gruppierung und Darstellung von Titeln. Fehlende oder ungünstig formatierte Felder können Alben aufteilen, Künstler doppelt anzeigen und die Sortierung stören. Hier siehst du die häufigsten Ursachen und ihre Korrekturen.",
+    "en": "iPods understand a limited set of metadata fields and have various quirks in how they group and display tracks based on that metadata. When fields are missing or formatted in certain ways, albums can be split into multiple albums, artists can be duplicated, and sorting can be inconsistent. These are the most common issues that cause that, and how this tool fixes them."
+  },
+  "What this changes": {
+    "de": "Diese Änderungen werden vorgenommen",
+    "en": "What this changes"
+  },
+  "Review iPod Tag Fixes": {
+    "de": "iPod-Tag-Korrekturen prüfen",
+    "en": "Review iPod Tag Fixes"
+  },
+  "{v0:,} tracks, {v1:,} field edits, {v2:,} fields touched.": {
+    "de": "{v0:,} Titel, {v1:,} Feldänderungen, {v2:,} betroffene Felder.",
+    "en": "{v0:,} tracks, {v1:,} field edits, {v2:,} fields touched."
+  },
+  "Search track, field, current, or suggested value": {
+    "de": "Titel, Feld, aktuellen oder vorgeschlagenen Wert suchen",
+    "en": "Search track, field, current, or suggested value"
+  },
+  "Clear": {
+    "de": "Leeren",
+    "en": "Clear"
+  },
+  "Fields": {
+    "de": "Felder",
+    "en": "Fields"
+  },
+  "Showing {v0:,} of {v1:,} matching edits ({v2:,} total).": {
+    "de": "{v0:,} von {v1:,} passenden Änderungen angezeigt (insgesamt {v2:,}).",
+    "en": "Showing {v0:,} of {v1:,} matching edits ({v2:,} total)."
+  },
+  "iTunesDB Byte-Walk Inspector": {
+    "de": "iTunesDB-Byte-Walk-Inspektor",
+    "en": "iTunesDB Byte-Walk Inspector"
+  },
+  "Generate a lossless byte-walk JSON, or open one without loading the whole file into memory. Select any hex span to view several text, integer, and timestamp interpretations.": {
+    "de": "Eine verlustfreie Byte-Walk-JSON erstellen oder öffnen, ohne die gesamte Datei in den Speicher zu laden. Markiere einen Hex-Bereich, um ihn als Text, Zahl oder Zeitstempel zu untersuchen.",
+    "en": "Generate a lossless byte-walk JSON, or open one without loading the whole file into memory. Select any hex span to view several text, integer, and timestamp interpretations."
+  },
+  "Open Byte-Walk JSON…": {
+    "de": "Byte-Walk-JSON öffnen…",
+    "en": "Open Byte-Walk JSON…"
+  },
+  "Generate from iTunesDB…": {
+    "de": "Aus iTunesDB erstellen…",
+    "en": "Generate from iTunesDB…"
+  },
+  "Open a byte-walk JSON or generate one from an iTunesDB.": {
+    "de": "Eine Byte-Walk-JSON öffnen oder aus einer iTunesDB erstellen.",
+    "en": "Open a byte-walk JSON or generate one from an iTunesDB."
+  },
+  "Find chunks": {
+    "de": "Blöcke suchen",
+    "en": "Find chunks"
+  },
+  "Phase Music, mhyp, 0xFE13BC…": {
+    "de": "Phase Music, mhyp, 0xFE13BC…",
+    "en": "Phase Music, mhyp, 0xFE13BC…"
+  },
+  "No indexed document": {
+    "de": "Kein indiziertes Dokument",
+    "en": "No indexed document"
+  },
+  "Select a chunk to inspect its byte order.": {
+    "de": "Einen Block auswählen, um seine Byte-Reihenfolge zu untersuchen.",
+    "en": "Select a chunk to inspect its byte order."
+  },
+  "Hierarchy": {
+    "de": "Hierarchie",
+    "en": "Hierarchy"
+  },
+  "Select a chunk to see its hierarchy.": {
+    "de": "Einen Block auswählen, um seine Hierarchie zu sehen.",
+    "en": "Select a chunk to see its hierarchy."
+  },
+  "Hex decoder": {
+    "de": "Hex-Decoder",
+    "en": "Hex decoder"
+  },
+  "Paste hex here, or select a byte span above": {
+    "de": "Hex-Werte einfügen oder oben einen Byte-Bereich markieren",
+    "en": "Paste hex here, or select a byte span above"
+  },
+  "Open iTunesDB byte-walk JSON": {
+    "de": "iTunesDB-Byte-Walk-JSON öffnen",
+    "en": "Open iTunesDB byte-walk JSON"
+  },
+  "Choose iTunesDB to export": {
+    "de": "iTunesDB für den Export auswählen",
+    "en": "Choose iTunesDB to export"
+  },
+  "Save iTunesDB byte-walk JSON": {
+    "de": "iTunesDB-Byte-Walk-JSON speichern",
+    "en": "Save iTunesDB byte-walk JSON"
+  },
+  "Indexing byte-walk JSON…": {
+    "de": "Byte-Walk-JSON wird indiziert…",
+    "en": "Indexing byte-walk JSON…"
+  },
+  "{v0:,} matching chunks": {
+    "de": "{v0:,} passende Blöcke",
+    "en": "{v0:,} matching chunks"
+  },
+  "Loading {v0}…": {
+    "de": "{v0} wird geladen…",
+    "en": "Loading {v0}…"
+  },
+  "{v0} — {v1} · file {v2} · {v3}": {
+    "de": "{v0} — {v1} · Datei {v2} · {v3}",
+    "en": "{v0} — {v1} · file {v2} · {v3}"
+  },
+  "{v0:,} matching chunks — showing {v1:,}; loading the remainder…": {
+    "de": "{v0:,} passende Blöcke — {v1:,} angezeigt; weitere werden geladen…",
+    "en": "{v0:,} matching chunks — showing {v1:,}; loading the remainder…"
+  },
+  "Lokale Mediathek sichern und übernehmen": {
+    "de": "Lokale Mediathek sichern und übernehmen",
+    "en": "Back up and import the local library"
+  },
+  "Sicherungen enthalten Einstellungen, Podcast-Abos, Hörmarkierungen, Wiedergabefortschritt und lokale Playlists. Audio- und Videodateien werden nicht kopiert. Wiederherstellung und Import erfolgen beim nächsten Programmstart; vorher wird der aktuelle Zustand gesichert. Der iPod bleibt unverändert.": {
+    "de": "Sicherungen enthalten Einstellungen, Podcast-Abos, Hörmarkierungen, Wiedergabefortschritt und lokale Playlists. Audio- und Videodateien werden nicht kopiert. Wiederherstellung und Import erfolgen beim nächsten Programmstart; vorher wird der aktuelle Zustand gesichert. Der iPod bleibt unverändert.",
+    "en": "Backups include settings, podcast subscriptions, played status, playback positions and local playlists. Audio and video files are not copied. Restore and import run at the next launch, after backing up the current state. The iPod remains unchanged."
+  },
+  "Metadaten sichern": {
+    "de": "Metadaten sichern",
+    "en": "Back up metadata"
+  },
+  "Metadaten wiederherstellen": {
+    "de": "Metadaten wiederherstellen",
+    "en": "Restore metadata"
+  },
+  "Bisherige PodSync-Datenbank": {
+    "de": "Bisherige PodSync-Datenbank",
+    "en": "Previous PodSync database"
+  },
+  "Wiederherstellung vorgemerkt. Bitte DeinTunes schließen und neu starten.": {
+    "de": "Wiederherstellung vorgemerkt. Bitte DeinTunes schließen und neu starten.",
+    "en": "Restore scheduled. Please close and restart DeinTunes."
+  },
+  "Import vorgemerkt. Bitte DeinTunes schließen und neu starten. Die Originaldatenbank und Mediendateien bleiben an ihrem Ablageort.": {
+    "de": "Import vorgemerkt. Bitte DeinTunes schließen und neu starten. Die Originaldatenbank und Mediendateien bleiben an ihrem Ablageort.",
+    "en": "Import scheduled. Please close and restart DeinTunes. The original database and media files remain in their current location."
+  },
+  "Sicherung erstellt: {v0}": {
+    "de": "Sicherung erstellt: {v0}",
+    "en": "Backup created: {v0}"
+  },
+  "Wiederherstellung bestätigen": {
+    "de": "Wiederherstellung bestätigen",
+    "en": "Confirm restore"
+  },
+  "Diese lokalen Daten beim nächsten Start ersetzen?\n\n{v0}\n\nDanach bitte DeinTunes schließen und neu starten. Änderungen bis zum Neustart werden zuvor gesichert.": {
+    "de": "Diese lokalen Daten beim nächsten Start ersetzen?\n\n{v0}\n\nDanach bitte DeinTunes schließen und neu starten. Änderungen bis zum Neustart werden zuvor gesichert.",
+    "en": "Replace these local data at the next launch?\n\n{v0}\n\nThen close and restart DeinTunes. Changes made before restarting will be backed up first."
+  },
+  "Wiederherstellung nicht vorgemerkt": {
+    "de": "Wiederherstellung nicht vorgemerkt",
+    "en": "Restore not scheduled"
+  },
+  "Import bestätigen": {
+    "de": "Import bestätigen",
+    "en": "Confirm import"
+  },
+  "Import nicht vorgemerkt": {
+    "de": "Import nicht vorgemerkt",
+    "en": "Import not scheduled"
+  },
+  "Sicherung fehlgeschlagen": {
+    "de": "Sicherung fehlgeschlagen",
+    "en": "Backup failed"
+  },
+  "Podcast-Downloads": {
+    "de": "Podcast-Downloads",
+    "en": "Podcast downloads"
+  },
+  "Downloads laufen auch ohne iPod weiter. Wiederholen setzt unterbrochene Downloads fort, wenn der Server dies unterstützt; andernfalls beginnt die Übertragung erneut.": {
+    "de": "Downloads laufen auch ohne iPod weiter. Wiederholen setzt unterbrochene Downloads fort, wenn der Server dies unterstützt; andernfalls beginnt die Übertragung erneut.",
+    "en": "Downloads continue without an iPod. Retry resumes interrupted downloads if supported by the server; otherwise the transfer starts again."
+  },
+  "Alle abbrechen": {
+    "de": "Alle abbrechen",
+    "en": "Cancel all"
+  },
+  "Abbrechen": {
+    "de": "Abbrechen",
+    "en": "Cancel"
+  },
+  "Wiederholen": {
+    "de": "Wiederholen",
+    "en": "Retry"
+  },
+  "← Übersicht": {
+    "de": "← Übersicht",
+    "en": "← Overview"
+  },
+  "Mediathek durchsuchen…": {
+    "de": "Mediathek durchsuchen…",
+    "en": "Search library…"
+  },
+  "Musikordner auswählen, um deine lokale Mediathek zu öffnen.": {
+    "de": "Musikordner auswählen, um deine lokale Mediathek zu öffnen.",
+    "en": "Select a music folder to open your local library."
+  },
+  "Lokale Mediendateien werden eingelesen…": {
+    "de": "Lokale Mediendateien werden eingelesen…",
+    "en": "Reading local media files…"
+  },
+  "Mediathek konnte nicht gelesen werden: {v0}": {
+    "de": "Mediathek konnte nicht gelesen werden: {v0}",
+    "en": "Could not read library: {v0}"
+  },
+  "Auf diesem PC · {v0} Titel · Dateien auf den iPod rechts ziehen": {
+    "de": "Auf diesem PC · {v0} Titel · Dateien auf den iPod rechts ziehen",
+    "en": "On this PC · {v0} tracks · Drag files to the iPod on the right"
+  },
+  "{v0} · {v1} Titel": {
+    "de": "{v0} · {v1} Titel",
+    "en": "{v0} · {v1} tracks"
+  },
+  "Vom PC entfernen…": {
+    "de": "Vom PC entfernen…",
+    "en": "Remove from PC…"
+  },
+  "Lokale Datei: Tags bearbeiten": {
+    "de": "Lokale Datei: Tags bearbeiten",
+    "en": "Local file: edit tags"
+  },
+  "Die Mediathek wird bereits eingelesen…": {
+    "de": "Die Mediathek wird bereits eingelesen…",
+    "en": "The library is already being scanned…"
+  },
+  "Noch keine Musikordner ausgewählt. Über Ablage → Musikordner festlegen… hinzufügen.": {
+    "de": "Noch keine Musikordner ausgewählt. Über Ablage → Musikordner festlegen… hinzufügen.",
+    "en": "No music folders selected. Add one using File → Choose music folders…"
+  },
+  "Lokale Playlists · Regeln und Vorschau auch ohne iPod": {
+    "de": "Lokale Playlists · Regeln und Vorschau auch ohne iPod",
+    "en": "Local playlists · Rules and preview also work without an iPod"
+  },
+  "Zur Playlist hinzufügen": {
+    "de": "Zur Playlist hinzufügen",
+    "en": "Add to playlist"
+  },
+  "Tags bearbeiten…": {
+    "de": "Tags bearbeiten…",
+    "en": "Edit tags…"
+  },
+  "Tags bearbeiten": {
+    "de": "Tags bearbeiten",
+    "en": "Edit tags"
+  },
+  "Bitte einen Titel in der Trackliste auswählen.": {
+    "de": "Bitte einen Titel in der Trackliste auswählen.",
+    "en": "Select a track in the track list first."
+  },
+  "Tags nicht gespeichert": {
+    "de": "Tags nicht gespeichert",
+    "en": "Tags not saved"
+  },
+  "Neue Playlist…": {
+    "de": "Neue Playlist…",
+    "en": "New playlist…"
+  },
+  "Playlists": {
+    "de": "Playlists",
+    "en": "Playlists"
+  },
+  "Wähle links eine Playlist oder erstelle eine neue.": {
+    "de": "Wähle links eine Playlist oder erstelle eine neue.",
+    "en": "Select a playlist on the left or create a new one."
+  },
+  "Regeln bearbeiten…": {
+    "de": "Regeln bearbeiten…",
+    "en": "Edit rules…"
+  },
+  "In dieser Playlist suchen…": {
+    "de": "In dieser Playlist suchen…",
+    "en": "Search this playlist…"
+  },
+  "Noch keine Playlist ausgewählt.": {
+    "de": "Noch keine Playlist ausgewählt.",
+    "en": "No playlist selected."
+  },
+  "Intelligente Playlist · Titel werden nach Regeln ausgewählt": {
+    "de": "Intelligente Playlist · Titel werden nach Regeln ausgewählt",
+    "en": "Smart playlist · Tracks are selected using rules"
+  },
+  "Importierte Playlist": {
+    "de": "Importierte Playlist",
+    "en": "Imported playlist"
+  },
+  "Playlist · Titel aus der Mediathek oder dem Explorer hinzufügen": {
+    "de": "Playlist · Titel aus der Mediathek oder dem Explorer hinzufügen",
+    "en": "Playlist · Add tracks from the library or File Explorer"
+  },
+  "Titel werden eingelesen…": {
+    "de": "Titel werden eingelesen…",
+    "en": "Reading tracks…"
+  },
+  "Playlist konnte nicht geladen werden: {v0}": {
+    "de": "Playlist konnte nicht geladen werden: {v0}",
+    "en": "Could not load playlist: {v0}"
+  },
+  "Neue intelligente Playlist…": {
+    "de": "Neue intelligente Playlist…",
+    "en": "New smart playlist…"
+  },
+  "Intelligente Playlist aus Vorlage": {
+    "de": "Intelligente Playlist aus Vorlage",
+    "en": "Smart playlist from template"
+  },
+  "Auf iPod übertragen…": {
+    "de": "Auf iPod übertragen…",
+    "en": "Transfer to iPod…"
+  },
+  "Playlist löschen…": {
+    "de": "Playlist löschen…",
+    "en": "Delete playlist…"
+  },
+  "Intelligente Playlist": {
+    "de": "Intelligente Playlist",
+    "en": "Smart playlist"
+  },
+  "Speichern": {
+    "de": "Speichern",
+    "en": "Save"
+  },
+  "Name der Playlist": {
+    "de": "Name der Playlist",
+    "en": "Playlist name"
+  },
+  "Beschreibung (optional)": {
+    "de": "Beschreibung (optional)",
+    "en": "Description (optional)"
+  },
+  "Mediathek wird eingelesen…": {
+    "de": "Mediathek wird eingelesen…",
+    "en": "Reading library…"
+  },
+  "Übertragung wird vorbereitet…": {
+    "de": "Übertragung wird vorbereitet…",
+    "en": "Preparing transfer…"
+  },
+  "Übertragung zur Prüfung vorbereitet.": {
+    "de": "Übertragung zur Prüfung vorbereitet.",
+    "en": "Transfer ready for review."
+  },
+  "Regeln werden ausgewertet…": {
+    "de": "Regeln werden ausgewertet…",
+    "en": "Evaluating rules…"
+  },
+  "Vorschau nicht möglich: {v0}": {
+    "de": "Vorschau nicht möglich: {v0}",
+    "en": "Preview unavailable: {v0}"
+  },
+  "Kein iPod verbunden": {
+    "de": "Kein iPod verbunden",
+    "en": "No iPod connected"
+  },
+  "Die Playlist ist lokal verfügbar. Zum Übertragen bitte einen iPod verbinden.": {
+    "de": "Die Playlist ist lokal verfügbar. Zum Übertragen bitte einen iPod verbinden.",
+    "en": "This playlist is available locally. Connect an iPod to transfer it."
+  },
+  "Der iPod wurde gewechselt. Bitte die Übertragung erneut starten.": {
+    "de": "Der iPod wurde gewechselt. Bitte die Übertragung erneut starten.",
+    "en": "The iPod has changed. Please start the transfer again."
+  },
+  "Playlist nicht geändert": {
+    "de": "Playlist nicht geändert",
+    "en": "Playlist not changed"
+  },
+  "Umbenennen…": {
+    "de": "Umbenennen…",
+    "en": "Rename…"
+  },
+  "Aus Playlist entfernen…": {
+    "de": "Aus Playlist entfernen…",
+    "en": "Remove from playlist…"
+  },
+  "Playlist nicht gespeichert": {
+    "de": "Playlist nicht gespeichert",
+    "en": "Playlist not saved"
+  },
+  "Nur ungespielte Folgen": {
+    "de": "Nur ungespielte Folgen",
+    "en": "Only unplayed episodes"
+  },
+  "Downloadordner…": {
+    "de": "Downloadordner…",
+    "en": "Download folder…"
+  },
+  "Podcast abonnieren…": {
+    "de": "Podcast abonnieren…",
+    "en": "Subscribe to podcast…"
+  },
+  "Podcastreihen durchsuchen…": {
+    "de": "Podcastreihen durchsuchen…",
+    "en": "Search podcast shows…"
+  },
+  "Podcast-Abos aus iTunes oder OPML importieren": {
+    "de": "Podcast-Abos aus iTunes oder OPML importieren",
+    "en": "Import podcast subscriptions from iTunes or OPML"
+  },
+  "Ablageort für neue Podcast-Downloads": {
+    "de": "Ablageort für neue Podcast-Downloads",
+    "en": "Folder for new podcast downloads"
+  },
+  "Diese Folge bitte zuerst herunterladen.": {
+    "de": "Diese Folge bitte zuerst herunterladen.",
+    "en": "Download this episode first."
+  },
+  "Lokalen Downloadordner wählen": {
+    "de": "Lokalen Downloadordner wählen",
+    "en": "Choose a local download folder"
+  },
+  "Der Downloadordner liegt auf dem angeschlossenen iPod. Bitte einen Ordner auf dem PC wählen; die Übertragung erfolgt anschließend über die iPod-Kategorie Podcasts.": {
+    "de": "Der Downloadordner liegt auf dem angeschlossenen iPod. Bitte einen Ordner auf dem PC wählen; die Übertragung erfolgt anschließend über die iPod-Kategorie Podcasts.",
+    "en": "The download folder is on the connected iPod. Choose a folder on your PC; then transfer episodes using the iPod's Podcasts category."
+  },
+  "Download: {v0}": {
+    "de": "Download: {v0}",
+    "en": "Download: {v0}"
+  },
+  "Lokale Podcasts nicht gespeichert": {
+    "de": "Lokale Podcasts nicht gespeichert",
+    "en": "Local podcasts not saved"
+  },
+  "Lokale Podcasts konnten nicht geladen werden": {
+    "de": "Lokale Podcasts konnten nicht geladen werden",
+    "en": "Could not load local podcasts"
+  },
+  "Bisherige Geräte-Abos konnten nicht übernommen werden: {v0}": {
+    "de": "Bisherige Geräte-Abos konnten nicht übernommen werden: {v0}",
+    "en": "Could not import existing device subscriptions: {v0}"
+  },
+  "Preparing {v0} file{v1}…": {
+    "de": "Dateien werden vorbereitet: {v0}{v1}…",
+    "en": "Preparing {v0} file{v1}…"
+  },
+  "Search tracks": {
+    "de": "Titel suchen",
+    "en": "Search tracks"
+  },
+  "Search visible and hidden track metadata in the current list": {
+    "de": "Sichtbare und ausgeblendete Metadaten in der aktuellen Titelliste durchsuchen",
+    "en": "Search visible and hidden track metadata in the current list"
+  },
+  "Resize All Columns to Fit": {
+    "de": "Alle Spalten an Inhalt anpassen",
+    "en": "Resize All Columns to Fit"
+  },
+  "Add Column": {
+    "de": "Spalte hinzufügen",
+    "en": "Add Column"
+  },
+  "Reset Columns": {
+    "de": "Spalten zurücksetzen",
+    "en": "Reset Columns"
+  },
+  "Open With...\t{v0}": {
+    "de": "Öffnen mit…\t{v0}",
+    "en": "Open With...\t{v0}"
+  },
+  "Convert to Podcast": {
+    "de": "In Podcast umwandeln",
+    "en": "Convert to Podcast"
+  },
+  "{v0}Checked": {
+    "de": "{v0}Markiert",
+    "en": "{v0}Checked"
+  },
+  "Rating": {
+    "de": "Bewertung",
+    "en": "Rating"
+  },
+  "Content Advisory": {
+    "de": "Inhaltskennzeichnung",
+    "en": "Content Advisory"
+  },
+  "Volume Adjustment": {
+    "de": "Lautstärkeanpassung",
+    "en": "Volume Adjustment"
+  },
+  "Mixed values": {
+    "de": "Unterschiedliche Werte",
+    "en": "Mixed values"
+  },
+  "Content Advisory: Explicit": {
+    "de": "Inhaltskennzeichnung: Explizit",
+    "en": "Content Advisory: Explicit"
+  },
+  "Content Advisory: Clean": {
+    "de": "Inhaltskennzeichnung: Unbedenklich",
+    "en": "Content Advisory: Clean"
+  },
+  "Hide \"{v0}\"": {
+    "de": "„{v0}“ ausblenden",
+    "en": "Hide \"{v0}\""
+  },
+  "Resize Column to Fit": {
+    "de": "Spalte an Inhalt anpassen",
+    "en": "Resize Column to Fit"
+  },
+  "(mixed selection)": {
+    "de": "(gemischte Auswahl)",
+    "en": "(mixed selection)"
+  },
+  "Aus Geräte-Playlist entfernen": {
+    "de": "Aus Geräte-Playlist entfernen",
+    "en": "Remove from device playlist"
+  },
+  "{v0} Titel aus '{v1}' entfernen? Die Musikdateien bleiben auf dem iPod.": {
+    "de": "{v0} Titel aus '{v1}' entfernen? Die Musikdateien bleiben auf dem iPod.",
+    "en": "Remove {v0} tracks from '{v1}'? The music files remain on the iPod."
+  },
+  "Starting drag…": {
+    "de": "Ziehen wird vorbereitet…",
+    "en": "Starting drag…"
+  },
+  "{v0:,} of {v1:,} {v2}": {
+    "de": "{v0:,} von {v1:,} {v2}",
+    "en": "{v0:,} of {v1:,} {v2}"
+  },
+  "Other": {
+    "de": "Sonstige",
+    "en": "Other"
+  },
+  "(all columns shown)": {
+    "de": "(alle Spalten eingeblendet)",
+    "en": "(all columns shown)"
+  },
+  "The selected track file could not be found on the iPod.": {
+    "de": "Die ausgewählte Titeldatei wurde auf dem iPod nicht gefunden.",
+    "en": "The selected track file could not be found on the iPod."
+  },
+  "{v0} of {v1} selected track files could be found.": {
+    "de": "{v0} von {v1} ausgewählten Titeldateien gefunden.",
+    "en": "{v0} of {v1} selected track files could be found."
+  },
+  "Choose one app for {v0} selected track file{v1}.": {
+    "de": "Eine App für die ausgewählten Titeldateien wählen: {v0}{v1}.",
+    "en": "Choose one app for {v0} selected track file{v1}."
+  },
+  "Löschen bestätigen": {
+    "de": "Löschen bestätigen",
+    "en": "Confirm deletion"
+  },
+  "Bist du sicher, dass du {v0} löschen willst?": {
+    "de": "Bist du sicher, dass du {v0} löschen willst?",
+    "en": "Are you sure you want to delete {v0}?"
+  },
+  "Auf dem iPod": {
+    "de": "Auf dem iPod",
+    "en": "On the iPod"
+  },
+  "Rate {v0} star{v1}": {
+    "de": "Bewertung: {v0} Stern(e){v1}",
+    "en": "Rate {v0} star{v1}"
+  },
+  "No rating": {
+    "de": "Keine Bewertung",
+    "en": "No rating"
+  },
+  "Kein Titel ausgewählt": {
+    "de": "Kein Titel ausgewählt",
+    "en": "No track selected"
+  },
+  "Playback queue": {
+    "de": "Wiedergabewarteschlange",
+    "en": "Playback queue"
+  },
+  "New Album": {
+    "de": "Neues Album",
+    "en": "New Album"
+  },
+  "Photo Save Failed": {
+    "de": "Fotos nicht gespeichert",
+    "en": "Photo Save Failed"
+  },
+  "Could not save photo changes to the iPod:\n{v0}": {
+    "de": "Fotoänderungen konnten nicht auf dem iPod gespeichert werden:\n{v0}",
+    "en": "Could not save photo changes to the iPod:\n{v0}"
+  },
+  "Photo Export Complete": {
+    "de": "Fotoexport abgeschlossen",
+    "en": "Photo Export Complete"
+  },
+  "Exported {v0:,} {v1} to:\n{v2}": {
+    "de": "{v0:,} {v1} exportiert nach:\n{v2}",
+    "en": "Exported {v0:,} {v1} to:\n{v2}"
+  },
+  "Photo Export Failed": {
+    "de": "Fotoexport fehlgeschlagen",
+    "en": "Photo Export Failed"
+  },
+  "Could not export photos from the iPod:\n{v0}": {
+    "de": "Fotos konnten nicht vom iPod exportiert werden:\n{v0}",
+    "en": "Could not export photos from the iPod:\n{v0}"
+  },
+  "Export Photo": {
+    "de": "Foto exportieren",
+    "en": "Export Photo"
+  },
+  "Photo Save In Progress": {
+    "de": "Fotos werden gespeichert",
+    "en": "Photo Save In Progress"
+  },
+  "Please wait for the current photo save to finish.": {
+    "de": "Bitte den laufenden Speichervorgang für Fotos abwarten.",
+    "en": "Please wait for the current photo save to finish."
+  },
+  "Photo Export In Progress": {
+    "de": "Fotoexport läuft",
+    "en": "Photo Export In Progress"
+  },
+  "Please wait for the current photo export to finish.": {
+    "de": "Bitte den laufenden Fotoexport abwarten.",
+    "en": "Please wait for the current photo export to finish."
+  },
+  "Wait for the current sync to finish before editing photos.": {
+    "de": "Vor dem Bearbeiten von Fotos den laufenden Sync abwarten.",
+    "en": "Wait for the current sync to finish before editing photos."
+  },
+  "No Photo Database": {
+    "de": "Keine Fotodatenbank",
+    "en": "No Photo Database"
+  },
+  "The iPod photo database is not loaded yet.": {
+    "de": "Die Fotodatenbank des iPods wurde noch nicht geladen.",
+    "en": "The iPod photo database is not loaded yet."
+  },
+  "No iPod Connected": {
+    "de": "Kein iPod verbunden",
+    "en": "No iPod Connected"
+  },
+  "Select an iPod before editing device photos.": {
+    "de": "Vor dem Bearbeiten von Gerätefotos einen iPod auswählen.",
+    "en": "Select an iPod before editing device photos."
+  },
+  "Wait for the current sync to finish before exporting photos.": {
+    "de": "Vor dem Fotoexport den laufenden Sync abwarten.",
+    "en": "Wait for the current sync to finish before exporting photos."
+  },
+  "No Photos": {
+    "de": "Keine Fotos",
+    "en": "No Photos"
+  },
+  "There are no photos to export.": {
+    "de": "Keine Fotos zum Exportieren vorhanden.",
+    "en": "There are no photos to export."
+  },
+  "Select an iPod before exporting device photos.": {
+    "de": "Vor dem Export von Gerätefotos einen iPod auswählen.",
+    "en": "Select an iPod before exporting device photos."
+  },
+  "No Available Albums": {
+    "de": "Keine verfügbaren Alben",
+    "en": "No Available Albums"
+  },
+  "Create another album first, or choose a photo that is not already in every album.": {
+    "de": "Erstelle zuerst ein weiteres Album oder wähle ein Foto, das noch nicht in allen Alben enthalten ist.",
+    "en": "Create another album first, or choose a photo that is not already in every album."
+  },
+  "Delete Album": {
+    "de": "Album löschen",
+    "en": "Delete Album"
+  },
+  "Delete '{v0}' from the iPod now?": {
+    "de": "„{v0}“ jetzt vom iPod löschen?",
+    "en": "Delete '{v0}' from the iPod now?"
+  },
+  "Albumzuordnung entfernen": {
+    "de": "Albumzuordnung entfernen",
+    "en": "Remove album membership"
+  },
+  "Dieses Foto aus dem iPod-Album '{v0}' entfernen? Die Fotodatei bleibt erhalten.": {
+    "de": "Dieses Foto aus dem iPod-Album '{v0}' entfernen? Die Fotodatei bleibt erhalten.",
+    "en": "Remove this photo from the iPod album '{v0}'? The photo file is kept."
+  },
+  "Delete Photo": {
+    "de": "Foto löschen",
+    "en": "Delete Photo"
+  },
+  "IDs": {
+    "de": "IDs",
+    "en": "IDs"
+  },
+  "Device Metadata": {
+    "de": "Gerätemetadaten",
+    "en": "Device Metadata"
+  },
+  "Playlist auswählen": {
+    "de": "Playlist auswählen",
+    "en": "Select a playlist"
+  },
+  "Bearbeiten…": {
+    "de": "Bearbeiten…",
+    "en": "Edit…"
+  },
+  "Löschen…": {
+    "de": "Löschen…",
+    "en": "Delete…"
+  },
+  "Neu auswerten…": {
+    "de": "Neu auswerten…",
+    "en": "Re-evaluate…"
+  },
+  "Evaluate this smart playlist against the current library and write the results to the iPod database.": {
+    "de": "Diese intelligente Playlist mit der aktuellen Mediathek auswerten und die Ergebnisse in die iPod-Datenbank schreiben.",
+    "en": "Evaluate this smart playlist against the current library and write the results to the iPod database."
+  },
+  "Exportieren…": {
+    "de": "Exportieren…",
+    "en": "Export…"
+  },
+  "Playlist als M3U8-Datei exportieren": {
+    "de": "Playlist als M3U8-Datei exportieren",
+    "en": "Export playlist as an M3U8 file"
+  },
+  "Rules": {
+    "de": "Regeln",
+    "en": "Rules"
+  },
+  "Details": {
+    "de": "Details",
+    "en": "Details"
+  },
+  "Playlist auswählen, um Titel und Eigenschaften anzuzeigen": {
+    "de": "Playlist auswählen, um Titel und Eigenschaften anzuzeigen",
+    "en": "Select a playlist to view tracks and properties"
+  },
+  "Playlist importieren…": {
+    "de": "Playlist importieren…",
+    "en": "Import playlist…"
+  },
+  "Importing Playlist…": {
+    "de": "Playlist wird importiert…",
+    "en": "Importing Playlist…"
+  },
+  "Wird importiert…": {
+    "de": "Wird importiert…",
+    "en": "Importing…"
+  },
+  "Löschen fehlgeschlagen": {
+    "de": "Löschen fehlgeschlagen",
+    "en": "Deletion failed"
+  },
+  "Playlist konnte nicht vom iPod entfernt werden:\n{v0}": {
+    "de": "Playlist konnte nicht vom iPod entfernt werden:\n{v0}",
+    "en": "Could not remove playlist from iPod:\n{v0}"
+  },
+  "Geräte-Playlist speichern": {
+    "de": "Geräte-Playlist speichern",
+    "en": "Save device playlist"
+  },
+  "Playlist „{v0}“ auf dem iPod speichern?": {
+    "de": "Playlist „{v0}“ auf dem iPod speichern?",
+    "en": "Save playlist “{v0}” on the iPod?"
+  },
+  "Wird gespeichert…": {
+    "de": "Wird gespeichert…",
+    "en": "Saving…"
+  },
+  "Speichern fehlgeschlagen": {
+    "de": "Speichern fehlgeschlagen",
+    "en": "Save failed"
+  },
+  "Playlist konnte nicht auf dem iPod gespeichert werden:\n{v0}": {
+    "de": "Playlist konnte nicht auf dem iPod gespeichert werden:\n{v0}",
+    "en": "Could not save playlist on iPod:\n{v0}"
+  },
+  "Playlist exportieren": {
+    "de": "Playlist exportieren",
+    "en": "Export playlist"
+  },
+  "Import abgeschlossen": {
+    "de": "Import abgeschlossen",
+    "en": "Import complete"
+  },
+  "Playlist '{v0}' importiert.\n\n{v1}": {
+    "de": "Playlist '{v0}' importiert.\n\n{v1}",
+    "en": "Playlist '{v0}' imported.\n\n{v1}"
+  },
+  "Import fehlgeschlagen": {
+    "de": "Import fehlgeschlagen",
+    "en": "Import failed"
+  },
+  "Playlist konnte nicht importiert werden:\n{v0}": {
+    "de": "Playlist konnte nicht importiert werden:\n{v0}",
+    "en": "Could not import playlist:\n{v0}"
+  },
+  "{v0} Playlist Folder": {
+    "de": "{v0} Playlistordner",
+    "en": "{v0} Playlist Folder"
+  },
+  "No explicit rules; this playlist is controlled by its smart preferences.": {
+    "de": "Keine ausdrücklichen Regeln; diese Playlist wird durch ihre intelligenten Vorgaben gesteuert.",
+    "en": "No explicit rules; this playlist is controlled by its smart preferences."
+  },
+  "Keine Playlists auf diesem iPod": {
+    "de": "Keine Playlists auf diesem iPod",
+    "en": "No playlists on this iPod"
+  },
+  "Kein iPod": {
+    "de": "Kein iPod",
+    "en": "No iPod"
+  },
+  "Bitte zuerst einen iPod auswählen.": {
+    "de": "Bitte zuerst einen iPod auswählen.",
+    "en": "Select an iPod first."
+  },
+  "Auswertung nicht möglich": {
+    "de": "Auswertung nicht möglich",
+    "en": "Evaluation unavailable"
+  },
+  "Diese Playlist enthält keine intelligenten Regeln zur Auswertung.": {
+    "de": "Diese Playlist enthält keine intelligenten Regeln zur Auswertung.",
+    "en": "This playlist has no smart rules to evaluate."
+  },
+  "Bitte zuerst einen iPod verbinden.": {
+    "de": "Bitte zuerst einen iPod verbinden.",
+    "en": "Connect an iPod first."
+  },
+  "Import nicht möglich": {
+    "de": "Import nicht möglich",
+    "en": "Import unavailable"
+  },
+  "Die Sync-Vorschau ist nicht verfügbar.": {
+    "de": "Die Sync-Vorschau ist nicht verfügbar.",
+    "en": "The sync preview is unavailable."
+  },
+  "{v0} Playlist": {
+    "de": "{v0} Playlist",
+    "en": "{v0} Playlist"
+  },
+  "+ {v0} more rule{v1}": {
+    "de": "Weitere Regeln: {v0}{v1}",
+    "en": "+ {v0} more rule{v1}"
+  },
+  "Playlist gespeichert": {
+    "de": "Playlist gespeichert",
+    "en": "Playlist saved"
+  },
+  "'{v0}' auf dem iPod gespeichert: {v1} passende Titel.": {
+    "de": "'{v0}' auf dem iPod gespeichert: {v1} passende Titel.",
+    "en": "'{v0}' saved on the iPod: {v1} matching tracks."
+  },
+  "'{v0}' auf dem iPod gespeichert.": {
+    "de": "'{v0}' auf dem iPod gespeichert.",
+    "en": "'{v0}' saved on the iPod."
+  },
+  "Export fehlgeschlagen": {
+    "de": "Export fehlgeschlagen",
+    "en": "Export failed"
+  },
+  "Datei konnte nicht geschrieben werden:\n{v0}": {
+    "de": "Datei konnte nicht geschrieben werden:\n{v0}",
+    "en": "Could not write file:\n{v0}"
+  },
+  "{v0} Internal Browsing Category": {
+    "de": "{v0} Interne Navigationskategorie",
+    "en": "{v0} Internal Browsing Category"
+  },
+  "{v0} Master Library Playlist": {
+    "de": "{v0} Mediathek-Hauptplaylist",
+    "en": "{v0} Master Library Playlist"
+  },
+  "{v0} Smart Playlist": {
+    "de": "{v0} Intelligente Playlist",
+    "en": "{v0} Smart Playlist"
+  },
+  "{v0} Regular Playlist": {
+    "de": "{v0} Normale Playlist",
+    "en": "{v0} Regular Playlist"
+  },
+  "Delete rule": {
+    "de": "Regel löschen",
+    "en": "Delete rule"
+  },
+  "Entspricht": {
+    "de": "Entspricht",
+    "en": "Match"
+  },
+  "dieser Regeln": {
+    "de": "dieser Regeln",
+    "en": "of these rules"
+  },
+  "Regel": {
+    "de": "Regel",
+    "en": "Rule"
+  },
+  "Add a rule to this group": {
+    "de": "Regel zu dieser Gruppe hinzufügen",
+    "en": "Add a rule to this group"
+  },
+  "Gruppe": {
+    "de": "Gruppe",
+    "en": "Group"
+  },
+  "Verschachtelte Regelgruppe hinzufügen": {
+    "de": "Verschachtelte Regelgruppe hinzufügen",
+    "en": "Add a nested rule group"
+  },
+  "Delete group": {
+    "de": "Gruppe löschen",
+    "en": "Delete group"
+  },
+  "Beschreibung": {
+    "de": "Beschreibung",
+    "en": "Description"
+  },
+  "Playlist speichern": {
+    "de": "Playlist speichern",
+    "en": "Save playlist"
+  },
+  "der folgenden Regeln": {
+    "de": "der folgenden Regeln",
+    "en": "of the following rules"
+  },
+  "Regel hinzufügen": {
+    "de": "Regel hinzufügen",
+    "en": "Add rule"
+  },
+  "Gruppe hinzufügen": {
+    "de": "Gruppe hinzufügen",
+    "en": "Add group"
+  },
+  "Übergeordneter Ordner": {
+    "de": "Übergeordneter Ordner",
+    "en": "Parent folder"
+  },
+  "Maximal": {
+    "de": "Maximal",
+    "en": "Limit to"
+  },
+  "Auswahl nach": {
+    "de": "Auswahl nach",
+    "en": "Selected by"
+  },
+  "Regeln anwenden": {
+    "de": "Regeln anwenden",
+    "en": "Apply rules"
+  },
+  "Automatisch aktualisieren": {
+    "de": "Automatisch aktualisieren",
+    "en": "Live updating"
+  },
+  "Nur markierte Titel": {
+    "de": "Nur markierte Titel",
+    "en": "Only checked tracks"
+  },
+  "Anzeigereihenfolge": {
+    "de": "Anzeigereihenfolge",
+    "en": "Display order"
+  },
+  "Neue intelligente Playlist": {
+    "de": "Neue intelligente Playlist",
+    "en": "New smart playlist"
+  },
+  "Save": {
+    "de": "Speichern",
+    "en": "Save"
+  },
+  "Titel aus der Mediathek hinzufügen: Rechtsklick auf einen Titel → Zur Playlist hinzufügen.": {
+    "de": "Titel aus der Mediathek hinzufügen: Rechtsklick auf einen Titel → Zur Playlist hinzufügen.",
+    "en": "Add tracks from the library: right-click a track → Add to playlist."
+  },
+  "Neue Playlist": {
+    "de": "Neue Playlist",
+    "en": "New playlist"
+  },
+  "Neuer Playlistordner": {
+    "de": "Neuer Playlistordner",
+    "en": "New playlist folder"
+  },
+  "Neue Playlist anlegen": {
+    "de": "Neue Playlist anlegen",
+    "en": "Create a new playlist"
+  },
+  "Art der Playlist:": {
+    "de": "Art der Playlist:",
+    "en": "Playlist type:"
+  },
+  "Ordner": {
+    "de": "Ordner",
+    "en": "Folder"
+  },
+  "Normal": {
+    "de": "Normal",
+    "en": "Regular"
+  },
+  "Intelligent": {
+    "de": "Intelligent",
+    "en": "Smart"
+  },
+  "Playlists über das Kontextmenü in der Seitenleiste in diesen Ordner oder heraus verschieben.": {
+    "de": "Playlists über das Kontextmenü in der Seitenleiste in diesen Ordner oder heraus verschieben.",
+    "en": "Use the sidebar context menu to move playlists into or out of this folder."
+  },
+  "Ordner speichern": {
+    "de": "Ordner speichern",
+    "en": "Save folder"
+  },
+  "Wert": {
+    "de": "Wert",
+    "en": "Value"
+  },
+  "bis": {
+    "de": "bis",
+    "en": "to"
+  },
+  "Hörstatus; Rechtsklick zum Ändern": {
+    "de": "Hörstatus; Rechtsklick zum Ändern",
+    "en": "Played status; right-click to change"
+  },
+  "Add this episode to iPod": {
+    "de": "Diese Folge zum iPod hinzufügen",
+    "en": "Add this episode to iPod"
+  },
+  "Remove this episode from iPod": {
+    "de": "Diese Folge vom iPod entfernen",
+    "en": "Remove this episode from iPod"
+  },
+  "Auf diesen PC herunterladen": {
+    "de": "Auf diesen PC herunterladen",
+    "en": "Download to this PC"
+  },
+  "{v0} Min.": {
+    "de": "{v0} Min.",
+    "en": "{v0} min"
+  },
+  "Weniger": {
+    "de": "Weniger",
+    "en": "Less"
+  },
+  "Mehr": {
+    "de": "Mehr",
+    "en": "More"
+  },
+  "Lokal gespeichert": {
+    "de": "Lokal gespeichert",
+    "en": "Saved locally"
+  },
+  "Abonnieren": {
+    "de": "Abonnieren",
+    "en": "Subscribe"
+  },
+  "Aktualisieren": {
+    "de": "Aktualisieren",
+    "en": "Refresh"
+  },
+  "Sync-Einstellungen…": {
+    "de": "Sync-Einstellungen…",
+    "en": "Sync settings…"
+  },
+  "Sync-Modus für diesen iPod wählen und Änderungen vor der Übertragung prüfen": {
+    "de": "Sync-Modus für diesen iPod wählen und Änderungen vor der Übertragung prüfen",
+    "en": "Choose this iPod's sync mode and review changes before transferring"
+  },
+  "Reiheneinstellungen": {
+    "de": "Reiheneinstellungen",
+    "en": "Show settings"
+  },
+  "Podcast abonnieren": {
+    "de": "Podcast abonnieren",
+    "en": "Subscribe to podcast"
+  },
+  "Refresh Feed": {
+    "de": "Feed aktualisieren",
+    "en": "Refresh Feed"
+  },
+  "Unsubscribe": {
+    "de": "Abo beenden",
+    "en": "Unsubscribe"
+  },
+  "Episodes: {v0}": {
+    "de": "Folgen: {v0}",
+    "en": "Episodes: {v0}"
+  },
+  "Downloaded: {v0}": {
+    "de": "Heruntergeladen: {v0}",
+    "en": "Downloaded: {v0}"
+  },
+  "On iPod: {v0}": {
+    "de": "Auf dem iPod: {v0}",
+    "en": "On iPod: {v0}"
+  },
+  "Refreshing {v0} feeds…": {
+    "de": "{v0} Feeds werden aktualisiert…",
+    "en": "Refreshing {v0} feeds…"
+  },
+  "Aktualisierung fehlgeschlagen": {
+    "de": "Aktualisierung fehlgeschlagen",
+    "en": "Refresh failed"
+  },
+  "Podcast sync: {v0}": {
+    "de": "Podcast-Sync: {v0}",
+    "en": "Podcast sync: {v0}"
+  },
+  "Sync failed": {
+    "de": "Sync fehlgeschlagen",
+    "en": "Sync failed"
+  },
+  "Fetching feed…": {
+    "de": "Feed wird abgerufen…",
+    "en": "Fetching feed…"
+  },
+  "Subscribed to {v0}": {
+    "de": "{v0} abonniert",
+    "en": "Subscribed to {v0}"
+  },
+  "Podcast konnte nicht abonniert werden": {
+    "de": "Podcast konnte nicht abonniert werden",
+    "en": "Could not subscribe to podcast"
+  },
+  "Unsubscribed from {v0}": {
+    "de": "Abo beendet: {v0}",
+    "en": "Unsubscribed from {v0}"
+  },
+  "Refreshing {v0}…": {
+    "de": "{v0} wird aktualisiert…",
+    "en": "Refreshing {v0}…"
+  },
+  "Refreshed {v0}": {
+    "de": "{v0} aktualisiert",
+    "en": "Refreshed {v0}"
+  },
+  "Marked {v0} episode{v1} as {v2}": {
+    "de": "Folgen als „{v2}“ markiert: {v0}{v1}",
+    "en": "Marked {v0} episode{v1} as {v2}"
+  },
+  "Sending {v0} episode{v1} to sync…": {
+    "de": "Folgen werden für den Sync vorbereitet: {v0}{v1}…",
+    "en": "Sending {v0} episode{v1} to sync…"
+  },
+  "Failed: {v0}": {
+    "de": "Fehlgeschlagen: {v0}",
+    "en": "Failed: {v0}"
+  },
+  "Removed {v0} download{v1}": {
+    "de": "Downloads entfernt: {v0}{v1}",
+    "en": "Removed {v0} download{v1}"
+  },
+  "Sending {v0} removal{v1} to sync…": {
+    "de": "Löschungen werden für den Sync vorbereitet: {v0}{v1}…",
+    "en": "Sending {v0} removal{v1} to sync…"
+  },
+  "{v0:.1f} MB geladen": {
+    "de": "{v0:.1f} MB geladen",
+    "en": "{v0:.1f} MB downloaded"
+  },
+  "Add to iPod{v0}": {
+    "de": "Zum iPod hinzufügen{v0}",
+    "en": "Add to iPod{v0}"
+  },
+  "Remove Download{v0}": {
+    "de": "Download entfernen{v0}",
+    "en": "Remove Download{v0}"
+  },
+  "Remove from iPod{v0}": {
+    "de": "Vom iPod entfernen{v0}",
+    "en": "Remove from iPod{v0}"
+  },
+  "Select a podcast": {
+    "de": "Podcast auswählen",
+    "en": "Select a podcast"
+  },
+  "No subscriptions to refresh": {
+    "de": "Keine Abos zum Aktualisieren",
+    "en": "No subscriptions to refresh"
+  },
+  "Refreshed {v0} feed{v1}": {
+    "de": "Feeds aktualisiert: {v0}{v1}",
+    "en": "Refreshed {v0} feed{v1}"
+  },
+  "All podcasts are up to date": {
+    "de": "Alle Podcasts sind aktuell",
+    "en": "All podcasts are up to date"
+  },
+  "Already subscribed": {
+    "de": "Bereits abonniert",
+    "en": "Already subscribed"
+  },
+  "Selected episodes are already marked": {
+    "de": "Ausgewählte Folgen sind bereits markiert",
+    "en": "Selected episodes are already marked"
+  },
+  "Selected episodes are already unmarked": {
+    "de": "Ausgewählte Folgen sind bereits unmarkiert",
+    "en": "Selected episodes are already unmarked"
+  },
+  "Select episodes first": {
+    "de": "Bitte zuerst Folgen auswählen",
+    "en": "Select episodes first"
+  },
+  "This iPod does not support podcasts": {
+    "de": "Dieser iPod unterstützt keine Podcasts",
+    "en": "This iPod does not support podcasts"
+  },
+  "No iPod connected": {
+    "de": "Kein iPod verbunden",
+    "en": "No iPod connected"
+  },
+  "No episodes to sync": {
+    "de": "Keine Folgen zum Synchronisieren",
+    "en": "No episodes to sync"
+  },
+  "All selected episodes are already on iPod": {
+    "de": "Alle ausgewählten Folgen sind bereits auf dem iPod",
+    "en": "All selected episodes are already on iPod"
+  },
+  "iOpenPod left {v0} episode download{v1} and their saved state unchanged because the stored path was unsafe or the file could not be removed.\n\n{v2}": {
+    "de": "Episoden-Downloads und ihr gespeicherter Zustand blieben unverändert ({v0}{v1}), weil der Pfad unsicher war oder die Datei nicht entfernt werden konnte.\n\n{v2}",
+    "en": "iOpenPod left {v0} episode download{v1} and their saved state unchanged because the stored path was unsafe or the file could not be removed.\n\n{v2}"
+  },
+  "Episodes not found on iPod": {
+    "de": "Folgen auf dem iPod nicht gefunden",
+    "en": "Episodes not found on iPod"
+  },
+  "Podcast data could not be loaded safely": {
+    "de": "Podcast-Daten konnten nicht sicher geladen werden",
+    "en": "Podcast data could not be loaded safely"
+  },
+  "Podcast Data Not Loaded": {
+    "de": "Podcast-Daten nicht geladen",
+    "en": "Podcast Data Not Loaded"
+  },
+  "iOpenPod could not safely read the podcast subscriptions on this iPod and left them unchanged.\n\n{v0}\n\nReconnect and reload the iPod before making podcast changes.": {
+    "de": "Die Podcast-Abos dieses iPods konnten nicht sicher gelesen werden und blieben unverändert.\n\n{v0}\n\nVor Änderungen den iPod erneut anschließen und einlesen.",
+    "en": "iOpenPod could not safely read the podcast subscriptions on this iPod and left them unchanged.\n\n{v0}\n\nReconnect and reload the iPod before making podcast changes."
+  },
+  "Podcast Changes Not Saved": {
+    "de": "Podcast-Änderungen nicht gespeichert",
+    "en": "Podcast Changes Not Saved"
+  },
+  "iOpenPod stopped before it could {v0}.\n\n{v1}\n\nReconnect and reload the iPod before trying again.": {
+    "de": "Der Vorgang „{v0}“ wurde vorzeitig gestoppt.\n\n{v1}\n\nDen iPod vor dem nächsten Versuch erneut anschließen und einlesen.",
+    "en": "iOpenPod stopped before it could {v0}.\n\n{v1}\n\nReconnect and reload the iPod before trying again."
+  },
+  "Podcast changes were not saved": {
+    "de": "Podcast-Änderungen wurden nicht gespeichert",
+    "en": "Podcast changes were not saved"
+  },
+  "Mark as Listened{v0}": {
+    "de": "Als gehört markieren{v0}",
+    "en": "Mark as Listened{v0}"
+  },
+  "Mark as Unlistened{v0}": {
+    "de": "Als ungehört markieren{v0}",
+    "en": "Mark as Unlistened{v0}"
+  },
+  "Refreshed {v0}; {v1} feed{v2} could not update": {
+    "de": "{v0} aktualisiert; Feeds ohne Aktualisierung: {v1}{v2}",
+    "en": "Refreshed {v0}; {v1} feed{v2} could not update"
+  },
+  "Selected episodes are already on iPod": {
+    "de": "Ausgewählte Folgen sind bereits auf dem iPod",
+    "en": "Selected episodes are already on iPod"
+  },
+  "Selected episodes cannot be added yet": {
+    "de": "Ausgewählte Folgen können noch nicht hinzugefügt werden",
+    "en": "Selected episodes cannot be added yet"
+  },
+  "Removed {v0}; {v1} not removed": {
+    "de": "{v0} entfernt; {v1} nicht entfernt",
+    "en": "Removed {v0}; {v1} not removed"
+  },
+  "{v0} download{v1} {v2} not removed": {
+    "de": "Nicht entfernte Downloads: {v0}{v1:.0}{v2:.0}",
+    "en": "{v0} download{v1} {v2} not removed"
+  },
+  "Podcasts could not refresh": {
+    "de": "Podcasts konnten nicht aktualisiert werden",
+    "en": "Podcasts could not refresh"
+  },
+  "Einige Podcasts konnten nicht aktualisiert werden": {
+    "de": "Einige Podcasts konnten nicht aktualisiert werden",
+    "en": "Some podcasts could not be refreshed"
+  },
+  "Podcasts nach Namen suchen…": {
+    "de": "Podcasts nach Namen suchen…",
+    "en": "Search podcasts by name…"
+  },
+  "Suchen": {
+    "de": "Suchen",
+    "en": "Search"
+  },
+  "https://example.com/feed.xml": {
+    "de": "https://example.com/feed.xml",
+    "en": "https://example.com/feed.xml"
+  },
+  "Suche läuft…": {
+    "de": "Suche läuft…",
+    "en": "Searching…"
+  },
+  "{v0} Podcast{v1} gefunden": {
+    "de": "{v0} Podcast{v1} gefunden",
+    "en": "Found {v0} podcast{v1}"
+  },
+  "Keine Podcasts gefunden": {
+    "de": "Keine Podcasts gefunden",
+    "en": "No podcasts found"
+  },
+  "Wiedergeben": {
+    "de": "Wiedergeben",
+    "en": "Play"
+  },
+  "Folgen laden": {
+    "de": "Folgen laden",
+    "en": "Download episodes"
+  },
+  "Als gehört markieren": {
+    "de": "Als gehört markieren",
+    "en": "Mark as played"
+  },
+  "Als ungehört markieren": {
+    "de": "Als ungehört markieren",
+    "en": "Mark as unplayed"
+  },
+  "Ablage": {
+    "de": "Ablage",
+    "en": "File"
+  },
+  "Neu": {
+    "de": "Neu",
+    "en": "New"
+  },
+  "Playlist…": {
+    "de": "Playlist…",
+    "en": "Playlist…"
+  },
+  "Intelligente Playlist…": {
+    "de": "Intelligente Playlist…",
+    "en": "Smart playlist…"
+  },
+  "Podcasts": {
+    "de": "Podcasts",
+    "en": "Podcasts"
+  },
+  "Musikordner festlegen…": {
+    "de": "Musikordner festlegen…",
+    "en": "Choose music folders…"
+  },
+  "Lokale Mediathek sichern / übernehmen…": {
+    "de": "Lokale Mediathek sichern / übernehmen…",
+    "en": "Back up / import local library…"
+  },
+  "Beenden": {
+    "de": "Beenden",
+    "en": "Quit"
+  },
+  "Bearbeiten": {
+    "de": "Bearbeiten",
+    "en": "Edit"
+  },
+  "Auswahl löschen…": {
+    "de": "Auswahl löschen…",
+    "en": "Delete selection…"
+  },
+  "Playlist": {
+    "de": "Playlist",
+    "en": "Playlist"
+  },
+  "Podcast-Reiheneinstellungen": {
+    "de": "Podcast-Reiheneinstellungen",
+    "en": "Podcast show settings"
+  },
+  "Lokale Titel für intelligente Playlists": {
+    "de": "Lokale Titel für intelligente Playlists",
+    "en": "Local tracks for smart playlists"
+  },
+  "Auswahl markieren": {
+    "de": "Auswahl markieren",
+    "en": "Check selection"
+  },
+  "Markierung der Auswahl aufheben": {
+    "de": "Markierung der Auswahl aufheben",
+    "en": "Uncheck selection"
+  },
+  "Einstellungen…": {
+    "de": "Einstellungen…",
+    "en": "Settings…"
+  },
+  "Ansicht": {
+    "de": "Ansicht",
+    "en": "View"
+  },
+  "Bibliotheksübersicht": {
+    "de": "Bibliotheksübersicht",
+    "en": "Library overview"
+  },
+  "Auf diesem PC": {
+    "de": "Auf diesem PC",
+    "en": "On this PC"
+  },
+  "Auf diesem iPod": {
+    "de": "Auf diesem iPod",
+    "en": "On this iPod"
+  },
+  "Podcastdarstellung": {
+    "de": "Podcastdarstellung",
+    "en": "Podcast view"
+  },
+  "Schnell-Buttons in Zeilen": {
+    "de": "Schnell-Buttons in Zeilen",
+    "en": "Quick actions in rows"
+  },
+  "Erscheinungsbild": {
+    "de": "Erscheinungsbild",
+    "en": "Appearance"
+  },
+  "Steuerung": {
+    "de": "Steuerung",
+    "en": "Playback"
+  },
+  "Wiedergabe / Pause": {
+    "de": "Wiedergabe / Pause",
+    "en": "Play / Pause"
+  },
+  "Voriger Titel": {
+    "de": "Voriger Titel",
+    "en": "Previous track"
+  },
+  "Nächster Titel": {
+    "de": "Nächster Titel",
+    "en": "Next track"
+  },
+  "iPod auswählen…": {
+    "de": "iPod auswählen…",
+    "en": "Select iPod…"
+  },
+  "Ausgewählte Playlist übertragen…": {
+    "de": "Ausgewählte Playlist übertragen…",
+    "en": "Transfer selected playlist…"
+  },
+  "Verwaltung": {
+    "de": "Verwaltung",
+    "en": "Management"
+  },
+  "Fotos…": {
+    "de": "Fotos…",
+    "en": "Photos…"
+  },
+  "Hilfe": {
+    "de": "Hilfe",
+    "en": "Help"
+  },
+  "Protokollordner öffnen": {
+    "de": "Protokollordner öffnen",
+    "en": "Open log folder"
+  },
+  "Über DeinTunes…": {
+    "de": "Über DeinTunes…",
+    "en": "About DeinTunes…"
+  },
+  "Abos aus iTunes / OPML importieren…": {
+    "de": "Abos aus iTunes / OPML importieren…",
+    "en": "Import subscriptions from iTunes / OPML…"
+  },
+  "Abonnements aktualisieren": {
+    "de": "Abonnements aktualisieren",
+    "en": "Refresh subscriptions"
+  },
+  "Ausgewählte Folgen laden": {
+    "de": "Ausgewählte Folgen laden",
+    "en": "Download selected episodes"
+  },
+  "Downloads…": {
+    "de": "Downloads…",
+    "en": "Downloads…"
+  },
+  "Podcastreihen": {
+    "de": "Podcastreihen",
+    "en": "Podcast shows"
+  },
+  "Neueste Podcasts": {
+    "de": "Neueste Podcasts",
+    "en": "Latest podcasts"
+  },
+  "Zähler bei Podcastreihen": {
+    "de": "Zähler bei Podcastreihen",
+    "en": "Podcast show badges"
+  },
+  "● VERBUNDEN": {
+    "de": "● VERBUNDEN",
+    "en": "● CONNECTED"
+  },
+  "● GETRENNT": {
+    "de": "● GETRENNT",
+    "en": "● DISCONNECTED"
+  },
+  "Neu einlesen": {
+    "de": "Neu einlesen",
+    "en": "Rescan"
+  },
+  "Medien manuell auswählen und übertragen…": {
+    "de": "Medien manuell auswählen und übertragen…",
+    "en": "Select and transfer media manually…"
+  },
+  "Sync-Einstellungen und Vorschau…": {
+    "de": "Sync-Einstellungen und Vorschau…",
+    "en": "Sync settings and preview…"
+  },
+  "Geräte-Backups…": {
+    "de": "Geräte-Backups…",
+    "en": "Device backups…"
+  },
+  "Speicherverwaltung…": {
+    "de": "Speicherverwaltung…",
+    "en": "Storage management…"
+  },
+  "Tags normalisieren…": {
+    "de": "Tags normalisieren…",
+    "en": "Normalize tags…"
+  },
+  "Sicher auswerfen": {
+    "de": "Sicher auswerfen",
+    "en": "Safely eject"
+  },
+  "← Bibliotheksübersicht": {
+    "de": "← Bibliotheksübersicht",
+    "en": "← Library overview"
+  },
+  "AUF DIESEM IPOD": {
+    "de": "AUF DIESEM IPOD",
+    "en": "ON THIS IPOD"
+  },
+  "Gerätebibliothek öffnen. Musik und Podcastfolgen zum Hinzufügen hierher ziehen. Änderungen mit Löschungen benötigen eine Bestätigung.": {
+    "de": "Gerätebibliothek öffnen. Musik und Podcastfolgen zum Hinzufügen hierher ziehen. Änderungen mit Löschungen benötigen eine Bestätigung.",
+    "en": "Open the device library. Drag music and podcast episodes here to add them. Changes that delete content require confirmation."
+  },
+  "AUF DIESEM PC": {
+    "de": "AUF DIESEM PC",
+    "en": "ON THIS PC"
+  },
+  "Select All": {
+    "de": "Alle auswählen",
+    "en": "Select All"
+  },
+  "Deselect All": {
+    "de": "Auswahl aufheben",
+    "en": "Deselect All"
+  },
+  "Selective Sync": {
+    "de": "Auswahl synchronisieren",
+    "en": "Selective Sync"
+  },
+  "Scanning library...": {
+    "de": "Mediathek wird eingelesen…",
+    "en": "Scanning library..."
+  },
+  "Done Selecting": {
+    "de": "Auswahl fertig",
+    "en": "Done Selecting"
+  },
+  "Edit Sync Selection": {
+    "de": "Sync-Auswahl bearbeiten",
+    "en": "Edit Sync Selection"
+  },
+  "Choose a sync action, then browse it by category": {
+    "de": "Sync-Aktion auswählen und nach Kategorien durchsuchen",
+    "en": "Choose a sync action, then browse it by category"
+  },
+  "Back to Review": {
+    "de": "Zurück zur Prüfung",
+    "en": "Back to Review"
+  },
+  "No {v0} to show": {
+    "de": "Keine Einträge in {v0}",
+    "en": "No {v0} to show"
+  },
+  "Scanning PC library": {
+    "de": "PC-Mediathek wird eingelesen",
+    "en": "Scanning PC library"
+  },
+  "No music or photos found in these folders.": {
+    "de": "In diesen Ordnern wurden keine Musikdateien oder Fotos gefunden.",
+    "en": "No music or photos found in these folders."
+  },
+  "Scan failed: {v0}": {
+    "de": "Einlesen fehlgeschlagen: {v0}",
+    "en": "Scan failed: {v0}"
+  },
+  "No music, photos, or playlists found": {
+    "de": "Keine Musikdateien, Fotos oder Playlists gefunden",
+    "en": "No music, photos, or playlists found"
+  },
+  "<span style='color:{v0};'>●</span> {v1}": {
+    "de": "<span style='color:{v0};'>●</span> {v1}",
+    "en": "<span style='color:{v0};'>●</span> {v1}"
+  },
+  "No selectable sync changes": {
+    "de": "Keine auswählbaren Sync-Änderungen",
+    "en": "No selectable sync changes"
+  },
+  "{v0} of {v1} changes selected · {v2}": {
+    "de": "{v0} von {v1} Änderungen ausgewählt · {v2}",
+    "en": "{v0} of {v1} changes selected · {v2}"
+  },
+  "{v0} / {v1} — {v2} over capacity!": {
+    "de": "{v0} / {v1} — {v2} über der Kapazität!",
+    "en": "{v0} / {v1} — {v2} over capacity!"
+  },
+  "{v0} / {v1} ({v2} free, net {v3}{v4})": {
+    "de": "{v0} / {v1} ({v2} frei, netto {v3}{v4})",
+    "en": "{v0} / {v1} ({v2} free, net {v3}{v4})"
+  },
+  "Open ↗": {
+    "de": "Öffnen ↗",
+    "en": "Open ↗"
+  },
+  "Nicht festgelegt": {
+    "de": "Nicht festgelegt",
+    "en": "Not set"
+  },
+  "Auswählen…": {
+    "de": "Auswählen…",
+    "en": "Choose…"
+  },
+  "Select Folder": {
+    "de": "Ordner auswählen",
+    "en": "Select Folder"
+  },
+  "Browse…": {
+    "de": "Durchsuchen…",
+    "en": "Browse…"
+  },
+  "Reset to default": {
+    "de": "Auf Standard zurücksetzen",
+    "en": "Reset to default"
+  },
+  "Auto-detect": {
+    "de": "Automatisch erkennen",
+    "en": "Auto-detect"
+  },
+  "Reset to auto-detect": {
+    "de": "Auf automatische Erkennung zurücksetzen",
+    "en": "Reset to auto-detect"
+  },
+  "Select File": {
+    "de": "Datei auswählen",
+    "en": "Select File"
+  },
+  "Checking…": {
+    "de": "Wird geprüft…",
+    "en": "Checking…"
+  },
+  "Download": {
+    "de": "Herunterladen",
+    "en": "Download"
+  },
+  "Downloading…": {
+    "de": "Wird heruntergeladen…",
+    "en": "Downloading…"
+  },
+  "Cache leeren": {
+    "de": "Cache leeren",
+    "en": "Clear cache"
+  },
+  "Clear Transcode Cache": {
+    "de": "Konvertierungscache leeren",
+    "en": "Clear Transcode Cache"
+  },
+  "Delete all cached transcoded files?\n\nThey will be re-created on the next sync.": {
+    "de": "Alle zwischengespeicherten konvertierten Dateien löschen?\n\nSie werden beim nächsten Sync bei Bedarf erneut erstellt.",
+    "en": "Delete all cached transcoded files?\n\nThey will be re-created on the next sync."
+  },
+  "Zurück": {
+    "de": "Zurück",
+    "en": "Back"
+  },
+  "Einstellungen": {
+    "de": "Einstellungen",
+    "en": "Settings"
+  },
+  "Allgemein": {
+    "de": "Allgemein",
+    "en": "General"
+  },
+  "Allgemeine Einstellungen verwenden": {
+    "de": "Allgemeine Einstellungen verwenden",
+    "en": "Use global settings"
+  },
+  "Ignore this iPod's settings file and use the PC settings while this iPod is selected.": {
+    "de": "Die Einstellungsdatei dieses iPods ignorieren und stattdessen die PC-Einstellungen verwenden, solange er ausgewählt ist.",
+    "en": "Ignore this iPod's settings file and use the PC settings while this iPod is selected."
+  },
+  "Darstellung": {
+    "de": "Darstellung",
+    "en": "Appearance"
+  },
+  "Helle oder dunkle Darstellung wählen oder dem System folgen.": {
+    "de": "Helle oder dunkle Darstellung wählen oder dem System folgen.",
+    "en": "Choose light or dark appearance, or follow the system."
+  },
+  "Helles Farbschema": {
+    "de": "Helles Farbschema",
+    "en": "Light theme"
+  },
+  "Farbschema für die helle Darstellung.": {
+    "de": "Farbschema für die helle Darstellung.",
+    "en": "Color theme for light appearance."
+  },
+  "Dunkles Farbschema": {
+    "de": "Dunkles Farbschema",
+    "en": "Dark theme"
+  },
+  "Farbschema für die dunkle Darstellung.": {
+    "de": "Farbschema für die dunkle Darstellung.",
+    "en": "Color theme for dark appearance."
+  },
+  "Kontrast erhöhen": {
+    "de": "Kontrast erhöhen",
+    "en": "Increase contrast"
+  },
+  "Text und Konturen deutlicher darstellen. System übernimmt die Windows-Einstellung.": {
+    "de": "Text und Konturen deutlicher darstellen. System übernimmt die Windows-Einstellung.",
+    "en": "Make text and outlines clearer. System follows the Windows setting."
+  },
+  "Schriftgröße": {
+    "de": "Schriftgröße",
+    "en": "Font size"
+  },
+  "Schriftgröße in der gesamten Oberfläche anpassen.": {
+    "de": "Schriftgröße in der gesamten Oberfläche anpassen.",
+    "en": "Adjust text size across the application."
+  },
+  "Albumgröße": {
+    "de": "Albumgröße",
+    "en": "Album size"
+  },
+  "Kleine oder große Albumcover anzeigen.": {
+    "de": "Kleine oder große Albumcover anzeigen.",
+    "en": "Show small or large album covers."
+  },
+  "Player-Position": {
+    "de": "Player-Position",
+    "en": "Player position"
+  },
+  "Wiedergabeleiste oben oder unten im Fenster anzeigen.": {
+    "de": "Wiedergabeleiste oben oder unten im Fenster anzeigen.",
+    "en": "Show the playback bar at the top or bottom of the window."
+  },
+  "Akzentfarbe": {
+    "de": "Akzentfarbe",
+    "en": "Accent color"
+  },
+  "Standard verwendet die Akzentfarbe des Farbschemas. Passend zum iPod übernimmt dessen Gehäusefarbe.": {
+    "de": "Standard verwendet die Akzentfarbe des Farbschemas. Passend zum iPod übernimmt dessen Gehäusefarbe.",
+    "en": "Default uses the theme's accent color. Match iPod uses the device's case color."
+  },
+  "Cover in Titellisten": {
+    "de": "Cover in Titellisten",
+    "en": "Artwork in track lists"
+  },
+  "Cover neben den Titeln in der Listenansicht anzeigen.": {
+    "de": "Cover neben den Titeln in der Listenansicht anzeigen.",
+    "en": "Show artwork next to tracks in list view."
+  },
+  "Abgerundete Cover": {
+    "de": "Abgerundete Cover",
+    "en": "Rounded artwork"
+  },
+  "Cover mit abgerundeten Ecken anzeigen. Die Bilder auf dem iPod bleiben unverändert.": {
+    "de": "Cover mit abgerundeten Ecken anzeigen. Die Bilder auf dem iPod bleiben unverändert.",
+    "en": "Display artwork with rounded corners. Artwork on the iPod stays unchanged."
+  },
+  "Cover schärfen": {
+    "de": "Cover schärfen",
+    "en": "Sharpen artwork"
+  },
+  "Cover in der Oberfläche dezent schärfen. Die Bilder auf dem iPod bleiben unverändert.": {
+    "de": "Cover in der Oberfläche dezent schärfen. Die Bilder auf dem iPod bleiben unverändert.",
+    "en": "Subtly sharpen artwork in the interface. Artwork on the iPod stays unchanged."
+  },
+  "Parallel Workers": {
+    "de": "Parallele Aufgaben",
+    "en": "Parallel Workers"
+  },
+  "Overall concurrent sync work. This controls how many files can be prepared, fingerprinted, transcoded, or copied at once. Auto uses your CPU core count (capped at 8).": {
+    "de": "Anzahl gleichzeitig vorbereiteter, erkannter, konvertierter oder kopierter Dateien. Automatisch verwendet die Anzahl der CPU-Kerne, höchstens jedoch acht.",
+    "en": "Overall concurrent sync work. This controls how many files can be prepared, fingerprinted, transcoded, or copied at once. Auto uses your CPU core count (capped at 8)."
+  },
+  "Parallel Writes": {
+    "de": "Parallele Schreibvorgänge",
+    "en": "Parallel Writes"
+  },
+  "Simultaneous writes to the iPod filesystem. Set to 1 for HDD-based iPods to reduce fragmentation risk. Auto uses an HDD-safe default when the device looks like a hard-drive iPod.": {
+    "de": "Gleichzeitige Schreibvorgänge auf dem iPod. Für Festplatten-iPods auf 1 setzen, um Fragmentierung zu vermeiden. Automatisch verwendet bei erkannten Festplatten-iPods einen passenden Standardwert.",
+    "en": "Simultaneous writes to the iPod filesystem. Set to 1 for HDD-based iPods to reduce fragmentation risk. Auto uses an HDD-safe default when the device looks like a hard-drive iPod."
+  },
+  "Write Back to PC": {
+    "de": "Auf den PC zurückschreiben",
+    "en": "Write Back to PC"
+  },
+  "While syncing, write ratings and sound check values into your PC music files. When off, no changes are made to your PC files.": {
+    "de": "Beim Sync Bewertungen und Sound-Check-Werte in die Musikdateien auf dem PC schreiben. Deaktiviert bleiben diese PC-Dateien unverändert.",
+    "en": "While syncing, write ratings and sound check values into your PC music files. When off, no changes are made to your PC files."
+  },
+  "Compute Sound Check": {
+    "de": "Sound Check berechnen",
+    "en": "Compute Sound Check"
+  },
+  "Analyze loudness of files missing ReplayGain/iTunNORM tags using ffmpeg, then write the result back into your PC files and sync to iPod. Sound Check values are always synced to iPod regardless of this setting.": {
+    "de": "Fehlende ReplayGain-/iTunNORM-Lautstärkewerte mit FFmpeg berechnen, in die PC-Dateien schreiben und zum iPod übertragen. Bereits vorhandene Sound-Check-Werte werden unabhängig von dieser Einstellung synchronisiert.",
+    "en": "Analyze loudness of files missing ReplayGain/iTunNORM tags using ffmpeg, then write the result back into your PC files and sync to iPod. Sound Check values are always synced to iPod regardless of this setting."
+  },
+  "Normalize Tags After Sync": {
+    "de": "Tags nach dem Sync normalisieren",
+    "en": "Normalize Tags After Sync"
+  },
+  "Automatically apply iPod-specific metadata cleanup after each successful sync.": {
+    "de": "Nach jedem erfolgreichen Sync automatisch iPod-spezifische Metadatenkorrekturen anwenden.",
+    "en": "Automatically apply iPod-specific metadata cleanup after each successful sync."
+  },
+  "Rockbox Metadata Support": {
+    "de": "Rockbox-Metadatenunterstützung",
+    "en": "Rockbox Metadata Support"
+  },
+  "Write the final iTunes database metadata and cover artwork into every supported song file on the iPod during each sync. This is needed by Rockbox, which reads file tags instead of iTunesDB.": {
+    "de": "Beim Sync die endgültigen iTunes-Metadaten und Cover in unterstützte Musikdateien auf dem iPod schreiben. Rockbox benötigt dies, da es Datei-Tags statt der iTunesDB liest.",
+    "en": "Write the final iTunes database metadata and cover artwork into every supported song file on the iPod during each sync. This is needed by Rockbox, which reads file tags instead of iTunesDB."
+  },
+  "Rotate Tall Photos on Device": {
+    "de": "Hochformatfotos auf dem Gerät drehen",
+    "en": "Rotate Tall Photos on Device"
+  },
+  "For portrait-heavy photos, rotate the device viewing caches clockwise when that uses more of the iPod's landscape photo screen. The original PC files are not modified.": {
+    "de": "Hochformatfotos im Geräte-Anzeigecache im Uhrzeigersinn drehen, wenn sie dadurch den Querformatbildschirm besser ausfüllen. Die Originaldateien auf dem PC bleiben unverändert.",
+    "en": "For portrait-heavy photos, rotate the device viewing caches clockwise when that uses more of the iPod's landscape photo screen. The original PC files are not modified."
+  },
+  "Fit Thumbnails": {
+    "de": "Vorschaubilder einpassen",
+    "en": "Fit Thumbnails"
+  },
+  "Use aspect-fit for device photo thumbnail formats. When off (default), thumbnails use iTunes-style crop-to-fill.": {
+    "de": "Geräte-Vorschaubilder vollständig einpassen. Standardmäßig werden sie wie in iTunes bildfüllend zugeschnitten.",
+    "en": "Use aspect-fit for device photo thumbnail formats. When off (default), thumbnails use iTunes-style crop-to-fill."
+  },
+  "Rating Conflict Strategy": {
+    "de": "Konflikte bei Bewertungen",
+    "en": "Rating Conflict Strategy"
+  },
+  "How to resolve rating conflicts when iPod and PC ratings differ. iPod/PC Wins uses that source (falling back to the other if zero). Highest/Lowest picks the max/min non-zero value. Average rounds to the nearest star.": {
+    "de": "Unterschiedliche PC-/iPod-Bewertungen auflösen. „iPod/PC gewinnt“ verwendet diese Quelle, bei Wert 0 die andere. Höchste/niedrigste verwendet den größten/kleinsten Wert ungleich 0. Durchschnitt rundet auf ganze Sterne.",
+    "en": "How to resolve rating conflicts when iPod and PC ratings differ. iPod/PC Wins uses that source (falling back to the other if zero). Highest/Lowest picks the max/min non-zero value. Average rounds to the nearest star."
+  },
+  "Lossy Encoder": {
+    "de": "Verlustbehafteter Encoder",
+    "en": "Lossy Encoder"
+  },
+  "Choose which lossy encoder to use.Auto chooses the best available.": {
+    "de": "Encoder für verlustbehaftete Formate auswählen. Automatisch verwendet den besten verfügbaren Encoder.",
+    "en": "Choose which lossy encoder to use.Auto chooses the best available."
+  },
+  "Music Quality": {
+    "de": "Musikqualität",
+    "en": "Music Quality"
+  },
+  "Audio quality preset for music tracks. High: 256 kbps / best VBR. Balanced: 192 kbps. Compact: 128 kbps / smaller VBR.": {
+    "de": "Qualitätsvorgabe für Musik. Hoch: 256 kbit/s bzw. beste VBR-Qualität. Ausgewogen: 192 kbit/s. Kompakt: 128 kbit/s bzw. kleinere VBR-Dateien.",
+    "en": "Audio quality preset for music tracks. High: 256 kbps / best VBR. Balanced: 192 kbps. Compact: 128 kbps / smaller VBR."
+  },
+  "Bitrate Mode": {
+    "de": "Bitratenmodus",
+    "en": "Bitrate Mode"
+  },
+  "CBR uses a fixed target bitrate. VBR targets a quality level and lets the encoder choose bitrate per frame — typically better quality per byte.": {
+    "de": "CBR verwendet eine feste Zielbitrate. VBR zielt auf eine Qualitätsstufe und wählt die Bitrate je Frame; das bietet meist mehr Qualität pro Byte.",
+    "en": "CBR uses a fixed target bitrate. VBR targets a quality level and lets the encoder choose bitrate per frame — typically better quality per byte."
+  },
+  "Music Bitrate": {
+    "de": "Musikbitrate",
+    "en": "Music Bitrate"
+  },
+  "Target CBR bitrate for music tracks.": {
+    "de": "CBR-Zielbitrate für Musik.",
+    "en": "Target CBR bitrate for music tracks."
+  },
+  "VBR Quality Level": {
+    "de": "VBR-Qualitätsstufe",
+    "en": "VBR Quality Level"
+  },
+  "Quality level for VBR encoding. Higher = better quality, larger files.": {
+    "de": "Qualitätsstufe für VBR. Höher bedeutet bessere Qualität und größere Dateien.",
+    "en": "Quality level for VBR encoding. Higher = better quality, larger files."
+  },
+  "Spoken Word Bitrate": {
+    "de": "Bitrate für Sprache",
+    "en": "Spoken Word Bitrate"
+  },
+  "Target bitrate for podcasts and audiobooks (Always uses CBR despite set Bitrate Mode). Pair with 'Mono for Spoken Word' for best results.": {
+    "de": "Zielbitrate für Podcasts und Hörbücher. Unabhängig vom Bitratenmodus wird CBR verwendet. Für beste Ergebnisse mit „Mono für Sprache“ kombinieren.",
+    "en": "Target bitrate for podcasts and audiobooks (Always uses CBR despite set Bitrate Mode). Pair with 'Mono for Spoken Word' for best results."
+  },
+  "Prefer Lossy Encoding": {
+    "de": "Verlustbehaftete Kodierung bevorzugen",
+    "en": "Prefer Lossy Encoding"
+  },
+  "Encode lossless sources (ALAC, FLAC, WAV, AIFF) as your selected lossy format instead of ALAC. Saves iPod storage at the cost of quality.": {
+    "de": "Verlustfreie Quellen (ALAC, FLAC, WAV, AIFF) ins ausgewählte verlustbehaftete Format statt in ALAC konvertieren. Spart iPod-Speicher zulasten der Qualität.",
+    "en": "Encode lossless sources (ALAC, FLAC, WAV, AIFF) as your selected lossy format instead of ALAC. Saves iPod storage at the cost of quality."
+  },
+  "Reencode Existing Lossy Files": {
+    "de": "Vorhandene verlustbehaftete Dateien neu kodieren",
+    "en": "Reencode Existing Lossy Files"
+  },
+  "Force existing MP3 and AAC files through the selected lossy encoder. Use this to make the synced library more uniform or smaller.": {
+    "de": "Auch vorhandene MP3- und AAC-Dateien mit dem ausgewählten Encoder neu kodieren, um die übertragene Mediathek einheitlicher oder kleiner zu machen.",
+    "en": "Force existing MP3 and AAC files through the selected lossy encoder. Use this to make the synced library more uniform or smaller."
+  },
+  "Convert WAV to ALAC": {
+    "de": "WAV in ALAC konvertieren",
+    "en": "Convert WAV to ALAC"
+  },
+  "When enabled, WAV files are converted to ALAC instead of copied. Prefer Lossy Encoding overrides this and converts WAV to the selected lossy format.": {
+    "de": "WAV-Dateien in ALAC konvertieren statt kopieren. „Verlustbehaftete Kodierung bevorzugen“ hat Vorrang und konvertiert WAV ins gewählte verlustbehaftete Format.",
+    "en": "When enabled, WAV files are converted to ALAC instead of copied. Prefer Lossy Encoding overrides this and converts WAV to the selected lossy format."
+  },
+  "Video Quality (CRF)": {
+    "de": "Videoqualität (CRF)",
+    "en": "Video Quality (CRF)"
+  },
+  "Quality level for H.264 video transcodes. Lower CRF = better quality but larger files. Resolution and codec are always forced to iPod-compatible values.": {
+    "de": "Qualität für H.264-Konvertierungen. Niedrigerer CRF bedeutet bessere Qualität und größere Dateien. Auflösung und Codec werden immer iPod-kompatibel gewählt.",
+    "en": "Quality level for H.264 video transcodes. Lower CRF = better quality but larger files. Resolution and codec are always forced to iPod-compatible values."
+  },
+  "Video Encode Speed": {
+    "de": "Geschwindigkeit der Videokodierung",
+    "en": "Video Encode Speed"
+  },
+  "Slower presets produce slightly better quality at the same CRF, but take much longer.": {
+    "de": "Langsamere Vorgaben bieten bei gleichem CRF etwas bessere Qualität, benötigen aber deutlich mehr Zeit.",
+    "en": "Slower presets produce slightly better quality at the same CRF, but take much longer."
+  },
+  "Mono for Spoken Word": {
+    "de": "Mono für Sprache",
+    "en": "Mono for Spoken Word"
+  },
+  "Downmix to mono when encoding podcasts and audiobooks. Mono at lowbites sounds significantly better than stereo and cuts file sizes in half.": {
+    "de": "Podcasts und Hörbücher beim Kodieren in Mono umwandeln. Mono ermöglicht bei niedriger Bitrate eine bessere Sprachqualität und kleinere Dateien.",
+    "en": "Downmix to mono when encoding podcasts and audiobooks. Mono at lowbites sounds significantly better than stereo and cuts file sizes in half."
+  },
+  "Smart Quality by Content Type": {
+    "de": "Qualität nach Inhaltstyp",
+    "en": "Smart Quality by Content Type"
+  },
+  "Enable separate quality settings for podcasts and audiobooks.Music tracks are unaffected.": {
+    "de": "Separate Qualitätseinstellungen für Podcasts und Hörbücher verwenden. Musik bleibt davon unberührt.",
+    "en": "Enable separate quality settings for podcasts and audiobooks.Music tracks are unaffected."
+  },
+  "Normalize to 44.1 kHz": {
+    "de": "Auf 44,1 kHz normalisieren",
+    "en": "Normalize to 44.1 kHz"
+  },
+  "Always output audio at 44.1 kHz (CD rate). Recommended for early iPods (1G-4G) that can have trouble with 48 kHz ALAC.When off, sample rate is reduced to 48 kHz as iPods can only decode 48 kHz or lower": {
+    "de": "Audio immer mit 44,1 kHz ausgeben. Empfohlen für frühe iPods (1.–4. Generation), die Probleme mit 48-kHz-ALAC haben können. Deaktiviert werden höhere Abtastraten auf maximal 48 kHz reduziert.",
+    "en": "Always output audio at 44.1 kHz (CD rate). Recommended for early iPods (1G-4G) that can have trouble with 48 kHz ALAC.When off, sample rate is reduced to 48 kHz as iPods can only decode 48 kHz or lower"
+  },
+  "Bandwidth Cutoff": {
+    "de": "Frequenzgrenze",
+    "en": "Bandwidth Cutoff"
+  },
+  "Maximum frequency the encoder will output. Lowering this (16–18 kHz) frees bits for the mid-range and can eliminate high-frequency squeaks at lower bitrates. Auto lets the encoder decide. Applies to all AAC encoders.": {
+    "de": "Höchste Ausgabefrequenz. Eine niedrigere Grenze (16–18 kHz) lässt mehr Datenrate für mittlere Frequenzen und kann Störgeräusche bei niedrigen Bitraten vermeiden. Automatisch lässt den AAC-Encoder entscheiden.",
+    "en": "Maximum frequency the encoder will output. Lowering this (16–18 kHz) frees bits for the mid-range and can eliminate high-frequency squeaks at lower bitrates. Auto lets the encoder decide. Applies to all AAC encoders."
+  },
+  "libfdk_aac Afterburner": {
+    "de": "libfdk_aac-Afterburner",
+    "en": "libfdk_aac Afterburner"
+  },
+  "Enables a quality-enhancement post-processing pass in libfdk_aac. Improves output at the cost of slightly longer encode times. Only affects the libfdk_aac encoder.": {
+    "de": "Zusätzliche Qualitätsverbesserung in libfdk_aac. Verbessert das Ergebnis bei etwas längerer Kodierzeit. Gilt nur für libfdk_aac.",
+    "en": "Enables a quality-enhancement post-processing pass in libfdk_aac. Improves output at the cost of slightly longer encode times. Only affects the libfdk_aac encoder."
+  },
+  "Temporal Noise Shaping (TNS)": {
+    "de": "Zeitliche Rauschformung (TNS)",
+    "en": "Temporal Noise Shaping (TNS)"
+  },
+  "Shapes quantization noise around transients to reduce pre-echo (smearing before drum hits). Disabling saves a few bits per block. Affects the native aac encoder only.": {
+    "de": "Formt Quantisierungsrauschen um kurze Klangimpulse, um Vorechos zu verringern. Deaktivieren spart einige Bits pro Block. Gilt nur für den nativen AAC-Encoder.",
+    "en": "Shapes quantization noise around transients to reduce pre-echo (smearing before drum hits). Disabling saves a few bits per block. Affects the native aac encoder only."
+  },
+  "Perceptual Noise Substitution (PNS)": {
+    "de": "Wahrnehmungsbasierte Rauschersetzung (PNS)",
+    "en": "Perceptual Noise Substitution (PNS)"
+  },
+  "Replaces noise-like frequency bands with synthetic noise, saving bits. Can cause sandpaper or hissing artifacts if the encoder mistakes tonal content for noise. Off by default. Affects the native aac encoder only.": {
+    "de": "Ersetzt rauschartige Frequenzbänder durch synthetisches Rauschen und spart Datenrate. Falsch erkannte Tonanteile können hörbares Rauschen erzeugen. Standardmäßig aus; gilt nur für den nativen AAC-Encoder.",
+    "en": "Replaces noise-like frequency bands with synthetic noise, saving bits. Can cause sandpaper or hissing artifacts if the encoder mistakes tonal content for noise. Off by default. Affects the native aac encoder only."
+  },
+  "Mid/Side Stereo": {
+    "de": "Mid/Side-Stereo",
+    "en": "Mid/Side Stereo"
+  },
+  "Encodes stereo as Sum (Mid) and Difference (Side) rather than Left/Right. Concentrates bits where the signal is strongest, particularly on centred content. Affects the native aac encoder only.": {
+    "de": "Kodiert Stereo als Summe und Differenz statt links/rechts. Konzentriert die Datenrate auf starke Signalanteile, besonders in der Mitte. Gilt nur für den nativen AAC-Encoder.",
+    "en": "Encodes stereo as Sum (Mid) and Difference (Side) rather than Left/Right. Concentrates bits where the signal is strongest, particularly on centred content. Affects the native aac encoder only."
+  },
+  "Intensity Stereo": {
+    "de": "Intensitätsstereo",
+    "en": "Intensity Stereo"
+  },
+  "Merges high-frequency stereo bands into a single channel with direction metadata. Saves bits at low bitrates but can cause stereo image wobble. Affects the native aac encoder only.": {
+    "de": "Fasst hohe Stereo-Frequenzbänder in einem Kanal mit Richtungsangaben zusammen. Spart Datenrate, kann aber das Stereobild verändern. Gilt nur für den nativen AAC-Encoder.",
+    "en": "Merges high-frequency stereo bands into a single channel with direction metadata. Saves bits at low bitrates but can cause stereo image wobble. Affects the native aac encoder only."
+  },
+  "Max Cache Size": {
+    "de": "Maximale Cache-Größe",
+    "en": "Max Cache Size"
+  },
+  "Oldest cached files are automatically removed (LRU) to stay within this limit. Set to Unlimited if storage is not a concern.": {
+    "de": "Die ältesten Cache-Dateien werden automatisch entfernt, um dieses Limit einzuhalten (LRU). Ohne Platzprobleme kann „Unbegrenzt“ gewählt werden.",
+    "en": "Oldest cached files are automatically removed (LRU) to stay within this limit. Set to Unlimited if storage is not a concern."
+  },
+  "Backup-Ordner": {
+    "de": "Backup-Ordner",
+    "en": "Backup folder"
+  },
+  "Where full device backups are stored on your PC. Leave empty for the platform default.": {
+    "de": "Speicherort vollständiger Geräte-Backups auf dem PC. Leer lassen, um den Standardordner zu verwenden.",
+    "en": "Where full device backups are stored on your PC. Leave empty for the platform default."
+  },
+  "Backup vor dem Sync": {
+    "de": "Backup vor dem Sync",
+    "en": "Backup before sync"
+  },
+  "Vor dem Sync automatisch sichern, jedes Mal fragen oder kein Backup erstellen. Standard: Aus.": {
+    "de": "Vor dem Sync automatisch sichern, jedes Mal fragen oder kein Backup erstellen. Standard: Aus.",
+    "en": "Back up automatically, ask each time or skip backups before sync. Default: Off."
+  },
+  "Snapshots je Gerät": {
+    "de": "Snapshots je Gerät",
+    "en": "Snapshots per device"
+  },
+  "1–10 Snapshots pro Gerät aufbewahren. Nach einem neuen Backup werden ältere Snapshots über diesem Limit entfernt.": {
+    "de": "1–10 Snapshots pro Gerät aufbewahren. Nach einem neuen Backup werden ältere Snapshots über diesem Limit entfernt.",
+    "en": "Keep 1–10 snapshots per device. After a new backup, older snapshots beyond this limit are removed."
+  },
+  "An Backups erinnern": {
+    "de": "An Backups erinnern",
+    "en": "Backup reminders"
+  },
+  "Bei deaktivierten Backups vor dem Sync alle 50 Tage dezent erinnern. Ein erfolgreiches Backup startet die Frist neu.": {
+    "de": "Bei deaktivierten Backups vor dem Sync alle 50 Tage dezent erinnern. Ein erfolgreiches Backup startet die Frist neu.",
+    "en": "Show a gentle reminder every 50 days when pre-sync backups are disabled. A successful backup resets the interval."
+  },
+  "Device Settings Not Saved": {
+    "de": "Geräteeinstellungen nicht gespeichert",
+    "en": "Device Settings Not Saved"
+  },
+  "iOpenPod stopped before writing settings to the selected iPod.\n\n{v0}\n\nReconnect and reload the iPod before trying again.": {
+    "de": "Das Schreiben der Einstellungen auf den ausgewählten iPod wurde gestoppt.\n\n{v0}\n\nVor dem nächsten Versuch den iPod erneut anschließen und einlesen.",
+    "en": "iOpenPod stopped before writing settings to the selected iPod.\n\n{v0}\n\nReconnect and reload the iPod before trying again."
+  },
+  "Für diesen iPod abweichend eingestellt": {
+    "de": "Für diesen iPod abweichend eingestellt",
+    "en": "Overridden for this iPod"
+  },
+  "Not found": {
+    "de": "Nicht gefunden",
+    "en": "Not found"
+  },
+  "Cleared — {v0:,} files removed": {
+    "de": "Geleert — {v0:,} Dateien entfernt",
+    "en": "Cleared — {v0:,} files removed"
+  },
+  "Device...": {
+    "de": "Gerät…",
+    "en": "Device..."
+  },
+  "Loading device settings...": {
+    "de": "Geräteeinstellungen werden geladen…",
+    "en": "Loading device settings..."
+  },
+  "Select an iPod to edit device settings": {
+    "de": "iPod auswählen, um Geräteeinstellungen zu bearbeiten",
+    "en": "Select an iPod to edit device settings"
+  },
+  "ffprobe missing": {
+    "de": "ffprobe fehlt",
+    "en": "ffprobe missing"
+  },
+  "{v0:.2f} GB used of {v1:.0f} GB · {v2:,} files": {
+    "de": "{v0:.2f} GB von {v1:.0f} GB belegt · {v2:,} Dateien",
+    "en": "{v0:.2f} GB used of {v1:.0f} GB · {v2:,} files"
+  },
+  "{v0:.2f} GB · {v1:,} files": {
+    "de": "{v0:.2f} GB · {v1:,} Dateien",
+    "en": "{v0:.2f} GB · {v1:,} files"
+  },
+  "Unavailable ({v0})": {
+    "de": "Nicht verfügbar ({v0})",
+    "en": "Unavailable ({v0})"
+  },
+  "Error clearing cache: {v0}": {
+    "de": "Fehler beim Leeren des Caches: {v0}",
+    "en": "Error clearing cache: {v0}"
+  },
+  "Kein Gerät verbunden": {
+    "de": "Kein Gerät verbunden",
+    "en": "No device connected"
+  },
+  "Zum Umbenennen des iPods klicken": {
+    "de": "Zum Umbenennen des iPods klicken",
+    "en": "Click to rename the iPod"
+  },
+  "Bitte iPod anschließen und auswählen": {
+    "de": "Bitte iPod anschließen und auswählen",
+    "en": "Connect and select an iPod"
+  },
+  "Auswerfen": {
+    "de": "Auswerfen",
+    "en": "Eject"
+  },
+  "iPod sicher auswerfen": {
+    "de": "iPod sicher auswerfen",
+    "en": "Safely eject iPod"
+  },
+  "— Titel · — Stunden": {
+    "de": "— Titel · — Stunden",
+    "en": "— tracks · — hours"
+  },
+  "Datenbankspeicher verwalten": {
+    "de": "Datenbankspeicher verwalten",
+    "en": "Manage database storage"
+  },
+  "Speicher": {
+    "de": "Speicher",
+    "en": "Storage"
+  },
+  "Datenbank": {
+    "de": "Datenbank",
+    "en": "Database"
+  },
+  "Technische Details": {
+    "de": "Technische Details",
+    "en": "Technical details"
+  },
+  "{v0}: {v1} of {v2} database limit {v3}": {
+    "de": "{v0}: {v1} von {v2} Datenbanklimit {v3}",
+    "en": "{v0}: {v1} of {v2} database limit {v3}"
+  },
+  "{v0}% used": {
+    "de": "{v0}% belegt",
+    "en": "{v0}% used"
+  },
+  "Manage database storage\n{v0}: {v1} of {v2} database limit {v3}": {
+    "de": "Datenbankspeicher verwalten\n{v0}: {v1} von {v2} Datenbanklimit {v3}",
+    "en": "Manage database storage\n{v0}: {v1} of {v2} database limit {v3}"
+  },
+  "{v0} Titel · {v1} Stunden": {
+    "de": "{v0} Titel · {v1} Stunden",
+    "en": "{v0} tracks · {v1} hours"
+  },
+  "iPod auswählen oder wechseln": {
+    "de": "iPod auswählen oder wechseln",
+    "en": "Select or switch iPod"
+  },
+  "Preview and apply iPod-friendly tag fixes across the whole library.": {
+    "de": "iPod-kompatible Tag-Korrekturen für die gesamte Mediathek prüfen und anwenden.",
+    "en": "Preview and apply iPod-friendly tag fixes across the whole library."
+  },
+  "{v0:,} tag {v1} can be normalized across {v2:,} {v3}.": {
+    "de": "Normalisierbare Tag-Änderungen: {v0:,} {v1} bei {v2:,} {v3}.",
+    "en": "{v0:,} tag {v1} can be normalized across {v2:,} {v3}."
+  },
+  "{v0}\nZum Umbenennen klicken": {
+    "de": "{v0}\nZum Umbenennen klicken",
+    "en": "{v0}\nClick to rename"
+  },
+  "Saving…": {
+    "de": "Wird gespeichert…",
+    "en": "Saving…"
+  },
+  "VERWALTUNG": {
+    "de": "VERWALTUNG",
+    "en": "MANAGEMENT"
+  },
+  "{v0:.0f} GB free": {
+    "de": "{v0:.0f} GB frei",
+    "en": "{v0:.0f} GB free"
+  },
+  "✓ Saved": {
+    "de": "✓ Gespeichert",
+    "en": "✓ Saved"
+  },
+  "⚠ Save failed": {
+    "de": "⚠ Speichern fehlgeschlagen",
+    "en": "⚠ Save failed"
+  },
+  "Sync-Einstellungen für diesen iPod": {
+    "de": "Sync-Einstellungen für diesen iPod",
+    "en": "Sync settings for this iPod"
+  },
+  "Gerät: {v0}": {
+    "de": "Gerät: {v0}",
+    "en": "Device: {v0}"
+  },
+  "Standard: vollständig manuell. Das Anschließen, Herunterladen oder Ändern einer Einstellung startet keinen Sync.": {
+    "de": "Standard: vollständig manuell. Das Anschließen, Herunterladen oder Ändern einer Einstellung startet keinen Sync.",
+    "en": "Default: fully manual. Connecting a device, downloading media or changing a setting never starts a sync."
+  },
+  "Manuell: nur ausdrücklich ausgewählte oder hineingezogene Medien übertragen.\n\nSpiegeln: Musik aus den gewählten Ordnern bzw. alle lokal geladenen Folgen übernehmen. Geräteinhalte der jeweiligen Kategorie, die lokal fehlen, werden zur Löschung vorgeschlagen – auch manuell hinzugefügte.\n\nDiese Sitzung: nur seit dem Programmstart neu hinzugekommene Dateien ergänzen; nichts ersetzen oder löschen. Neu gewählte Ordner werden ab dem Speichern beobachtet.\n\nPodcast-Reihenregeln: Episodenanzahl, Reihenfolge und optionale Regeln wie „gehört → entfernen“ aus den Reiheneinstellungen anwenden. Diese Regeln gelten ausschließlich in diesem Modus.": {
+    "de": "Manuell: nur ausdrücklich ausgewählte oder hineingezogene Medien übertragen.\n\nSpiegeln: Musik aus den gewählten Ordnern bzw. alle lokal geladenen Folgen übernehmen. Geräteinhalte der jeweiligen Kategorie, die lokal fehlen, werden zur Löschung vorgeschlagen – auch manuell hinzugefügte.\n\nDiese Sitzung: nur seit dem Programmstart neu hinzugekommene Dateien ergänzen; nichts ersetzen oder löschen. Neu gewählte Ordner werden ab dem Speichern beobachtet.\n\nPodcast-Reihenregeln: Episodenanzahl, Reihenfolge und optionale Regeln wie „gehört → entfernen“ aus den Reiheneinstellungen anwenden. Diese Regeln gelten ausschließlich in diesem Modus.",
+    "en": "Manual: transfer only media you explicitly select or drag to the device.\n\nMirror: copy music from selected folders or all locally downloaded episodes. Device content in that category that is missing locally is proposed for deletion, including manually added items.\n\nThis session: add only files added since the application started; never replace or delete anything. Newly selected folders are monitored after saving.\n\nPodcast show rules: apply episode counts, order and optional rules such as “played → remove” from show settings. These rules apply only in this mode."
+  },
+  "Hörbücher, Filme, Fotos und Playlists bleiben manuell. Lokale Downloads bleiben erhalten.\nVor jeder regelbasierten Übertragung: Vorschau und Bestätigung. Löschungen erfordern zusätzliche Zustimmung.": {
+    "de": "Hörbücher, Filme, Fotos und Playlists bleiben manuell. Lokale Downloads bleiben erhalten.\nVor jeder regelbasierten Übertragung: Vorschau und Bestätigung. Löschungen erfordern zusätzliche Zustimmung.",
+    "en": "Audiobooks, movies, photos and playlists remain manual. Local downloads are kept.\nEvery rule-based transfer requires a preview and confirmation. Deletions require additional consent."
+  },
+  "Lokale Musikordner wählen… ({v0})": {
+    "de": "Lokale Musikordner wählen… ({v0})",
+    "en": "Choose local music folders… ({v0})"
+  },
+  "Why: {v0}": {
+    "de": "Grund: {v0}",
+    "en": "Why: {v0}"
+  },
+  "First copy is synced; matching copies are skipped.": {
+    "de": "Die erste Kopie wird synchronisiert; identische Kopien werden übersprungen.",
+    "en": "First copy is synced; matching copies are skipped."
+  },
+  "1 synced · {v0} skipped": {
+    "de": "1 synchronisiert · {v0} übersprungen",
+    "en": "1 synced · {v0} skipped"
+  },
+  "Review Sync": {
+    "de": "Sync prüfen",
+    "en": "Review Sync"
+  },
+  "Pre-sync backups are enabled. You can turn this off in Settings → Backups.": {
+    "de": "Backups vor dem Sync sind aktiviert. Du kannst sie unter Einstellungen → Backups ausschalten.",
+    "en": "Pre-sync backups are enabled. You can turn this off in Settings → Backups."
+  },
+  "Review changes": {
+    "de": "Änderungen prüfen",
+    "en": "Review changes"
+  },
+  "Everything is in sync!": {
+    "de": "Alles ist synchron!",
+    "en": "Everything is in sync!"
+  },
+  "Skip Backup && Sync Now": {
+    "de": "Ohne Backup synchronisieren",
+    "en": "Skip Backup && Sync Now"
+  },
+  "Back Up && Sync": {
+    "de": "Sichern und synchronisieren",
+    "en": "Back Up && Sync"
+  },
+  "Select None": {
+    "de": "Auswahl aufheben",
+    "en": "Select None"
+  },
+  "Expand All": {
+    "de": "Alle ausklappen",
+    "en": "Expand All"
+  },
+  "Collapse All": {
+    "de": "Alle einklappen",
+    "en": "Collapse All"
+  },
+  "Edit Selection": {
+    "de": "Auswahl bearbeiten",
+    "en": "Edit Selection"
+  },
+  "Sync Selected": {
+    "de": "Auswahl synchronisieren",
+    "en": "Sync Selected"
+  },
+  "Preparing Back Sync": {
+    "de": "Rückübertragung wird vorbereitet",
+    "en": "Preparing Back Sync"
+  },
+  "Finding iPod tracks that are missing from your PC library.": {
+    "de": "iPod-Titel werden gesucht, die in der PC-Mediathek fehlen.",
+    "en": "Finding iPod tracks that are missing from your PC library."
+  },
+  "Back Sync": {
+    "de": "Auf PC zurückübertragen",
+    "en": "Back Sync"
+  },
+  "{v0:,} pending change{v1}": {
+    "de": "Ausstehende Änderungen: {v0:,}{v1}",
+    "en": "{v0:,} pending change{v1}"
+  },
+  "Syncing": {
+    "de": "Wird synchronisiert",
+    "en": "Syncing"
+  },
+  "Back Up Before Syncing?": {
+    "de": "Vor dem Sync sichern?",
+    "en": "Back Up Before Syncing?"
+  },
+  "Would you like to create a backup before syncing?\nThis protects your iPod data in case anything goes wrong.": {
+    "de": "Vor dem Sync ein Backup erstellen?\nDamit bleiben deine iPod-Daten bei Problemen geschützt.",
+    "en": "Would you like to create a backup before syncing?\nThis protects your iPod data in case anything goes wrong."
+  },
+  "Sync Without Backup": {
+    "de": "Ohne Backup synchronisieren",
+    "en": "Sync Without Backup"
+  },
+  "Error during scan": {
+    "de": "Fehler beim Einlesen",
+    "en": "Error during scan"
+  },
+  "Select at least one change to sync.": {
+    "de": "Mindestens eine Änderung zum Synchronisieren auswählen.",
+    "en": "Select at least one change to sync."
+  },
+  "Confirm Sync": {
+    "de": "Sync bestätigen",
+    "en": "Confirm Sync"
+  },
+  "Apply Sync": {
+    "de": "Sync ausführen",
+    "en": "Apply Sync"
+  },
+  "Select Media Folders": {
+    "de": "Medienordner auswählen",
+    "en": "Select Media Folders"
+  },
+  "Media Folders": {
+    "de": "Medienordner",
+    "en": "Media Folders"
+  },
+  "Choose Media Folders": {
+    "de": "Medienordner auswählen",
+    "en": "Choose Media Folders"
+  },
+  "Add Folder...": {
+    "de": "Ordner hinzufügen…",
+    "en": "Add Folder..."
+  },
+  "Tip: select a parent folder once instead of adding many of its subfolders.": {
+    "de": "Tipp: Einen übergeordneten Ordner auswählen, statt viele seiner Unterordner einzeln hinzuzufügen.",
+    "en": "Tip: select a parent folder once instead of adding many of its subfolders."
+  },
+  "Selective Sync: Browse your PC files and pick what to add to your iPod": {
+    "de": "Auswahl synchronisieren: PC-Dateien durchsuchen und Inhalte für den iPod auswählen",
+    "en": "Selective Sync: Browse your PC files and pick what to add to your iPod"
+  },
+  "Back Sync: Takes what's on your iPod and moves it onto your PC": {
+    "de": "Rückübertragung: Inhalte vom iPod auf den PC übernehmen",
+    "en": "Back Sync: Takes what's on your iPod and moves it onto your PC"
+  },
+  "Gerätebezogene Sync-Regeln und Änderungsvorschau öffnen; startet keine Übertragung": {
+    "de": "Gerätebezogene Sync-Regeln und Änderungsvorschau öffnen; startet keine Übertragung",
+    "en": "Open device-specific sync rules and a change preview; does not start a transfer"
+  },
+  "Add Media Folder": {
+    "de": "Medienordner hinzufügen",
+    "en": "Add Media Folder"
+  },
+  "Skip Backup && Sync": {
+    "de": "Ohne Backup synchronisieren",
+    "en": "Skip Backup && Sync"
+  },
+  "{v0} action{v1} saved (partial sync)": {
+    "de": "Gespeicherte Aktionen bei teilweisem Sync: {v0}{v1}",
+    "en": "{v0} action{v1} saved (partial sync)"
+  },
+  "{v0:,} of {v1:,} exported": {
+    "de": "{v0:,} von {v1:,} exportiert",
+    "en": "{v0:,} of {v1:,} exported"
+  },
+  "No missing tracks": {
+    "de": "Keine fehlenden Titel",
+    "en": "No missing tracks"
+  },
+  "No Selection": {
+    "de": "Keine Auswahl",
+    "en": "No Selection"
+  },
+  "Please select items to sync.": {
+    "de": "Bitte Inhalte zum Synchronisieren auswählen.",
+    "en": "Please select items to sync."
+  },
+  "1 directory selected": {
+    "de": "1 Verzeichnis ausgewählt",
+    "en": "1 directory selected"
+  },
+  "{v0} directories selected": {
+    "de": "{v0} Verzeichnisse ausgewählt",
+    "en": "{v0} directories selected"
+  },
+  "No folders added yet. Add as many library directories as you need.": {
+    "de": "Noch keine Ordner hinzugefügt. Du kannst mehrere Mediatheksordner verwenden.",
+    "en": "No folders added yet. Add as many library directories as you need."
+  },
+  "No Folders": {
+    "de": "Keine Ordner",
+    "en": "No Folders"
+  },
+  "Please add at least one media folder.": {
+    "de": "Bitte mindestens einen Medienordner hinzufügen.",
+    "en": "Please add at least one media folder."
+  },
+  "Invalid Folders": {
+    "de": "Ungültige Ordner",
+    "en": "Invalid Folders"
+  },
+  "These selected folders do not exist:\n\n{v0}": {
+    "de": "Diese ausgewählten Ordner existieren nicht:\n\n{v0}",
+    "en": "These selected folders do not exist:\n\n{v0}"
+  },
+  "{v0:,} of {v1:,}": {
+    "de": "{v0:,} von {v1:,}",
+    "en": "{v0:,} of {v1:,}"
+  },
+  "{v0} action{v1} completed": {
+    "de": "Abgeschlossene Aktionen: {v0}{v1}",
+    "en": "{v0} action{v1} completed"
+  },
+  "Connect an iPod to use sync actions.": {
+    "de": "Für Sync-Aktionen einen iPod anschließen.",
+    "en": "Connect an iPod to use sync actions."
+  },
+  "Recurse subfolders": {
+    "de": "Unterordner einschließen",
+    "en": "Recurse subfolders"
+  },
+  "Scan": {
+    "de": "Einlesen",
+    "en": "Scan"
+  },
+  "Done": {
+    "de": "Fertig",
+    "en": "Done"
+  },
+  "{v0} action{v1} completed before sync failed": {
+    "de": "Vor dem Sync-Fehler abgeschlossene Aktionen: {v0}{v1}",
+    "en": "{v0} action{v1} completed before sync failed"
+  },
+  "Sync failed before making changes": {
+    "de": "Sync vor der ersten Änderung fehlgeschlagen",
+    "en": "Sync failed before making changes"
+  },
+  "Skipping backup…": {
+    "de": "Backup wird übersprungen…",
+    "en": "Skipping backup…"
+  },
+  "<span style=\"color:{v0}\">{v1} · {v2}</span><br/><span style=\"color:{v3}\">PC </span><span style=\"color:{v4}\">{v5}</span><span style=\"color:{v6}\"> · iPod </span><span style=\"color:{v7}\">{v8}</span><span style=\"color:{v9}\"> · Result </span><span style=\"color:{v10}\">{v11}</span><br/><span style=\"color:{v12}\">Strategy: {v13}</span>": {
+    "de": "<span style=\"color:{v0}\">{v1} · {v2}</span><br/><span style=\"color:{v3}\">PC </span><span style=\"color:{v4}\">{v5}</span><span style=\"color:{v6}\"> · iPod </span><span style=\"color:{v7}\">{v8}</span><span style=\"color:{v9}\"> · Ergebnis </span><span style=\"color:{v10}\">{v11}</span><br/><span style=\"color:{v12}\">Strategie: {v13}</span>",
+    "en": "<span style=\"color:{v0}\">{v1} · {v2}</span><br/><span style=\"color:{v3}\">PC </span><span style=\"color:{v4}\">{v5}</span><span style=\"color:{v6}\"> · iPod </span><span style=\"color:{v7}\">{v8}</span><span style=\"color:{v9}\"> · Result </span><span style=\"color:{v10}\">{v11}</span><br/><span style=\"color:{v12}\">Strategy: {v13}</span>"
+  },
+  "Unknown": {
+    "de": "Unbekannt",
+    "en": "Unknown"
+  },
+  "Sync steps": {
+    "de": "Sync-Schritte",
+    "en": "Sync steps"
+  },
+  "Remove {v0} Track{v1} from iPod": {
+    "de": "Titel vom iPod entfernen: {v0}{v1}",
+    "en": "Remove {v0} Track{v1} from iPod"
+  },
+  "Copy as Text\t{v0}+C": {
+    "de": "Als Text kopieren\t{v0}+C",
+    "en": "Copy as Text\t{v0}+C"
+  },
+  "Copy as File(s)\t{v0}+{v1}+C": {
+    "de": "Als Datei(en) kopieren\t{v0}+{v1}+C",
+    "en": "Copy as File(s)\t{v0}+{v1}+C"
+  },
+  "{v0}\t{v1}+E": {
+    "de": "{v0}\t{v1}+E",
+    "en": "{v0}\t{v1}+E"
+  },
+  "Convert to a single chaptered track": {
+    "de": "In einen Titel mit Kapiteln umwandeln",
+    "en": "Convert to a single chaptered track"
+  },
+  "Split chapters into individual tracks": {
+    "de": "Kapitel in einzelne Titel aufteilen",
+    "en": "Split chapters into individual tracks"
+  },
+  "Add to Playlist": {
+    "de": "Zur Playlist hinzufügen",
+    "en": "Add to Playlist"
+  },
+  "Move Up\t{v0}+↑": {
+    "de": "Nach oben\t{v0}+↑",
+    "en": "Move Up\t{v0}+↑"
+  },
+  "Move Down\t{v0}+↓": {
+    "de": "Nach unten\t{v0}+↓",
+    "en": "Move Down\t{v0}+↓"
+  },
+  "New Playlist": {
+    "de": "Neue Playlist",
+    "en": "New Playlist"
+  },
+  "Add Chapter": {
+    "de": "Kapitel hinzufügen",
+    "en": "Add Chapter"
+  },
+  "Sort by Time": {
+    "de": "Nach Zeit sortieren",
+    "en": "Sort by Time"
+  },
+  "Reset": {
+    "de": "Zurücksetzen",
+    "en": "Reset"
+  },
+  "Crop Artwork": {
+    "de": "Cover zuschneiden",
+    "en": "Crop Artwork"
+  },
+  "Scale": {
+    "de": "Skalierung",
+    "en": "Scale"
+  },
+  "Use Artwork": {
+    "de": "Cover verwenden",
+    "en": "Use Artwork"
+  },
+  "Assigned Artwork": {
+    "de": "Zugewiesenes Cover",
+    "en": "Assigned Artwork"
+  },
+  "Change Artwork": {
+    "de": "Cover ändern",
+    "en": "Change Artwork"
+  },
+  "Choose a new artwork image": {
+    "de": "Neues Coverbild auswählen",
+    "en": "Choose a new artwork image"
+  },
+  "Pick one selected artwork image for all selected tracks": {
+    "de": "Ein ausgewähltes Cover für alle ausgewählten Titel verwenden",
+    "en": "Pick one selected artwork image for all selected tracks"
+  },
+  "Formats": {
+    "de": "Formate",
+    "en": "Formats"
+  },
+  "ArtworkDB Fields": {
+    "de": "ArtworkDB-Felder",
+    "en": "ArtworkDB Fields"
+  },
+  "Edit {v0} Track{v1}": {
+    "de": "Titel bearbeiten: {v0}{v1}",
+    "en": "Edit {v0} Track{v1}"
+  },
+  "Filter fields": {
+    "de": "Felder filtern",
+    "en": "Filter fields"
+  },
+  "No changes": {
+    "de": "Keine Änderungen",
+    "en": "No changes"
+  },
+  "Reset Changes": {
+    "de": "Änderungen zurücksetzen",
+    "en": "Reset Changes"
+  },
+  "Chapter title": {
+    "de": "Kapiteltitel",
+    "en": "Chapter title"
+  },
+  "Chapter title shown on the iPod": {
+    "de": "Auf dem iPod angezeigter Kapiteltitel",
+    "en": "Chapter title shown on the iPod"
+  },
+  "Mixed chapter values": {
+    "de": "Unterschiedliche Kapitelwerte",
+    "en": "Mixed chapter values"
+  },
+  "No chapters": {
+    "de": "Keine Kapitel",
+    "en": "No chapters"
+  },
+  "Read-only": {
+    "de": "Schreibgeschützt",
+    "en": "Read-only"
+  },
+  "New Artwork": {
+    "de": "Neues Cover",
+    "en": "New Artwork"
+  },
+  "New artwork: pending apply": {
+    "de": "Neues Cover: noch nicht angewendet",
+    "en": "New artwork: pending apply"
+  },
+  "New artwork: {v0}, pending apply": {
+    "de": "Neues Cover: {v0}, noch nicht angewendet",
+    "en": "New artwork: {v0}, pending apply"
+  },
+  "Multiple values": {
+    "de": "Mehrere Werte",
+    "en": "Multiple values"
+  },
+  "Some selected tracks have artwork and some do not.": {
+    "de": "Einige ausgewählte Titel haben ein Cover, andere nicht.",
+    "en": "Some selected tracks have artwork and some do not."
+  },
+  "Multiple images": {
+    "de": "Mehrere Bilder",
+    "en": "Multiple images"
+  },
+  "Selected tracks have different assigned artwork.": {
+    "de": "Den ausgewählten Titeln sind unterschiedliche Cover zugewiesen.",
+    "en": "Selected tracks have different assigned artwork."
+  },
+  "No assigned artwork found": {
+    "de": "Kein zugewiesenes Cover gefunden",
+    "en": "No assigned artwork found"
+  },
+  "ArtworkDB data is not available for this track, or this track has no assigned artwork.": {
+    "de": "Für diesen Titel sind keine ArtworkDB-Daten verfügbar oder es ist kein Cover zugewiesen.",
+    "en": "ArtworkDB data is not available for this track, or this track has no assigned artwork."
+  },
+  "No decodable artwork formats": {
+    "de": "Keine lesbaren Coverformate",
+    "en": "No decodable artwork formats"
+  },
+  "Artwork ID {v0}": {
+    "de": "Cover-ID {v0}",
+    "en": "Artwork ID {v0}"
+  },
+  "Invalid Chapter Time": {
+    "de": "Ungültige Kapitelzeit",
+    "en": "Invalid Chapter Time"
+  },
+  "Invalid Track Edit": {
+    "de": "Ungültige Titeländerung",
+    "en": "Invalid Track Edit"
+  },
+  "{v0} changed field{v1} + artwork": {
+    "de": "Geänderte Felder: {v0}{v1} + Cover",
+    "en": "{v0} changed field{v1} + artwork"
+  },
+  "Artwork Image": {
+    "de": "Coverbild",
+    "en": "Artwork Image"
+  },
+  "Could not open that image:\n\n{v0}": {
+    "de": "Das Bild konnte nicht geöffnet werden:\n\n{v0}",
+    "en": "Could not open that image:\n\n{v0}"
+  },
+  "Could not prepare cropped artwork:\n\n{v0}": {
+    "de": "Das zugeschnittene Cover konnte nicht vorbereitet werden:\n\n{v0}",
+    "en": "Could not prepare cropped artwork:\n\n{v0}"
+  },
+  "Could not prepare artwork:\n\n{v0}": {
+    "de": "Das Cover konnte nicht vorbereitet werden:\n\n{v0}",
+    "en": "Could not prepare artwork:\n\n{v0}"
+  },
+  "Chapter {v0}": {
+    "de": "Kapitel {v0}",
+    "en": "Chapter {v0}"
+  },
+  "Artwork changed": {
+    "de": "Cover geändert",
+    "en": "Artwork changed"
+  },
+  "{v0} changed field{v1}": {
+    "de": "Geänderte Felder: {v0}{v1}",
+    "en": "{v0} changed field{v1}"
+  },
+  "Tracks": {
+    "de": "Titel",
+    "en": "Tracks"
+  },
+  "Minimize": {
+    "de": "Minimieren",
+    "en": "Minimize"
+  },
+  "Maximize": {
+    "de": "Maximieren",
+    "en": "Maximize"
+  },
+  "Copy": {
+    "de": "Kopieren",
+    "en": "Copy"
+  },
+  "Podcast-Abos importieren": {
+    "de": "Podcast-Abos importieren",
+    "en": "Import podcast subscriptions"
+  },
+  "iTunes-Datei wird gelesen…": {
+    "de": "iTunes-Datei wird gelesen…",
+    "en": "Reading iTunes file…"
+  },
+  "Ausgewählte Abos importieren": {
+    "de": "Ausgewählte Abos importieren",
+    "en": "Import selected subscriptions"
+  },
+  "Die Datei konnte nicht gelesen werden: {error}": {
+    "de": "Die Datei konnte nicht gelesen werden: {error}",
+    "en": "Could not read file: {error}"
+  },
+  "Podcast-Feeds werden abgerufen…": {
+    "de": "Podcast-Feeds werden abgerufen…",
+    "en": "Fetching podcast feeds…"
+  },
+  "Podcast": {
+    "de": "Podcast",
+    "en": "Podcast"
+  },
+  "Feed-Adresse": {
+    "de": "Feed-Adresse",
+    "en": "Feed address"
+  },
+  "{count} neue Feed-Adressen gefunden. Wähle die Abos aus, die du übernehmen möchtest. Bereits vorhandene Abos bleiben erhalten. Es werden keine Episoden heruntergeladen.": {
+    "de": "{count} neue Feed-Adressen gefunden. Wähle die Abos aus, die du übernehmen möchtest. Bereits vorhandene Abos bleiben erhalten. Es werden keine Episoden heruntergeladen.",
+    "en": "Found {count} new feed addresses. Select the subscriptions you want to import. Existing subscriptions are kept. No episodes will be downloaded."
+  },
+  "Keine Podcast-Feed-Adressen gefunden. Falls iTunes Abos anzeigt, exportiere die Podcastliste als OPML oder die Mediathek als XML und wähle diese Datei.": {
+    "de": "Keine Podcast-Feed-Adressen gefunden. Falls iTunes Abos anzeigt, exportiere die Podcastliste als OPML oder die Mediathek als XML und wähle diese Datei.",
+    "en": "No podcast feed addresses found. If iTunes shows subscriptions, export its podcast list as OPML or its library as XML and select that file."
+  },
+  "Import wird nach dem laufenden Abruf beendet. Bereits importierte Abos bleiben erhalten.": {
+    "de": "Import wird nach dem laufenden Abruf beendet. Bereits importierte Abos bleiben erhalten.",
+    "en": "The import will stop after the current request. Subscriptions already imported will be kept."
+  },
+  "Bereits abonniert": {
+    "de": "Bereits abonniert",
+    "en": "Already subscribed"
+  },
+  "{count} Abos importiert. {errors} Fehler.": {
+    "de": "{count} Abos importiert. {errors} Fehler.",
+    "en": "Imported {count} subscriptions. {errors} errors."
+  },
+  "Musik": {
+    "de": "Musik",
+    "en": "Music"
+  },
+  "Hörbücher": {
+    "de": "Hörbücher",
+    "en": "Audiobooks"
+  },
+  "Serien": {
+    "de": "Serien",
+    "en": "TV Shows"
+  },
+  "Filme": {
+    "de": "Filme",
+    "en": "Movies"
+  },
+  "Titel": {
+    "de": "Titel",
+    "en": "Tracks"
+  },
+  "Alben": {
+    "de": "Alben",
+    "en": "Albums"
+  },
+  "Künstler": {
+    "de": "Künstler",
+    "en": "Artists"
+  },
+  "Interpret": {
+    "de": "Interpret",
+    "en": "Artist"
+  },
+  "Fotos": {
+    "de": "Fotos",
+    "en": "Photos"
+  },
+  "TV-Sendungen": {
+    "de": "TV-Sendungen",
+    "en": "TV Shows"
+  },
+  "Musikvideos": {
+    "de": "Musikvideos",
+    "en": "Music Videos"
+  },
+  "Album / Podcast": {
+    "de": "Album / Podcast",
+    "en": "Album / Podcast"
+  },
+  "Dauer": {
+    "de": "Dauer",
+    "en": "Duration"
+  },
+  "Laufzeit": {
+    "de": "Laufzeit",
+    "en": "Duration"
+  },
+  "Podcast / Folge": {
+    "de": "Podcast / Folge",
+    "en": "Podcast / Episode"
+  },
+  "Fortschritt": {
+    "de": "Fortschritt",
+    "en": "Progress"
+  },
+  "Aktion": {
+    "de": "Aktion",
+    "en": "Action"
+  },
+  "Datum": {
+    "de": "Datum",
+    "en": "Date"
+  },
+  "Heute": {
+    "de": "Heute",
+    "en": "Today"
+  },
+  "Gestern": {
+    "de": "Gestern",
+    "en": "Yesterday"
+  },
+  "Vorgestern": {
+    "de": "Vorgestern",
+    "en": "Two days ago"
+  },
+  "Datum unbekannt": {
+    "de": "Datum unbekannt",
+    "en": "Date unknown"
+  },
+  "{title} · {count} ungehörte Folgen": {
+    "de": "{title} · {count} ungehörte Folgen",
+    "en": "{title} · {count} unplayed episodes"
+  },
+  "{count} Folgen": {
+    "de": "{count} Folgen",
+    "en": "{count} episodes"
+  },
+  "Letzte {days} Tage": {
+    "de": "Letzte {days} Tage",
+    "en": "Last {days} days"
+  },
+  "Geladen": {
+    "de": "Geladen",
+    "en": "Downloaded"
+  },
+  "Wird geladen…": {
+    "de": "Wird geladen…",
+    "en": "Downloading…"
+  },
+  "Wird abgebrochen…": {
+    "de": "Wird abgebrochen…",
+    "en": "Cancelling…"
+  },
+  "Abgebrochen": {
+    "de": "Abgebrochen",
+    "en": "Cancelled"
+  },
+  "Ungehört": {
+    "de": "Ungehört",
+    "en": "Unplayed"
+  },
+  "Noch nicht auf diesem iPod": {
+    "de": "Noch nicht auf diesem iPod",
+    "en": "Not on this iPod yet"
+  },
+  "Hell": {
+    "de": "Hell",
+    "en": "Light"
+  },
+  "Dunkel": {
+    "de": "Dunkel",
+    "en": "Dark"
+  },
+  "Automatisch": {
+    "de": "Automatisch",
+    "en": "Automatic"
+  },
+  "Aus": {
+    "de": "Aus",
+    "en": "Off"
+  },
+  "Ein": {
+    "de": "Ein",
+    "en": "On"
+  },
+  "Groß": {
+    "de": "Groß",
+    "en": "Large"
+  },
+  "Klein": {
+    "de": "Klein",
+    "en": "Small"
+  },
+  "Unten": {
+    "de": "Unten",
+    "en": "Bottom"
+  },
+  "Oben": {
+    "de": "Oben",
+    "en": "Top"
+  },
+  "Standard": {
+    "de": "Standard",
+    "en": "Default"
+  },
+  "Passend zum iPod": {
+    "de": "Passend zum iPod",
+    "en": "Match iPod"
+  },
+  "Unbegrenzt": {
+    "de": "Unbegrenzt",
+    "en": "Unlimited"
+  },
+  "Synchronisation": {
+    "de": "Synchronisation",
+    "en": "Sync"
+  },
+  "Konvertierung": {
+    "de": "Konvertierung",
+    "en": "Conversion"
+  },
+  "Medienwerkzeuge": {
+    "de": "Medienwerkzeuge",
+    "en": "Media tools"
+  },
+  "Manuell (Standard)": {
+    "de": "Manuell (Standard)",
+    "en": "Manual (default)"
+  },
+  "Lokale Mediathek spiegeln": {
+    "de": "Lokale Mediathek spiegeln",
+    "en": "Mirror local library"
+  },
+  "Nur Neuzugänge dieser Sitzung": {
+    "de": "Nur Neuzugänge dieser Sitzung",
+    "en": "Only additions from this session"
+  },
+  "Podcast-Reihenregeln anwenden": {
+    "de": "Podcast-Reihenregeln anwenden",
+    "en": "Apply podcast show rules"
+  },
+  "Speichern und Vorschau…": {
+    "de": "Speichern und Vorschau…",
+    "en": "Save and preview…"
+  },
+  "Sprache nicht gespeichert": {
+    "de": "Sprache nicht gespeichert",
+    "en": "Language not saved"
+  },
+  "Datenrate": {
+    "de": "Datenrate",
+    "en": "Bit rate"
+  },
+  "Abtastrate": {
+    "de": "Abtastrate",
+    "en": "Sample rate"
+  },
+  "Jahr": {
+    "de": "Jahr",
+    "en": "Year"
+  },
+  "Art": {
+    "de": "Art",
+    "en": "Kind"
+  },
+  "Geändert": {
+    "de": "Geändert",
+    "en": "Modified"
+  },
+  "Titelnummer": {
+    "de": "Titelnummer",
+    "en": "Track number"
+  },
+  "Größe": {
+    "de": "Größe",
+    "en": "Size"
+  },
+  "Kommentar": {
+    "de": "Kommentar",
+    "en": "Comment"
+  },
+  "Hinzugefügt": {
+    "de": "Hinzugefügt",
+    "en": "Date added"
+  },
+  "Komponist": {
+    "de": "Komponist",
+    "en": "Composer"
+  },
+  "Wiedergaben": {
+    "de": "Wiedergaben",
+    "en": "Play count"
+  },
+  "Zuletzt gespielt": {
+    "de": "Zuletzt gespielt",
+    "en": "Last played"
+  },
+  "Disc-Nummer": {
+    "de": "Disc-Nummer",
+    "en": "Disc number"
+  },
+  "Wertung": {
+    "de": "Wertung",
+    "en": "Rating"
+  },
+  "Markiert": {
+    "de": "Markiert",
+    "en": "Checked"
+  },
+  "Cover vorhanden": {
+    "de": "Cover vorhanden",
+    "en": "Has artwork"
+  },
+  "Gruppierung": {
+    "de": "Gruppierung",
+    "en": "Grouping"
+  },
+  "Gekauft": {
+    "de": "Gekauft",
+    "en": "Purchased"
+  },
+  "Kategorie": {
+    "de": "Kategorie",
+    "en": "Category"
+  },
+  "Medienart": {
+    "de": "Medienart",
+    "en": "Media kind"
+  },
+  "Sendung": {
+    "de": "Sendung",
+    "en": "Show"
+  },
+  "Staffel": {
+    "de": "Staffel",
+    "en": "Season"
+  },
+  "Übersprungen": {
+    "de": "Übersprungen",
+    "en": "Skip count"
+  },
+  "Zuletzt übersprungen": {
+    "de": "Zuletzt übersprungen",
+    "en": "Last skipped"
+  },
+  "Album-Künstler": {
+    "de": "Album-Künstler",
+    "en": "Album artist"
+  },
+  "Name für Sortierung": {
+    "de": "Name für Sortierung",
+    "en": "Sort name"
+  },
+  "Album für Sortierung": {
+    "de": "Album für Sortierung",
+    "en": "Sort album"
+  },
+  "Künstler für Sortierung": {
+    "de": "Künstler für Sortierung",
+    "en": "Sort artist"
+  },
+  "Album-Künstler für Sortierung": {
+    "de": "Album-Künstler für Sortierung",
+    "en": "Sort album artist"
+  },
+  "Komponist für Sortierung": {
+    "de": "Komponist für Sortierung",
+    "en": "Sort composer"
+  },
+  "Sendung für Sortierung": {
+    "de": "Sendung für Sortierung",
+    "en": "Sort show"
+  },
+  "Wertung für Inhalt": {
+    "de": "Wertung für Inhalt",
+    "en": "Content rating"
+  },
+  "Albumwertung": {
+    "de": "Albumwertung",
+    "en": "Album rating"
+  },
+  "Ort": {
+    "de": "Ort",
+    "en": "Location"
+  },
+  "iCloud-Status": {
+    "de": "iCloud-Status",
+    "en": "iCloud status"
+  },
+  "ist": {
+    "de": "ist",
+    "en": "is"
+  },
+  "ist nicht": {
+    "de": "ist nicht",
+    "en": "is not"
+  },
+  "enthält": {
+    "de": "enthält",
+    "en": "contains"
+  },
+  "enthält nicht": {
+    "de": "enthält nicht",
+    "en": "does not contain"
+  },
+  "beginnt mit": {
+    "de": "beginnt mit",
+    "en": "starts with"
+  },
+  "endet mit": {
+    "de": "endet mit",
+    "en": "ends with"
+  },
+  "ist größer als": {
+    "de": "ist größer als",
+    "en": "is greater than"
+  },
+  "ist kleiner als": {
+    "de": "ist kleiner als",
+    "en": "is less than"
+  },
+  "ist im Bereich": {
+    "de": "ist im Bereich",
+    "en": "is in the range"
+  },
+  "ist nach": {
+    "de": "ist nach",
+    "en": "is after"
+  },
+  "ist vor": {
+    "de": "ist vor",
+    "en": "is before"
+  },
+  "in den letzten": {
+    "de": "in den letzten",
+    "en": "in the last"
+  },
+  "nicht in den letzten": {
+    "de": "nicht in den letzten",
+    "en": "not in the last"
+  },
+  "ja": {
+    "de": "ja",
+    "en": "yes"
+  },
+  "nein": {
+    "de": "nein",
+    "en": "no"
+  },
+  "Tagen": {
+    "de": "Tagen",
+    "en": "days"
+  },
+  "Wochen": {
+    "de": "Wochen",
+    "en": "weeks"
+  },
+  "Monaten": {
+    "de": "Monaten",
+    "en": "months"
+  },
+  "Objekte": {
+    "de": "Objekte",
+    "en": "items"
+  },
+  "Minuten": {
+    "de": "Minuten",
+    "en": "minutes"
+  },
+  "Stunden": {
+    "de": "Stunden",
+    "en": "hours"
+  },
+  "Zufällig": {
+    "de": "Zufällig",
+    "en": "Random"
+  },
+  "Zuletzt hinzugefügt – neueste": {
+    "de": "Zuletzt hinzugefügt – neueste",
+    "en": "Most recently added"
+  },
+  "Zuletzt hinzugefügt – älteste": {
+    "de": "Zuletzt hinzugefügt – älteste",
+    "en": "Least recently added"
+  },
+  "Meistgespielt": {
+    "de": "Meistgespielt",
+    "en": "Most often played"
+  },
+  "Am wenigsten gespielt": {
+    "de": "Am wenigsten gespielt",
+    "en": "Least often played"
+  },
+  "Zuletzt gespielt – neueste": {
+    "de": "Zuletzt gespielt – neueste",
+    "en": "Most recently played"
+  },
+  "Zuletzt gespielt – älteste": {
+    "de": "Zuletzt gespielt – älteste",
+    "en": "Least recently played"
+  },
+  "Höchste Wertung": {
+    "de": "Höchste Wertung",
+    "en": "Highest rating"
+  },
+  "Niedrigste Wertung": {
+    "de": "Niedrigste Wertung",
+    "en": "Lowest rating"
+  },
+  "(Playlist wählen)": {
+    "de": "(Playlist wählen)",
+    "en": "(Select playlist)"
+  },
+  "allen": {
+    "de": "allen",
+    "en": "all"
+  },
+  "einer": {
+    "de": "einer",
+    "en": "any"
+  },
+  "Keine neuen Folgen in diesem Zeitraum": {
+    "de": "Keine neuen Folgen in diesem Zeitraum",
+    "en": "No new episodes in this period"
+  },
+  "Zeitraum erweitern oder die abonnierten Podcasts aktualisieren.": {
+    "de": "Zeitraum erweitern oder die abonnierten Podcasts aktualisieren.",
+    "en": "Choose a longer period or refresh your subscriptions."
+  },
+  "Nicht geladen": {
+    "de": "Nicht geladen",
+    "en": "Not downloaded"
+  },
+  "Auf iPod": {
+    "de": "Auf iPod",
+    "en": "On iPod"
+  },
+  "Metadaten sichern…": {
+    "de": "Metadaten sichern…",
+    "en": "Back up metadata…"
+  },
+  "Sicherung wiederherstellen…": {
+    "de": "Sicherung wiederherstellen…",
+    "en": "Restore backup…"
+  },
+  "Alte PodSync-Datenbank übernehmen…": {
+    "de": "Alte PodSync-Datenbank übernehmen…",
+    "en": "Import old PodSync database…"
+  },
+  "Required for transcoding and media probing. Includes ffmpeg and ffprobe.": {
+    "de": "Für Konvertierung und Medienanalyse benötigt. Enthält FFmpeg und FFprobe.",
+    "en": "Required for transcoding and media probing. Includes ffmpeg and ffprobe."
+  },
+  "Required for acoustic fingerprinting, which identifies tracks even after re-encoding.": {
+    "de": "Für die akustische Erkennung von Titeln benötigt, auch nach einer Neukodierung.",
+    "en": "Required for acoustic fingerprinting, which identifies tracks even after re-encoding."
+  },
+  "FFmpeg Path Override": {
+    "de": "Eigener FFmpeg-Pfad",
+    "en": "FFmpeg Path Override"
+  },
+  "Point to a custom ffmpeg binary. Leave empty to auto-detect.": {
+    "de": "Eigene FFmpeg-Programmdatei auswählen. Leer lassen für automatische Erkennung.",
+    "en": "Point to a custom ffmpeg binary. Leave empty to auto-detect."
+  },
+  "fpcalc Path Override": {
+    "de": "Eigener fpcalc-Pfad",
+    "en": "fpcalc Path Override"
+  },
+  "Point to a custom fpcalc binary. Leave empty to auto-detect.": {
+    "de": "Eigene fpcalc-Programmdatei auswählen. Leer lassen für automatische Erkennung.",
+    "en": "Point to a custom fpcalc binary. Leave empty to auto-detect."
+  },
+  "Path Overrides": {
+    "de": "Eigene Programmpfade",
+    "en": "Path Overrides"
+  },
+  "Cache Location": {
+    "de": "Cache-Ordner",
+    "en": "Cache Location"
+  },
+  "Where transcoded files are cached to avoid re-encoding on future syncs.": {
+    "de": "Hier werden konvertierte Dateien gespeichert, um erneute Konvertierung bei späteren Syncs zu vermeiden.",
+    "en": "Where transcoded files are cached to avoid re-encoding on future syncs."
+  },
+  "Settings Location": {
+    "de": "Einstellungsordner",
+    "en": "Settings Location"
+  },
+  "Custom directory to store iOpenPod settings. Useful for portable setups or backups.": {
+    "de": "Eigener Ordner für Einstellungen, etwa für portable Installationen oder Backups.",
+    "en": "Custom directory to store iOpenPod settings. Useful for portable setups or backups."
+  },
+  "Log Location": {
+    "de": "Protokollordner",
+    "en": "Log Location"
+  },
+  "Where iOpenPod writes log files and crash reports. Takes effect on next launch.": {
+    "de": "Ordner für Protokolle und Absturzberichte. Gilt ab dem nächsten Programmstart.",
+    "en": "Where iOpenPod writes log files and crash reports. Takes effect on next launch."
+  },
+  "Platform default": {
+    "de": "Systemstandard",
+    "en": "Platform default"
+  },
+  "Transcode Cache": {
+    "de": "Konvertierungscache",
+    "en": "Transcode Cache"
+  },
+  "Locations": {
+    "de": "Ordner",
+    "en": "Locations"
+  },
+  "Spoken Word": {
+    "de": "Sprache",
+    "en": "Spoken Word"
+  },
+  "Advanced AAC": {
+    "de": "Erweiterte AAC-Einstellungen",
+    "en": "Advanced AAC"
+  },
+  "Run": {
+    "de": "Ausführen",
+    "en": "Run"
+  },
+  "Blue": {
+    "de": "Blau",
+    "en": "Blue"
+  },
+  "Red": {
+    "de": "Rot",
+    "en": "Red"
+  },
+  "Orange": {
+    "de": "Orange",
+    "en": "Orange"
+  },
+  "Gold": {
+    "de": "Gold",
+    "en": "Gold"
+  },
+  "Green": {
+    "de": "Grün",
+    "en": "Green"
+  },
+  "Teal": {
+    "de": "Blaugrün",
+    "en": "Teal"
+  },
+  "Purple": {
+    "de": "Violett",
+    "en": "Purple"
+  },
+  "Pink": {
+    "de": "Rosa",
+    "en": "Pink"
+  },
+  "Ask Each Time": {
+    "de": "Jedes Mal fragen",
+    "en": "Ask Each Time"
+  },
+  "Ask": {
+    "de": "Nachfragen",
+    "en": "Ask"
+  },
+  "Always": {
+    "de": "Immer",
+    "en": "Always"
+  },
+  "Never": {
+    "de": "Nie",
+    "en": "Never"
+  },
+  "High": {
+    "de": "Hoch",
+    "en": "High"
+  },
+  "Balanced": {
+    "de": "Ausgewogen",
+    "en": "Balanced"
+  },
+  "Compact": {
+    "de": "Kompakt",
+    "en": "Compact"
+  },
+  "iPod Wins": {
+    "de": "iPod gewinnt",
+    "en": "iPod Wins"
+  },
+  "PC Wins": {
+    "de": "PC gewinnt",
+    "en": "PC Wins"
+  },
+  "Highest": {
+    "de": "Höchste",
+    "en": "Highest"
+  },
+  "Lowest": {
+    "de": "Niedrigste",
+    "en": "Lowest"
+  },
+  "Average": {
+    "de": "Durchschnitt",
+    "en": "Average"
+  },
+  "Try Again": {
+    "de": "Erneut versuchen",
+    "en": "Try Again"
+  },
+  "Adding podcast…": {
+    "de": "Podcast wird hinzugefügt…",
+    "en": "Adding podcast…"
+  },
+  "Fetching the feed and latest episodes.": {
+    "de": "Feed und neueste Folgen werden abgerufen.",
+    "en": "Fetching the feed and latest episodes."
+  },
+  "Loading podcasts…": {
+    "de": "Podcasts werden geladen…",
+    "en": "Loading podcasts…"
+  },
+  "No episodes": {
+    "de": "Keine Folgen",
+    "en": "No episodes"
+  },
+  "No podcasts yet": {
+    "de": "Noch keine Podcasts",
+    "en": "No podcasts yet"
+  },
+  "Select a podcast to see its episodes.": {
+    "de": "Podcast auswählen, um seine Folgen zu sehen.",
+    "en": "Select a podcast to see its episodes."
+  },
+  "Retry": {
+    "de": "Wiederholen",
+    "en": "Retry"
+  },
+  "Artwork": {
+    "de": "Cover",
+    "en": "Artwork"
+  },
+  "Title": {
+    "de": "Titel",
+    "en": "Title"
+  },
+  "Artist": {
+    "de": "Interpret",
+    "en": "Artist"
+  },
+  "Album Artist": {
+    "de": "Album-Künstler",
+    "en": "Album Artist"
+  },
+  "Duration": {
+    "de": "Dauer",
+    "en": "Duration"
+  },
+  "Date": {
+    "de": "Datum",
+    "en": "Date"
+  },
+  "Size": {
+    "de": "Größe",
+    "en": "Size"
+  },
+  "Year": {
+    "de": "Jahr",
+    "en": "Year"
+  },
+  "Play Count": {
+    "de": "Wiedergaben",
+    "en": "Play Count"
+  },
+  "Date Added": {
+    "de": "Hinzugefügt",
+    "en": "Date Added"
+  },
+  "Last Played": {
+    "de": "Zuletzt gespielt",
+    "en": "Last Played"
+  },
+  "Checked": {
+    "de": "Markiert",
+    "en": "Checked"
+  },
+  "All": {
+    "de": "Alle",
+    "en": "All"
+  },
+  "Any": {
+    "de": "Eine",
+    "en": "Any"
+  },
+  "None": {
+    "de": "Keine",
+    "en": "None"
+  },
+  "Yes": {
+    "de": "Ja",
+    "en": "Yes"
+  },
+  "No": {
+    "de": "Nein",
+    "en": "No"
+  },
+  "Music": {
+    "de": "Musik",
+    "en": "Music"
+  },
+  "Audiobooks": {
+    "de": "Hörbücher",
+    "en": "Audiobooks"
+  },
+  "Movies": {
+    "de": "Filme",
+    "en": "Movies"
+  },
+  "TV Shows": {
+    "de": "Serien",
+    "en": "TV Shows"
+  },
+  "Photos": {
+    "de": "Fotos",
+    "en": "Photos"
+  },
+  "Albums": {
+    "de": "Alben",
+    "en": "Albums"
+  },
+  "Artists": {
+    "de": "Künstler",
+    "en": "Artists"
+  },
+  "Music Videos": {
+    "de": "Musikvideos",
+    "en": "Music Videos"
+  },
+  "Abonnement beenden": {
+    "de": "Abonnement beenden",
+    "en": "Unsubscribe"
+  },
+  "Abonnements beenden. Geladene Dateien und der iPod bleiben erhalten.": {
+    "de": "Abonnements beenden. Geladene Dateien und der iPod bleiben erhalten.",
+    "en": "Unsubscribe. Downloaded files and the iPod are kept."
+  },
+  "Alle Folgen · chronologisch": {
+    "de": "Alle Folgen · chronologisch",
+    "en": "All episodes · chronological"
+  },
+  "Auf den iPod": {
+    "de": "Auf den iPod",
+    "en": "Add to iPod"
+  },
+  "Aus Playlist entfernen": {
+    "de": "Aus Playlist entfernen",
+    "en": "Remove from playlist"
+  },
+  "Ausgewählte Abonnements beenden…": {
+    "de": "Ausgewählte Abonnements beenden…",
+    "en": "Unsubscribe selected podcasts…"
+  },
+  "Datei": {
+    "de": "Datei",
+    "en": "File"
+  },
+  "Dateien hinzufügen…": {
+    "de": "Dateien hinzufügen…",
+    "en": "Add files…"
+  },
+  "Dateien zur Mediathek hinzufügen…": {
+    "de": "Dateien zur Mediathek hinzufügen…",
+    "en": "Add files to library…"
+  },
+  "Download entfernen…": {
+    "de": "Download entfernen…",
+    "en": "Remove download…"
+  },
+  "Für den Gerätezähler einen iPod verbinden": {
+    "de": "Für den Gerätezähler einen iPod verbinden",
+    "en": "Connect an iPod to see its count"
+  },
+  "Kein übergeordneter Ordner": {
+    "de": "Kein übergeordneter Ordner",
+    "en": "No parent folder"
+  },
+  "Mediathek nicht geändert": {
+    "de": "Mediathek nicht geändert",
+    "en": "Library not changed"
+  },
+  "Nur aus dieser Playlist entfernen. Die Mediendateien bleiben erhalten.": {
+    "de": "Nur aus dieser Playlist entfernen. Die Mediendateien bleiben erhalten.",
+    "en": "Remove only from this playlist. Media files are retained."
+  },
+  "Ordner zur Mediathek hinzufügen…": {
+    "de": "Ordner zur Mediathek hinzufügen…",
+    "en": "Add folder to library…"
+  },
+  "Playlist bearbeiten…": {
+    "de": "Playlist bearbeiten…",
+    "en": "Edit playlist…"
+  },
+  "Podcast-Abos importieren…": {
+    "de": "Podcast-Abos importieren…",
+    "en": "Import podcast subscriptions…"
+  },
+  "Titel zum Sortieren ziehen. Änderungen betreffen nur die Playlist.": {
+    "de": "Titel zum Sortieren ziehen. Änderungen betreffen nur die Playlist.",
+    "en": "Drag tracks to reorder. Changes affect only the playlist."
+  },
+  "iPod-Übertragung": {
+    "de": "iPod-Übertragung",
+    "en": "iPod transfer"
+  },
+  "{count} noch nicht auf diesem iPod": {
+    "de": "{count} noch nicht auf diesem iPod",
+    "en": "{count} not yet on this iPod"
+  },
+  "{count} ungehörte Folgen": {
+    "de": "{count} ungehörte Folgen",
+    "en": "{count} unplayed episodes"
+  },
+  "Übertragung abgeschlossen": {
+    "de": "Übertragung abgeschlossen",
+    "en": "Transfer complete"
+  },
+  "Übertragung abgeschlossen. Mediathek wird aktualisiert.": {
+    "de": "Übertragung abgeschlossen. Mediathek wird aktualisiert.",
+    "en": "Transfer complete. Updating library."
+  },
+  "Übertragung fehlgeschlagen": {
+    "de": "Übertragung fehlgeschlagen",
+    "en": "Transfer failed"
+  },
+  "Abonnement entfernen…": {
+    "de": "Abonnement entfernen…",
+    "en": "Unsubscribe…"
+  },
+  "{name} (nicht unterstützt)": {
+    "de": "{name} (nicht unterstützt)",
+    "en": "{name} (not supported)"
+  },
+  "Projekt": {
+    "de": "Projekt",
+    "en": "Project"
+  },
+  "Lizenzen": {
+    "de": "Lizenzen",
+    "en": "Licenses"
+  },
+  "Noch keine Musikordner ausgewählt. Über Datei → Dateien oder Ordner zur Mediathek hinzufügen… beginnen.": {
+    "de": "Noch keine Musikordner ausgewählt. Über Datei → Dateien oder Ordner zur Mediathek hinzufügen… beginnen.",
+    "en": "No library sources selected. Start with File → Add files or folder to library…"
+  },
+  "Keine Folgen vorhanden": {
+    "de": "Keine Folgen vorhanden",
+    "en": "No episodes available"
+  },
+  "Podcasts aktualisieren oder eine neue Reihe abonnieren.": {
+    "de": "Podcasts aktualisieren oder eine neue Reihe abonnieren.",
+    "en": "Refresh podcasts or subscribe to a new show."
+  },
+  "{count} Titel · {minutes:.0f} Minuten · {size:.1f} MB": {
+    "de": "{count} Titel · {minutes:.0f} Minuten · {size:.1f} MB",
+    "en": "{count} tracks · {minutes:.0f} minutes · {size:.1f} MB"
+  },
+  "No description available.": {
+    "de": "Keine Beschreibung vorhanden.",
+    "en": "No description available."
+  },
+  "Loading sync data": {
+    "de": "Sync-Daten laden",
+    "en": "Loading sync data"
+  },
+  "Checking sync data": {
+    "de": "Sync-Daten prüfen",
+    "en": "Checking sync data"
+  },
+  "Preparing sync inputs": {
+    "de": "Synchronisation vorbereiten",
+    "en": "Preparing sync inputs"
+  },
+  "Scanning media folders": {
+    "de": "Medienordner einlesen",
+    "en": "Scanning media folders"
+  },
+  "Scanning iPod library": {
+    "de": "iPod-Mediathek einlesen",
+    "en": "Scanning iPod library"
+  },
+  "Scanning playlist files": {
+    "de": "Playlist-Dateien einlesen",
+    "en": "Scanning playlist files"
+  },
+  "Resolving track identities": {
+    "de": "Titel zuordnen",
+    "en": "Resolving track identities"
+  },
+  "Building sync plan": {
+    "de": "Änderungsvorschau erstellen",
+    "en": "Building sync plan"
+  },
+  "Preparing sync": {
+    "de": "Synchronisation vorbereiten",
+    "en": "Preparing sync"
+  },
+  "Applying file changes": {
+    "de": "Dateien übertragen",
+    "en": "Applying file changes"
+  },
+  "Preparing database changes": {
+    "de": "Datenbankänderungen vorbereiten",
+    "en": "Preparing database changes"
+  },
+  "Writing iPod database": {
+    "de": "iPod-Datenbank speichern",
+    "en": "Writing iPod database"
+  },
+  "Finishing sync": {
+    "de": "Synchronisation abschließen",
+    "en": "Finishing sync"
+  },
+  "Sync complete": {
+    "de": "Synchronisation abgeschlossen",
+    "en": "Sync complete"
+  },
+  "Loading iPod mapping": {
+    "de": "iPod-Zuordnungen laden",
+    "en": "Loading iPod mapping"
+  },
+  "Checking iPod integrity": {
+    "de": "iPod-Daten prüfen",
+    "en": "Checking iPod integrity"
+  },
+  "Computing fingerprints": {
+    "de": "Audio-Fingerabdrücke berechnen",
+    "en": "Computing fingerprints"
+  },
+  "Analyzing existing iPod tracks": {
+    "de": "Vorhandene iPod-Titel prüfen",
+    "en": "Analyzing existing iPod tracks"
+  },
+  "Checking for duplicates": {
+    "de": "Auf Duplikate prüfen",
+    "en": "Checking for duplicates"
+  },
+  "Comparing libraries": {
+    "de": "Mediatheken vergleichen",
+    "en": "Comparing libraries"
+  },
+  "Copying tracks to iPod": {
+    "de": "Titel auf den iPod kopieren",
+    "en": "Copying tracks to iPod"
+  },
+  "Removing tracks from iPod": {
+    "de": "Titel vom iPod entfernen",
+    "en": "Removing tracks from iPod"
+  },
+  "Removing obsolete chapter tracks": {
+    "de": "Alte Kapiteltitel entfernen",
+    "en": "Removing obsolete chapter tracks"
+  },
+  "Cleaning up replaced tracks": {
+    "de": "Ersetzte Titel bereinigen",
+    "en": "Cleaning up replaced tracks"
+  },
+  "Re-syncing changed files": {
+    "de": "Geänderte Dateien übertragen",
+    "en": "Re-syncing changed files"
+  },
+  "Updating metadata": {
+    "de": "Metadaten aktualisieren",
+    "en": "Updating metadata"
+  },
+  "Re-syncing quality changes": {
+    "de": "Geänderte Audioqualität übertragen",
+    "en": "Re-syncing quality changes"
+  },
+  "Downloading podcasts": {
+    "de": "Podcasts herunterladen",
+    "en": "Downloading podcasts"
+  },
+  "Computing Sound Check": {
+    "de": "Lautstärkeanpassung berechnen",
+    "en": "Computing Sound Check"
+  },
+  "Syncing play counts and ratings": {
+    "de": "Wiedergaben und Bewertungen abgleichen",
+    "en": "Syncing play counts and ratings"
+  },
+  "Recording iPod play counts": {
+    "de": "iPod-Wiedergaben speichern",
+    "en": "Recording iPod play counts"
+  },
+  "Syncing ratings": {
+    "de": "Bewertungen abgleichen",
+    "en": "Syncing ratings"
+  },
+  "Updating playlists": {
+    "de": "Playlists aktualisieren",
+    "en": "Updating playlists"
+  },
+  "Writing embedded lyrics": {
+    "de": "Liedtexte speichern",
+    "en": "Writing embedded lyrics"
+  },
+  "Writing Rockbox metadata": {
+    "de": "Rockbox-Metadaten speichern",
+    "en": "Writing Rockbox metadata"
+  },
+  "Recording source file identities": {
+    "de": "Dateizuordnungen speichern",
+    "en": "Recording source file identities"
+  },
+  "Creating pre-sync backup": {
+    "de": "Sicherung vor Synchronisation erstellen",
+    "en": "Creating pre-sync backup"
+  },
+  "Transcoding": {
+    "de": "Medien konvertieren",
+    "en": "Transcoding"
+  },
+  "Scanning photos": {
+    "de": "Fotos einlesen",
+    "en": "Scanning photos"
+  },
+  "Syncing photos": {
+    "de": "Fotos übertragen",
+    "en": "Syncing photos"
+  },
+  "Preparing photos": {
+    "de": "Fotos vorbereiten",
+    "en": "Preparing photos"
+  },
+  "Writing photo database": {
+    "de": "Fotodatenbank speichern",
+    "en": "Writing photo database"
+  },
+  "Cleaning up photo thumbnails": {
+    "de": "Fotovorschauen bereinigen",
+    "en": "Cleaning up photo thumbnails"
+  },
+  "Back Sync: checking PC library": {
+    "de": "Rückübertragung: PC-Mediathek prüfen",
+    "en": "Back Sync: checking PC library"
+  },
+  "Back Sync: identifying PC tracks": {
+    "de": "Rückübertragung: PC-Titel zuordnen",
+    "en": "Back Sync: identifying PC tracks"
+  },
+  "Back Sync: finding missing iPod tracks": {
+    "de": "Rückübertragung: fehlende Titel suchen",
+    "en": "Back Sync: finding missing iPod tracks"
+  },
+  "Back Sync: exporting tracks": {
+    "de": "Rückübertragung: Titel exportieren",
+    "en": "Back Sync: exporting tracks"
+  },
+  "Abodatei wird gelesen…": {
+    "de": "Abodatei wird gelesen…",
+    "en": "Reading subscription file…"
+  },
+  "Bereit": {
+    "de": "Bereit",
+    "en": "Ready"
+  },
+  "Feed wird abgerufen…": {
+    "de": "Feed wird abgerufen…",
+    "en": "Fetching feed…"
+  },
+  "Import abgebrochen.": {
+    "de": "Import abgebrochen.",
+    "en": "Import cancelled."
+  },
+  "Importiert": {
+    "de": "Importiert",
+    "en": "Imported"
+  },
+  "{done} von {total} Feeds verarbeitet · {active} Abrufe laufen.": {
+    "de": "{done} von {total} Feeds verarbeitet · {active} Abrufe laufen.",
+    "en": "{done} of {total} feeds processed · {active} requests active."
+  },
+  "Import wird nach den laufenden Abrufen beendet. Bereits importierte Abos bleiben erhalten.": {
+    "de": "Import wird nach den laufenden Abrufen beendet. Bereits importierte Abos bleiben erhalten.",
+    "en": "Import will stop after the active requests finish. Already imported subscriptions are kept."
+  },
+  "Alle Feeds aktualisieren": {
+    "de": "Alle Feeds aktualisieren",
+    "en": "Refresh All Feeds"
+  },
+  "Feeds aktualisieren: {done} von {total}": {
+    "de": "Feeds aktualisieren: {done} von {total}",
+    "en": "Refreshing feeds: {done} of {total}"
+  },
+  "{count} Feeds aktualisiert · {errors} Fehler": {
+    "de": "{count} Feeds aktualisiert · {errors} Fehler",
+    "en": "{count} feeds refreshed · {errors} errors"
+  },
+  "Die vorhandenen Dateien werden geprüft.": {
+    "de": "Die vorhandenen Dateien werden geprüft.",
+    "en": "Checking the existing files."
+  },
+  "Keine Treffer": {
+    "de": "Keine Treffer",
+    "en": "No matches"
+  },
+  "Suchbegriff ändern oder das Suchfeld leeren.": {
+    "de": "Suchbegriff ändern oder das Suchfeld leeren.",
+    "en": "Change the search term or clear the search field."
+  },
+  "Noch keine Titel in dieser Ansicht": {
+    "de": "Noch keine Titel in dieser Ansicht",
+    "en": "No items in this view yet"
+  },
+  "Über Datei → Dateien oder Ordner zur Mediathek hinzufügen.": {
+    "de": "Über Datei → Dateien oder Ordner zur Mediathek hinzufügen.",
+    "en": "Use File → Add Files or Folders to Library."
+  },
+  "Keine passenden Titel": {
+    "de": "Keine passenden Titel",
+    "en": "No matching items"
+  },
+  "Über Regeln bearbeiten die Auswahl anpassen.": {
+    "de": "Über Regeln bearbeiten die Auswahl anpassen.",
+    "en": "Adjust the selection using Edit Rules."
+  },
+  "Diese Playlist ist leer": {
+    "de": "Diese Playlist ist leer",
+    "en": "This playlist is empty"
+  },
+  "Titel per Rechtsklick oder aus dem Explorer hinzufügen.": {
+    "de": "Titel per Rechtsklick oder aus dem Explorer hinzufügen.",
+    "en": "Add items using the context menu or File Explorer."
+  },
+  "{v0} Titel": {
+    "de": "{v0} Titel",
+    "en": "{v0} items"
+  },
+  "Dateien auf den iPod rechts ziehen": {
+    "de": "Dateien auf den iPod rechts ziehen",
+    "en": "Drag files to the iPod on the right"
+  },
+  "Normale und intelligente Playlists": {
+    "de": "Normale und intelligente Playlists",
+    "en": "Standard and Smart Playlists"
+  },
+  "{count} Playlists": {
+    "de": "{count} Playlists",
+    "en": "{count} playlists"
+  },
+  "{count} Folge": {
+    "de": "{count} Folge",
+    "en": "{count} episode"
+  },
+  "Inhaltsangabe aus dem RSS-Feed": {
+    "de": "Inhaltsangabe aus dem RSS-Feed",
+    "en": "Description from the RSS feed"
+  },
+  "Gehört": {
+    "de": "Gehört",
+    "en": "Listened"
+  },
+  "Aufklappen, um die vollständige Inhaltsangabe zu lesen.": {
+    "de": "Aufklappen, um die vollständige Inhaltsangabe zu lesen.",
+    "en": "Expand to read the full description."
+  },
+  "Ja": {
+    "de": "Ja",
+    "en": "Yes"
+  },
+  "Nein": {
+    "de": "Nein",
+    "en": "No"
+  },
+  "Jetzt übertragen": {
+    "de": "Jetzt übertragen",
+    "en": "Transfer now"
+  },
+  "Bestehende Inhalte betroffen:": {
+    "de": "Bestehende Inhalte betroffen:",
+    "en": "Existing contents affected:"
+  },
+  "{count} ausgewählte Einträge": {
+    "de": "{count} ausgewählte Einträge",
+    "en": "{count} selected items"
+  },
+  "Titel hinzufügen": {
+    "de": "Titel hinzufügen",
+    "en": "Add tracks"
+  },
+  "Titel löschen": {
+    "de": "Titel löschen",
+    "en": "Delete tracks"
+  },
+  "Audiodateien ersetzen": {
+    "de": "Audiodateien ersetzen",
+    "en": "Replace audio files"
+  },
+  "Playlists ersetzen/ändern": {
+    "de": "Playlists ersetzen/ändern",
+    "en": "Replace/update playlists"
+  },
+  "Playlists löschen": {
+    "de": "Playlists löschen",
+    "en": "Delete playlists"
+  },
+  "Verwaiste Datenbankeinträge entfernen": {
+    "de": "Verwaiste Datenbankeinträge entfernen",
+    "en": "Remove orphan database entries"
+  },
+  "Verwaiste Dateien löschen": {
+    "de": "Verwaiste Dateien löschen",
+    "en": "Delete orphan files"
+  },
+  "Fotos löschen": {
+    "de": "Fotos löschen",
+    "en": "Delete photos"
+  },
+  "Fotos ändern": {
+    "de": "Fotos ändern",
+    "en": "Update photos"
+  },
+  "Fotoalben löschen": {
+    "de": "Fotoalben löschen",
+    "en": "Delete photo albums"
+  },
+  "Fotoalbum-Zuordnungen entfernen": {
+    "de": "Fotoalbum-Zuordnungen entfernen",
+    "en": "Remove photo album memberships"
+  },
+  "Hinzufügen": {
+    "de": "Hinzufügen",
+    "en": "Add"
+  },
+  "Löschen": {
+    "de": "Löschen",
+    "en": "Delete"
+  },
+  "Datei ersetzen": {
+    "de": "Datei ersetzen",
+    "en": "Replace file"
+  },
+  "Metadaten ändern": {
+    "de": "Metadaten ändern",
+    "en": "Update metadata"
+  },
+  "Cover ändern": {
+    "de": "Cover ändern",
+    "en": "Update artwork"
+  },
+  "Datenbankeintrag entfernen": {
+    "de": "Datenbankeintrag entfernen",
+    "en": "Remove database entry"
+  },
+  "Playlist hinzufügen": {
+    "de": "Playlist hinzufügen",
+    "en": "Add playlist"
+  },
+  "Playlist ändern": {
+    "de": "Playlist ändern",
+    "en": "Update playlist"
+  },
+  "Playlist löschen": {
+    "de": "Playlist löschen",
+    "en": "Delete playlist"
+  },
+  "Hörstände aktualisieren": {
+    "de": "Hörstände aktualisieren",
+    "en": "Update play counts"
+  },
+  "Bewertungen aktualisieren": {
+    "de": "Bewertungen aktualisieren",
+    "en": "Update ratings"
+  },
+  "Playlists hinzufügen": {
+    "de": "Playlists hinzufügen",
+    "en": "Add playlists"
+  },
+  "Dateien ohne Fingerabdruck": {
+    "de": "Dateien ohne Fingerabdruck",
+    "en": "Files without fingerprints"
+  },
+  "Nicht aufgelöste Fingerabdruckkonflikte": {
+    "de": "Nicht aufgelöste Fingerabdruckkonflikte",
+    "en": "Unresolved fingerprint collisions"
+  },
+  "Duplikatgruppen: {count}; zusätzliche Dateien übersprungen: {extra}": {
+    "de": "Duplikatgruppen: {count}; zusätzliche Dateien übersprungen: {extra}",
+    "en": "Duplicate groups: {count}; extra files skipped: {extra}"
+  },
+  "Rockbox-Metadaten für {count} Titel schreiben": {
+    "de": "Rockbox-Metadaten für {count} Titel schreiben",
+    "en": "Write Rockbox metadata for {count} tracks"
+  },
+  "Fotos hinzufügen": {
+    "de": "Fotos hinzufügen",
+    "en": "Add photos"
+  },
+  "Fotoalben hinzufügen": {
+    "de": "Fotoalben hinzufügen",
+    "en": "Add photo albums"
+  },
+  "Datenbankeinträge ohne Datei": {
+    "de": "Datenbankeinträge ohne Datei",
+    "en": "Database entries with missing files"
+  },
+  "Veraltete Zuordnungen bereinigen": {
+    "de": "Veraltete Zuordnungen bereinigen",
+    "en": "Clean up stale mappings"
+  },
+  "Beschädigte Zuordnungen sichern und neu aufbauen": {
+    "de": "Beschädigte Zuordnungen sichern und neu aufbauen",
+    "en": "Back up and rebuild corrupt mappings"
+  },
+  "Alles ist synchronisiert.": {
+    "de": "Alles ist synchronisiert.",
+    "en": "Everything is in sync."
+  },
+  "Sync-Vorschau: {matched} zugeordnet, {pc} auf dem PC, {ipod} auf dem iPod": {
+    "de": "Sync-Vorschau: {matched} zugeordnet, {pc} auf dem PC, {ipod} auf dem iPod",
+    "en": "Sync preview: {matched} matched, {pc} on the PC, {ipod} on the iPod"
+  },
+  "Vom iPod auf {path} entfernen. Lokale Dateien bleiben erhalten.": {
+    "de": "Vom iPod auf {path} entfernen. Lokale Dateien bleiben erhalten.",
+    "en": "Remove from the iPod at {path}. Local files are retained."
+  },
+  "Die ausgewählten Dateien auf dem PC werden in den Papierkorb verschoben. Der iPod bleibt unverändert.": {
+    "de": "Die ausgewählten Dateien auf dem PC werden in den Papierkorb verschoben. Der iPod bleibt unverändert.",
+    "en": "The selected files on the PC will be moved to the Recycle Bin. The iPod is unchanged."
+  },
+  "Nur diese Playlist löschen. Mediendateien und iPod bleiben erhalten.": {
+    "de": "Nur diese Playlist löschen. Mediendateien und iPod bleiben erhalten.",
+    "en": "Delete only this playlist. Media files and the iPod are retained."
+  },
+  "Die lokalen Downloads werden in den Papierkorb verschoben. Abonnements und iPod bleiben unverändert; die Folgen können erneut geladen werden.": {
+    "de": "Die lokalen Downloads werden in den Papierkorb verschoben. Abonnements und iPod bleiben unverändert; die Folgen können erneut geladen werden.",
+    "en": "Local downloads will be moved to the Recycle Bin. Subscriptions and the iPod are unchanged; episodes can be downloaded again."
+  },
+  "Das Podcast-Abonnement auf dem PC entfernen. Bereits geladene Dateien und der iPod bleiben unverändert.": {
+    "de": "Das Podcast-Abonnement auf dem PC entfernen. Bereits geladene Dateien und der iPod bleiben unverändert.",
+    "en": "Remove the podcast subscription on the PC. Downloaded files and the iPod are unchanged."
+  },
+  "Die ausgewählten Podcast-Abonnements auf dem PC entfernen. Geladene Dateien und der iPod bleiben unverändert.": {
+    "de": "Die ausgewählten Podcast-Abonnements auf dem PC entfernen. Geladene Dateien und der iPod bleiben unverändert.",
+    "en": "Remove the selected podcast subscriptions on the PC. Downloaded files and the iPod are unchanged."
+  },
+  "Diese Playlist vom iPod entfernen. Die Mediendateien bleiben erhalten.": {
+    "de": "Diese Playlist vom iPod entfernen. Die Mediendateien bleiben erhalten.",
+    "en": "Remove this playlist from the iPod. Media files are retained."
+  },
+  "Komponenten und Lizenzen": {
+    "de": "Komponenten und Lizenzen",
+    "en": "Components and licenses"
+  }
+}

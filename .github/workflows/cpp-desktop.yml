@@ -1,0 +1,38 @@
+name: C++ desktop
+on:
+  push:
+  pull_request:
+jobs:
+  windows-qt:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install reference/bootstrap dependencies
+        run: python -m pip install requests==2.34.2 tzdata==2026.4 pycryptodome==3.23.0 Pillow==11.3.0 numpy==2.5.3
+      - name: Prepare verified private Qt SDK
+        run: python scripts/setup_cpp_qt.py --download
+      - name: Check fresh authoring defaults
+        run: python scripts/generate_cpp_authoring.py --check
+      - name: Build with the matching Qt compiler
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $env:GITHUB_WORKSPACE 'cpp/.cache/qt-sdk/sdk'
+          $compiler = Join-Path $sdk 'Tools/mingw1310_64/bin'
+          $qt = Join-Path $sdk '6.11.3/mingw_64'
+          "$compiler" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$qt/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$compiler;$qt/bin;$env:PATH"
+          cmake -S cpp -B cpp/build-qt-ci -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$compiler/g++.exe" "-DCMAKE_C_COMPILER=$compiler/gcc.exe" "-DCMAKE_PREFIX_PATH=$qt" -DDEINTUNES_BUILD_DESKTOP=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build cpp/build-qt-ci --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($dll in @('libstdc++-6.dll','libgcc_s_seh-1.dll','libwinpthread-1.dll')) { Copy-Item -LiteralPath (Join-Path $compiler $dll) -Destination cpp/build-qt-ci }
+      - name: Test real Qt models and workers
+        run: ctest --test-dir cpp/build-qt-ci --output-on-failure
+      - name: Read real Python PC-index output including WAL
+        run: python cpp/tests/host_index_parity.py --executable cpp/build-qt-ci/host-index-tests.exe
+      - name: Compare all reference programs
+        run: python scripts/check_cpp_reference.py --build-dir cpp/build-qt-ci --report cpp/build-qt-ci/reference-report.json

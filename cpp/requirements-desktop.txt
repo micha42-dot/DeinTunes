@@ -1,0 +1,2 @@
+# Private SDK bootstrap only. The built application never runs Python.
+requests==2.34.2

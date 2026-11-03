@@ -1,0 +1,34 @@
+{
+  "qt_version": "6.11.3",
+  "compiler": "MinGW-w64 13.1.0, posix, SEH, MSVCRT",
+  "provenance": "Official Qt online repository over HTTPS; publisher SHA-1 archive checksums. Development tools only, never copied wholesale into a release.",
+  "archives": [
+    {
+      "name": "qtbase.7z",
+      "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_mingw/qt.qt6.6113.win64_mingw/6.11.3-0-202610220312qtbase-Windows-Windows_11_24H2-Mingw-Windows-Windows_11_24H2-X86_64.7z",
+      "size": 22611869,
+      "sha1": "d4f0a31c3ff1135d8000c7b137be6da63ddf0c2b",
+      "sha256": "643531b7858fd8e0b4cd1ffe65bd5c134c4f6d246803c80a09c80e28796a6c83",
+      "prefix": ".",
+      "destination": "6.11.3/mingw_64"
+    },
+    {
+      "name": "mingw1310.7z",
+      "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/tools_mingw1310/qt.tools.win64_mingw1310/13.1.0-202407240918mingw1310.7z",
+      "size": 112089140,
+      "sha1": "23c4bdecc1a2d2588f1b32b3e6cbf64d2a7ee852",
+      "sha256": "a7b502294a903b64fccd4a41ba39f48d3f6c9a5ece167f0cfaeac920d15b344f",
+      "prefix": "Tools/mingw1310_64/",
+      "destination": "."
+    },
+    {
+      "name": "qttranslations.7z",
+      "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_mingw/qt.qt6.6113.win64_mingw/6.11.3-0-202610220312qttranslations-Windows-Windows_11_24H2-Mingw-Windows-Windows_11_24H2-X86_64.7z",
+      "size": 2003847,
+      "sha1": "7c107ef4fb79205997784535838e2ebbc1fbf528",
+      "sha256": "4f3a3dce75b0df9a941ac34753cb23db659008079f2e183f896f50407b1829d1",
+      "prefix": ".",
+      "destination": "6.11.3/mingw_64"
+    }
+  ]
+}
