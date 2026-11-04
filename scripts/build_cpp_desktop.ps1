@@ -27,6 +27,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Qt desktop tests failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\host_index_parity.py') --executable (Join-Path $buildPath 'host-index-tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ PC-index compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\host_import_parity.py') --executable (Join-Path $buildPath 'host-import-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ PC-index import compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_feed_parity.py') --executable (Join-Path $buildPath 'podcast-feed-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast feed compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_store_parity.py') --executable (Join-Path $buildPath 'podcast-store-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast subscription compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_fetch_parity.py') --executable (Join-Path $buildPath 'podcast-fetch-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast feed retrieval compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_download_parity.py') --executable (Join-Path $buildPath 'podcast-download-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast download compatibility failed' }
     if ($Deploy) {
         $appPath = Join-Path $buildPath 'app'
         $resolvedApp = [IO.Path]::GetFullPath($appPath)
@@ -43,7 +53,7 @@ try {
         }
         New-Item -ItemType Directory -Path $appPath -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $buildPath 'deintunes-desktop.exe') -Destination (Join-Path $appPath 'DeinTunes.exe') -Force
-        & (Join-Path $qtRoot 'bin\windeployqt.exe') --release --no-translations --skip-plugin-types generic,networkinformation,tls,sqldrivers --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-compiler-runtime (Join-Path $appPath 'DeinTunes.exe')
+        & (Join-Path $qtRoot 'bin\windeployqt.exe') --release --no-translations --skip-plugin-types generic,networkinformation,sqldrivers --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-compiler-runtime (Join-Path $appPath 'DeinTunes.exe')
         if ($LASTEXITCODE -ne 0) { throw 'Qt desktop deployment failed' }
         $sqlPlugins = Join-Path $appPath 'sqldrivers'
         New-Item -ItemType Directory -Path $sqlPlugins -Force | Out-Null

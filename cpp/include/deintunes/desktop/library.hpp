@@ -17,6 +17,9 @@ struct LibraryTrack {
     // Missing, ambiguous or opaque source metadata stays unavailable.
     std::optional<std::string> title, artist, album, genre;
     MediaCategory category;
+    // ArtworkDB image ID referenced by this track; absent when the track has no
+    // artwork or the field is missing/zero.
+    std::optional<std::uint32_t> artwork_id = {};
     std::optional<std::filesystem::path> local_path = {};
 };
 struct LibraryPlaylist {

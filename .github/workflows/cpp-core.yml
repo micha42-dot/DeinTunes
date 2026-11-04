@@ -78,6 +78,10 @@ jobs:
         run: python cpp/tests/hash72_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
       - name: Compare compressed databases with Python reference
         run: python cpp/tests/database_compression_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare music, podcast and audiobook authoring with Python reference
+        run: python cpp/tests/media_addition_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
+      - name: Compare media tag extraction with mutagen
+        run: python cpp/tests/media_tags_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
       - name: Compare podcast grouping with Python reference
         run: python cpp/tests/podcast_grouping_parity.py --executable "cpp/build-ci/${{ runner.os == 'Windows' && 'Release/core-probe.exe' || 'core-probe' }}"
       - name: Compare ArtworkDB metadata with Python reference

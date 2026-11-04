@@ -72,6 +72,24 @@ void checks() {
     }
     auto huge = make_artwork_database({}); huge.root.children[0].children[0].children.resize(100001);
     rejects([&] { write_artwork_database(huge); }, "Artwork node budget ignored");
+    // Replacing an ArtworkDB keeps the unknown root header spans [32,48) and
+    // [60,68); a shorter reference header is ignored instead of half-copied.
+    {
+        const auto base = write_artwork_database(make_artwork_database(catalog()));
+        auto reference = base;
+        for (std::size_t at = 32; at < 48; ++at) reference[at] = static_cast<std::uint8_t>(0xA0 + at);
+        for (std::size_t at = 60; at < 68; ++at) reference[at] = static_cast<std::uint8_t>(0xB0 + at);
+        const auto adopted = write_artwork_database(make_artwork_database(catalog(), {}, reference));
+        for (std::size_t at = 32; at < 48; ++at)
+            require(adopted[at] == reference[at], "Root header span 32..48 not adopted");
+        for (std::size_t at = 60; at < 68; ++at)
+            require(adopted[at] == reference[at], "Root header span 60..68 not adopted");
+        for (const std::size_t at : {std::size_t{16}, std::size_t{20}, std::size_t{28}, std::size_t{48}})
+            require(adopted[at] == base[at], "Structural root field was overwritten");
+        const std::vector<std::uint8_t> too_short(reference.begin(), reference.begin() + 40);
+        require(write_artwork_database(make_artwork_database(catalog(), {}, too_short)) == base,
+                "Short reference header changed the root");
+    }
     std::stop_source stop; stop.request_stop();
     for (const int operation : {0, 1, 2, 3}) {
         try {

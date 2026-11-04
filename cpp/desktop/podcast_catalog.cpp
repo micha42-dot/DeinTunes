@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: MIT
+// Podcast subscriptions of the open device. Every task runs on its own thread
+// and reports through the polled progress, mirroring TransferController.
+#include "podcast_catalog.hpp"
+#include "podcast_download.hpp"
+#include "podcast_fetch.hpp"
+#include "podcast_store.hpp"
+#include <stdexcept>
+
+namespace deintunes::desktop::qt {
+
+PodcastCatalog::PodcastCatalog() = default;
+
+PodcastCatalog::~PodcastCatalog() {
+    close();
+}
+
+bool PodcastCatalog::open(const std::filesystem::path& device_root, std::string& error) {
+    if (progress().active()) {
+        error = "Ein Vorgang läuft noch.";
+        return false;
+    }
+    std::lock_guard lock(mutex_);
+    root_ = device_root;
+    feeds_.clear();
+    load_error_.clear();
+    try {
+        feeds_ = load_subscriptions(device_root);
+        opened_ = true;
+    } catch (const std::exception& failure) {
+        // A malformed file stays untouched: refusing is safer than replacing it.
+        load_error_ = failure.what();
+        opened_ = false;
+        error = load_error_;
+        return false;
+    }
+    return true;
+}
+
+void PodcastCatalog::close() {
+    if (stop_) stop_->request_stop();
+    if (worker_.joinable()) worker_.join();
+    std::lock_guard lock(mutex_);
+    root_.clear();
+    opened_ = false;
+    feeds_.clear();
+    load_error_.clear();
+    progress_ = {};
+    finished_ = {};
+    has_finished_ = false;
+    done_ = false;
+}
+
+bool PodcastCatalog::opened() const {
+    std::lock_guard lock(mutex_);
+    return opened_;
+}
+
+std::filesystem::path PodcastCatalog::root() const {
+    std::lock_guard lock(mutex_);
+    return root_;
+}
+
+std::string PodcastCatalog::load_error() const {
+    std::lock_guard lock(mutex_);
+    return load_error_;
+}
+
+std::vector<PodcastFeed> PodcastCatalog::feeds() const { return snapshot_feeds(); }
+
+std::vector<PodcastFeed> PodcastCatalog::snapshot_feeds() const {
+    std::lock_guard lock(mutex_);
+    return feeds_;
+}
+
+std::optional<PodcastFeed> PodcastCatalog::feed(int index) const {
+    std::lock_guard lock(mutex_);
+    if (index < 0 || index >= static_cast<int>(feeds_.size())) return std::nullopt;
+    return feeds_[static_cast<std::size_t>(index)];
+}
+
+PodcastProgress PodcastCatalog::progress() const {
+    std::lock_guard lock(mutex_);
+    return progress_;
+}
+
+std::optional<PodcastProgress> PodcastCatalog::take_finished() {
+    std::lock_guard lock(mutex_);
+    if (!done_ || !has_finished_) return std::nullopt;
+    const auto result = finished_;
+    progress_ = {};
+    finished_ = {};
+    has_finished_ = false;
+    done_ = false;
+    return result;
+}
+
+void PodcastCatalog::publish(PodcastTask task) {
+    std::lock_guard lock(mutex_);
+    progress_.task = task;
+}
+
+void PodcastCatalog::finish(PodcastTask task, std::string message, std::string error) {
+    {
+        std::lock_guard lock(mutex_);
+        progress_.task = task;
+        progress_.message = message;
+        progress_.error = error;
+        finished_ = progress_;
+        finished_.task = error.empty() ? PodcastTask::done : PodcastTask::failed;
+        has_finished_ = true;
+    }
+    done_ = true;
+}
+
+void PodcastCatalog::store(std::vector<PodcastFeed> feeds) {
+    std::filesystem::path root;
+    {
+        std::lock_guard lock(mutex_);
+        root = root_;
+    }
+    save_subscriptions(root, feeds);
+}
+
+void PodcastCatalog::launch(PodcastTask task, int feed_index, int episode_index, Work work) {
+    if (worker_.joinable()) worker_.join();
+    stop_ = std::make_shared<std::stop_source>();
+    done_ = false;
+    {
+        std::lock_guard lock(mutex_);
+        finished_ = {};
+        has_finished_ = false;
+        progress_ = PodcastProgress{};
+        progress_.task = task;
+        progress_.feed = feed_index;
+        progress_.episode = episode_index;
+    }
+    worker_ = std::thread([this, task, work = std::move(work), stop = stop_] {
+        try {
+            work(stop->get_token());
+        } catch (const std::exception& failure) {
+            finish(task, {}, failure.what());
+        }
+    });
+}
+
+void PodcastCatalog::subscribe(const std::string& url) {
+    std::optional<PodcastFeed> existing;
+    for (const auto& entry : snapshot_feeds())
+        if (entry.feed_url == url) existing = entry;
+    launch(PodcastTask::fetching, -1, -1, [this, url, existing](std::stop_token) {
+        // Subscribing and refreshing share one path: an entry with the same URL
+        // is merged, so local state survives a re-subscribe.
+        const auto fetched = existing ? fetch_feed(url, existing) : fetch_feed(url);
+        {
+            std::lock_guard lock(mutex_);
+            bool replaced = false;
+            for (auto& entry : feeds_)
+                if (entry.feed_url == fetched.feed_url) {
+                    entry = fetched;
+                    replaced = true;
+                }
+            if (!replaced) upsert_feed(feeds_, fetched);
+        }
+        publish(PodcastTask::saving);
+        store(snapshot_feeds());
+        finish(PodcastTask::fetching, fetched.title, {});
+    });
+}
+
+void PodcastCatalog::refresh(int index) {
+    const auto existing = feed(index);
+    if (!existing) return;
+    launch(PodcastTask::fetching, index, -1, [this, index, url = existing->feed_url,
+                                              wanted = *existing](std::stop_token) {
+        const auto fetched = fetch_feed(url, wanted);
+        {
+            std::lock_guard lock(mutex_);
+            if (index < 0 || index >= static_cast<int>(feeds_.size()) ||
+                feeds_[static_cast<std::size_t>(index)].feed_url != url)
+                throw std::runtime_error("Das Abo existiert nicht mehr.");
+            feeds_[static_cast<std::size_t>(index)] = fetched;
+        }
+        publish(PodcastTask::saving);
+        store(snapshot_feeds());
+        finish(PodcastTask::fetching, fetched.title, {});
+    });
+}
+
+void PodcastCatalog::remove(int index) {
+    const auto existing = feed(index);
+    if (!existing) return;
+    launch(PodcastTask::saving, index, -1, [this, index, url = existing->feed_url](std::stop_token) {
+        {
+            std::lock_guard lock(mutex_);
+            if (index < 0 || index >= static_cast<int>(feeds_.size()) ||
+                feeds_[static_cast<std::size_t>(index)].feed_url != url)
+                throw std::runtime_error("Das Abo existiert nicht mehr.");
+            remove_feed(feeds_, url);
+        }
+        store(snapshot_feeds());
+        finish(PodcastTask::saving, url, {});
+    });
+}
+
+void PodcastCatalog::download(int feed_index, int episode_index,
+                              const std::filesystem::path& directory) {
+    PodcastEpisode episode;
+    {
+        std::lock_guard lock(mutex_);
+        if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()) || episode_index < 0 ||
+            episode_index >= static_cast<int>(feeds_[static_cast<std::size_t>(feed_index)].episodes.size()))
+            return;
+        episode = feeds_[static_cast<std::size_t>(feed_index)].episodes[static_cast<std::size_t>(episode_index)];
+    }
+    launch(PodcastTask::downloading, feed_index, episode_index,
+           [this, feed_index, episode_index, directory, episode](std::stop_token stop) mutable {
+               const auto result = download_local_episode(
+                   episode, directory,
+                   [this](std::int64_t received, std::int64_t total) {
+                       std::lock_guard lock(mutex_);
+                       progress_.received = received;
+                       progress_.total = total;
+                   },
+                   stop);
+               {
+                   std::lock_guard lock(mutex_);
+                   if (feed_index < static_cast<int>(feeds_.size()) &&
+                       episode_index < static_cast<int>(
+                           feeds_[static_cast<std::size_t>(feed_index)].episodes.size()))
+                       feeds_[static_cast<std::size_t>(feed_index)]
+                           .episodes[static_cast<std::size_t>(episode_index)] = episode;
+               }
+               publish(PodcastTask::saving);
+               store(snapshot_feeds());
+               finish(PodcastTask::downloading, result.path.filename().string(), {});
+           });
+}
+
+bool PodcastCatalog::reconcile(const std::vector<DevicePodcastTrack>& tracks) {
+    std::vector<PodcastFeed> feeds;
+    {
+        std::lock_guard lock(mutex_);
+        if (!opened_) return false;
+        feeds = feeds_;
+    }
+    bool changed = false;
+    for (auto& feed : feeds)
+        if (reconcile_feed(feed, tracks)) changed = true;
+    if (!changed) return false;
+    {
+        std::lock_guard lock(mutex_);
+        feeds_ = feeds;
+    }
+    store(snapshot_feeds());
+    return true;
+}
+
+void PodcastCatalog::cancel() {
+    if (stop_) stop_->request_stop();
+}
+
+} // namespace deintunes::desktop::qt

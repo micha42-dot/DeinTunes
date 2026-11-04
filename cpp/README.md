@@ -152,12 +152,13 @@ komprimierte iTunesCDB-Hüllen, ArtworkDB-Metadaten und ITHMB-Rastercodecs:
   keinen erfolgreichen Datenstand durch eine erfundene leere Bibliothek.
 
 Dies ist **noch kein vollständiger Parser und kein Ersatz für den bisherigen
-Kern**. Weitere Track-/Playlist-/Medienprofile neben dem ersten MP3-Erzeuger,
-gerätespezifische Kategorien und weitere Library-/Artwork-Abhängigkeiten, HASHAB,
-Bilddatei-Decoder/Skalierung/JPEG, ITHMB-Dateiverwaltung,
-SQLite-Gerätedatenbanken und das Schreiben auf Geräte sind
-noch zu übertragen. Eine erfolgreich indexierte Datei ist daher kein Nachweis,
-dass ihr Inhalt oder ihre Gerätesignatur vollständig gültig ist.
+Kern**. Der Erzeuger deckt Musik, Podcasts und Hörbücher als MP3/M4A/M4B ein-
+schließlich der Gerätekategorien ab; Medienprüfung, Dateistaging und der
+geschützte Geräte-Schreibweg folgen. Weitere Medienprofile (Video, Fotos),
+weitere Library-/Artwork-Abhängigkeiten, HASHAB, Bilddatei-Decoder/Skalierung/
+JPEG, ITHMB-Dateiverwaltung und SQLite-Gerätedatenbanken sind noch zu übertragen.
+Eine erfolgreich indexierte Datei ist daher kein Nachweis, dass ihr Inhalt oder
+ihre Gerätesignatur vollständig gültig ist.
 
 `rewrite_database_records` und `rebuild_database_lists` liefern ausschließlich
 einen **Entwurf im Speicher**.
@@ -256,12 +257,12 @@ auf Unverändertheit geprüft. Ein solcher Vergleich ersetzt keine Hardware-Abna
 | Gerätezeit und Preferences | `device_time` | Konvertierung und 159 Gerätezeitzonen implementiert; Zeitdaten reichen von 1903 bis 2041 und decken den iPod-u32-Bereich ab |
 | Smart-Playlist-Regeln, Auswertung und Geräteformat | `mhod_spl_writer`, `spl_evaluator`, Playlistdienste | Regeln, Auswahl, flache/gruppierte Mitgliedschaften mit Kopien in 2/3/5 und atomare abhängige Live-Updates implementiert; weitere Geräteintegration offen |
 | Komprimierte und SQLite-Gerätedatenbanken | `parser`, `sqlitedb_writer` | iTunesCDB-Hüllen mit zlib implementiert; SQLite-Gerätedatenbanken und Geräteintegration offen |
-| Coverdatenbanken und Geräteformate | `artworkdb_*`, `device/artwork*` | ArtworkDB-Metadaten und acht ITHMB-Rastercodecs implementiert; globale/Nano-7G-Formatdefinitionen generiert; Bilddatei-Decoder, Skalierung/JPEG, automatische Geräteprofil-Auswahl und sicherer Datei-Schreibweg offen |
+| Coverdatenbanken und Geräteformate | `artworkdb_*`, `device/artwork*` | ArtworkDB-Metadaten, acht ITHMB-Rastercodecs, Shard-Planung/-Schreiben, neuer Cover-Entwurf samt `artwork_id_ref` und das Schreiben von Shards plus ArtworkDB über `commit_transfer` implementiert; globale/Nano-7G-Formatdefinitionen generiert; Dekodieren und Skalieren übernimmt der Qt-Adapter. Automatische Geräteprofil-Auswahl und ein eigener Bilddatei-Decoder im Kern bleiben offen |
 | HASH58, HASH72, HASHAB | `itunesdb_writer/hash*`, `device/checksum` | HASH58/HASH72 und HASHv0 im Speicher implementiert; HASHAB und Geräteintegration offen |
-| Erkennung, Fähigkeiten, USB, Auswerfen | `device/*` | Offen |
-| Pfadgrenzen, Geräteidentität, Sperren, Dauerhaftigkeit | `path_safety`, `write_guard`, `durability`, `write_readiness` | Offen; vor jedem Schreibweg nötig |
+| Erkennung, Fähigkeiten, USB, Auswerfen | `device/*` | Modellnummer- und Cover-Format-Tabellen aus SysInfo erkannt (generiert, bytegleich geprüft); USB-/VPD-Erkennung, Auswerfen und die übrigen Fähigkeitsfelder offen |
+| Pfadgrenzen, Geräteidentität, Sperren, Dauerhaftigkeit | `path_safety`, `write_guard`, `durability`, `write_readiness` | Pfadprüfung, Geräteidentität, exklusive Sperre und atomarer Ersatz mit Sicherung/Rücksetzen sind in `device_write` implementiert; fsync/Dauerhaftigkeit und die vollständige Schreibbereitschaftsprüfung bleiben offen |
 | Sync-Planung, Übertragung, Abbruch und Wiederherstellung | `sync/*`, Anwendungsdienste | Offen |
-| Qt/C++-Oberfläche und Host-Mediathek | `gui`, Hostdienste | Lesende Qt-Widgets-Vorschau und vorhandener PC-Index angebunden; neue Host-Import-/Podcastdienste, Player und Geräte-Schreibaktionen noch offen |
+| Qt/C++-Oberfläche und Host-Mediathek | `gui`, Hostdienste | Lesende Qt-Widgets-Vorschau, vorhandener PC-Index, Cover-Vorschau und der manuelle Geräte-Schreibweg (Ziehen, Bestätigung, Fortschritt, Abbruch) sind angebunden; der PC-Index lässt sich jetzt auch **schreiben** (Ordnerimport, Python-kompatibel). Der Menüeinstieg dafür, Podcastdienste, Player und Playlisteditor bleiben offen |
 
 Das maschinenlesbare Inventar `migration-inventory.json` enthält Pfade, Hashes,
 Zeilenzahlen und direkte Qt-Importe der Python-Referenz. Es erfasst auch
@@ -1163,6 +1164,517 @@ Dateiübertragung oder Reaktionszeit der bestehenden Oberfläche.
 die 253 Referenzfälle laufen mit beiden Compilern erfolgreich. Der CI-Schritt
 verwendet dieselbe erweiterte Prüfung. Es wurde kein neues Release gepackt und
 kein physischer Geräte-Schreibtest ausgeführt.
+
+### Musik, Podcasts und Hörbücher: 4. November 2026
+
+`prepare_media_batch_addition` aus `media_addition.hpp` erweitert den bisherigen
+MP3-Autor um drei Medienarten. Ein `NewMediaTrack` trägt neben den gemeinsamen
+Titeldaten die Art (Musik 0x01, Podcast 0x04, Hörbuch 0x08), das Dateiformat
+(MP3/M4A/M4B), eine Lesezeichenposition und die Podcast-/Hörbuch-MHODs:
+
+- MHIT-Felder: `media_type`, `skip_when_shuffling`, `remember_position`,
+  `use_podcast_now_playing_flag`, `filetype`, `mp3_flag`, `audio_format_flag`
+  (0xFFFF für MP3/M4A, 0x0001 für M4B), `bookmark_time` und die
+  Sortierkennzeichen.
+- MHODs in der Reihenfolge des bisherigen Schreibers: Dateityp (6), Kategorie (9),
+  Beschreibung (14), Untertitel (18), Sendung (19), Episodennummer (20), Netzwerk
+  (21), Schlüsselwörter (24), Sortiersendung (31), Sendungssprache (25),
+  Gruppierung (13) sowie die Podcast-URLs (15/16) im UTF-8-Format ohne
+  Unterkopf. Musik- und Hörbuchdatensätze dürfen keine Podcast-URLs tragen.
+- Jede vorhandene Master-Playlist in Datensatz 2 und 3 wird wie bisher
+  fortgeschrieben. Zusätzlich werden alle gewöhnlichen Podcast-Playlists
+  (Kennzeichenbit 0, kein Master, keine Kategorie) mit ihrer vollständigen
+  aktuellen Episodenauswahl neu gruppiert; Gruppenkopf und Kindepisoden erhalten
+  kollisionsfreie IDs. Datensatz 2/5 bleiben flach.
+- Die eingebauten Kategorien in Datensatz 5 (Musik 4, Hörbücher 5) erhalten die
+  neuen Titel in Gerätereihenfolge. Podcasts gehören nicht in eine
+  Datensatz-5-Kategorie; sie werden über Datensatz 3 geführt. Die Zuordnung ist
+  über `MediaAdditionOptions` einstellbar.
+- `prepare_music_batch_addition` bleibt als dünner Adapter erhalten und liefert
+  weiterhin bytegleiche Ergebnisse: Es meldet die Kategorien nur als offen und
+  gruppiert keine Podcast-Listen.
+
+Abgesichert ist der Stand durch die neue CTest-Suite
+`music-podcast-and-audiobook-authoring` (Arten, Flags, MHOD-Texte, Kategorien,
+Gruppenaufbau, Formatfelder, Ablehnungen, Abbruch) und durch
+`media_addition_parity.py`: Für die Datenbankversionen 0x19/0x2d/0x4f werden
+Musik-, Podcast- und Hörbuchdatensätze vollständig bytegenau mit `write_mhit()`
+verglichen; Kategorie- und Gruppenmitgliedschaften prüft zusätzlich der
+unabhängige Python-Parser. 21 Fälle bestehen, darunter MP3, M4A und M4B sowie
+sieben erwartete Ablehnungen. Es werden weiterhin keine Dateien gelesen, kopiert
+oder auf ein Gerät geschrieben und nichts signiert.
+
+### Medienprüfung, Platzbudget und Staging: 4. November 2026
+
+`media_transfer.hpp` liest die tatsächlichen Mediendateien und bereitet die
+Übertragung vor, ohne ein Gerät zu verändern:
+
+- **MP3**: ID3v2-Kopf wird übersprungen, MPEG-1/2/2.5-Frames werden einzeln
+  geprüft. Dauer, Abtastrate, mittlere Bitrate und VBR (abweichende Frame-
+  Bitraten oder Xing/Info-Kopf) stammen aus den echten Rahmen. Abgeschnittene
+  Dateien, Dateien ohne vollständigen Frame, unpassende Abtastraten und
+  unplausible Bitraten werden zurückgewiesen.
+- **M4A/M4B**: `ftyp`/`moov`/`mvhd`/`trak`/`mdia` (nur der `soun`-Tonspur) mit
+  `mdhd`-Zeitskala, Dauer und `mp4a`/`alac`-Abtastrate. Die Dateiendung und die
+  `M4B`-Marke entscheiden über das Format; ein fehlender Tonspur-Kopf ist ein
+  Fehler, keine Vermutung.
+- Kein externes Werkzeug, kein Netzwerk, keine Gerätezugriffe. Größenlimit
+  2 GiB, zusätzlich begrenzt durch das 32-Bit-Größenfeld der iTunesDB.
+
+`plan_transfer` prüft für jeden Eingang die reale Datei, vergibt einen
+kollisionsfreien Gerätepfad (`:iPod_Control:Music:F00..F99:NAME.ext`,
+Round-Robin wie im bisherigen Sync) und rechnet die Summe gegen den freien
+Speicher des Zielvolumens abzüglich Reserve. Bereits in der Datenbank
+referenzierte Pfade werden nicht wiederverwendet. Fehlender Gerätewurzelpfad,
+fehlendes `iPod_Control`, zu viele Dateien, fehlender Titel, Überschreiten des
+Byte-Budgets und zu wenig freier Speicher brechen ab, bevor irgendetwas kopiert
+wird.
+
+`stage_transfer` kopiert die geplanten Dateien in ein leeres Staging-Verzeichnis
+und prüft jede Größe erneut. Ein Fehler oder kooperativer Abbruch entfernt alle
+Teilkopien und das selbst angelegte Verzeichnis wieder; auf dem Gerät wird
+nichts angelegt. Der Commit der Dateien und der Datenbank bleibt dem geschützten
+Geräte-Schreibweg vorbehalten.
+
+Abgesichert durch die CTest-Suite `media-probe-space-and-staging` mit echten,
+erzeugten MP3-/MP4-Dateien: Frame- und Box-Parsing, ID3-Offset, Format- und
+Dauerwerte, sieben Ablehnungsfälle, Kollisionsvermeidung, freier Speicher,
+Staging-Größen und Aufräumen bei Abbruch.
+
+### Geschützter Schreibvorgang: 4. November 2026
+
+`device_write.hpp` schreibt erstmals auf ein Gerät — aber nur nach vollständiger
+Prüfung:
+
+- **Geräteprüfung** (`inspect_device`): `iPod_Control`, `SysInfo`
+  (`FirewireGuid`, `pszSerialNumber`, `ModelNumStr`) und der Datenbankkopf
+  (Version, Plattform, Kompressionskennzeichen, Signaturverfahren). Rein lesend.
+- **Sperre** (`DeviceLock`): ein exklusiv angelegtes Verzeichnis
+  `iPod_Control/.deintunes-writer-lock`. Ein zweiter Schreiber wird abgewiesen;
+  eine nach einem Absturz zurückbleibende Sperre muss bewusst entfernt werden.
+- **Reihenfolge**: Entwurf parsen → bei iTunesCDB komprimieren → signieren
+  (HASH58) → Signatur prüfen → komprimierte Hülle erneut dekodieren und parsen →
+  Nutzdateien schreiben → eine Sicherung der alten Datenbank behalten →
+  temporäre Datei schreiben, zurücklesen und vergleichen → atomar ersetzen.
+- **Rücksetzen**: Bei Fehler oder Abbruch werden neue Nutzdateien entfernt, die
+  vorherige Datenbank aus der Sicherung wiederhergestellt und temporäre Dateien
+  gelöscht. Vorhandene Gerätedateien werden nie überschrieben; Gerätepfade
+  werden segmentweise geprüft (kein `..`, keine Trenner, nur
+  `iPod_Control/Music/Fnn/NAME`).
+- **Bewusste Grenze**: HASH72- und HASHAB-Geräte werden abgewiesen, weil ihre
+  Signatur die USB-Geräte-UUID beziehungsweise den HASHAB-Schlüssel braucht.
+  Der erste Schreibweg deckt iPod Classic, Video und Nano 3G/4G ab.
+
+### Oberfläche: Ziehen, Fortschritt, Bestätigung — 4. November 2026
+
+`TransferController` (`desktop/transfer.*`) führt einen vollständigen manuellen
+Vorgang auf einem eigenen Thread aus: Gerät prüfen, echte Dateien prüfen,
+Platzbudget und Gerätepfade planen, in ein temporäres Staging kopieren,
+Datenbank erzeugen, signiert schreiben. Die Oberfläche pollt nur den Fortschritt
+und blockiert nie; `Esc` bricht ab.
+
+Im C++-Fenster lassen sich MP3-/M4A-/M4B-Dateien auf **Musik**, **Podcasts** oder
+**Hörbücher** der geöffneten Gerätedatenbank ziehen. Vor dem Schreiben erscheint
+eine Bestätigung mit Dateizahl, Größe, Ziel und dem Hinweis auf die
+Datenbanksicherung (Standard: Abbrechen). Danach zeigt die Statusleiste den
+Fortschritt; nach Erfolg wird die Gerätedatenbank neu eingelesen, bei einem
+Fehler erscheint die konkrete Meldung.
+
+Abgesichert durch `device-lock-commit-and-rollback` (Sperre, HASH58-Signatur,
+Sicherung, atomarer Ersatz, Abbruch, Überschreibschutz, HASH72-Ablehnung,
+komprimierte Hülle) und `transfer-controller-end-to-end` (echte MP3-Datei,
+simuliertes Gerät, vollständiger Lauf bis zur signierten Datenbank).
+
+### Metadaten aus Dateien: 4. November 2026
+
+`read_media_tags` liest die tatsächlichen Tags und ersetzt den bisherigen
+Dateinamen-Titel:
+
+- **MP3**: ID3v2.2/2.3/2.4 einschließlich Unsynchronisation, erweitertem Kopf und
+  den vier Textkodierungen (Latin-1, UTF-16 mit BOM, UTF-16BE, UTF-8). Gelesen
+  werden Titel, Künstler, Album, Album-Künstler, Genre, Komponist, Kommentar,
+  Gruppierung, Track-/Disc-Paar, Jahr sowie die Podcast-Felder Kategorie (TCAT),
+  Feed-URL (WFED), Podcast-Kennzeichen (PCST) und die TXXX-Beschreibungen
+  `SHOW`/`TVSHOW`, `DESCRIPTION`, `EPISODE_ID`, `NETWORK`, `SORT_SHOW`.
+- **M4A/M4B**: `moov/udta/meta/ilst` mit `©nam`, `©ART`, `aART`, `©alb`, `©gen`,
+  `©wrt`, `©cmt`, `©grp`, `©day`, `trkn`, `disk`, `desc`, `catg`, `purl`,
+  `tvsh`, `tven`, `tvnn`, `keyw`, `pcst` und `stik` (2 = Hörbuch, 21 = Podcast).
+- Unbekannte Frames/Atome werden ignoriert, beschädigte Strukturen abgewiesen.
+  Eine Datei ohne Tag ist kein Fehler: der Aufrufer entscheidet über Ersatz.
+
+`plan_transfer` übernimmt die Tag-Werte nur in Felder, die der Aufrufer leer
+gelassen hat; explizite Angaben bleiben maßgeblich. Bleibt der Titel leer, wird
+zuletzt der Dateiname ohne Endung verwendet. Ohne eigenen Wert entsteht die
+Gerätebeschreibung aus dem Format (`MPEG audio file` beziehungsweise
+`AAC audio file`).
+
+Abgesichert durch die CTest-Suite `media-tag-extraction` (ID3v2.4 mit
+Nicht-ASCII, Track-/Disc-Paare, Podcast-Felder, MP4 `ilst`, Hörbuch-/Podcast-
+Kennung, fehlende und beschädigte Tags) und durch `media_tags_parity.py`: zwei
+von **mutagen** geschriebene Dateien (ID3v2.4 UTF-8 und ID3v2.3 UTF-16) werden
+Feld für Feld mit dem nativen Leser verglichen. Die MP4-Seite wird durch den
+nativen Atom-Test abgedeckt, weil ohne echtes M4A keine unabhängige
+Referenzdatei erzeugt werden kann.
+
+### Kapitel aus Mediendateien: 4. November 2026
+
+`read_media_tags` liest jetzt auch die eingebettete Kapitelzeitleiste:
+
+- **MP4/M4B**: Nero-Kapitel in `moov/udta/chpl`, Version 0 (8-Bit-Zähler) und
+  Version 1 (32-Bit-Zähler). Startpositionen sind 100-ns-Einheiten, Titel sind
+  UTF-8 mit Längenbyte.
+- **MP3**: ID3v2-`CHAP`-Rahmen. Die Element-ID steht NUL-terminiert am Anfang,
+  danach Start, Ende und die beiden Byte-Offsets; der Titel kommt aus dem ersten
+  Text-Unterrahmens.
+- Normalisierung wie in der bisherigen Python-Referenz: aufsteigend sortiert,
+  höchstens 500 Einträge, Start ≤ 0xFFFFFFFE, Titel getrimmt, NUL-frei und ohne
+  Steuerzeichen. Eine einzige unplausible Marke verwirft die ganze Zeitleiste,
+  statt eine geratene Liste auf das Gerät zu schreiben. Dateien ohne Kapitel
+  bleiben gültig.
+
+`plan_transfer` übernimmt die Kapitel nur, wenn der Aufrufer keine eigenen
+angibt. `prepare_media_batch_addition` validiert sie erneut (Anzahl,
+Reihenfolge, Textbudget) und schreibt sie als MHOD 17 an das Ende der
+Metadatenliste, bytegleich zum bisherigen Kapitel-Schreiber. Leere Kapitel
+erzeugen kein MHOD.
+
+Abgesichert durch `media-tag-extraction` (MP3-CHAP, MP4-`chpl`, absteigende
+Reihenfolge wird verworfen), `music-podcast-and-audiobook-authoring`
+(MHOD-17-Rundlauf über `read_chapter_data`, Ablehnung von absteigenden und von
+mehr als 500 Kapiteln) und `media_tags_parity.py` mit drei mutagen-Dateien,
+darunter zwei Kapitel an derselben Startposition.
+
+### Cover-Art-Shards planen und schreiben: 4. November 2026
+
+`artwork_addition` schließt die Lücke zwischen den vorhandenen ITHMB-Rastercodecs
+und der ArtworkDB-Metadatenebene. Beide Funktionen liefern ausschließlich einen
+Entwurf im Speicher; keine Datei wird geöffnet, ersetzt oder gelöscht.
+
+- `plan_artwork_shards` wählt je Format die niedrigste `.ithmb`-Datei, die die
+  erhaltenen Bytes plus alle neuen Nutzdaten fasst (Budget 32.000.000 Byte).
+  Reichen die Additionen für eine Datei nicht, greift der Rückfall „ein Bild
+  passt" und der Schreiber rotiert später. Ein einzelnes Bild über dem Budget
+  wird abgelehnt statt abgeschnitten.
+- `existing` (alle vorhandenen Thumbnails) erweitert nur die bekannten
+  Shard-Indizes; `preserved` (gruppiert nach Asset, doppelte Schlüssel zählen
+  einmal) entscheidet, welche Bytes noch gegen eine Datei zählen — dieselbe
+  Trennung wie in der Referenz.
+- `write_artwork_shards` schreibt die Nutzdaten in der Aufruferreihenfolge in
+  **neue** Dateien `F{format}.ithmb` ab Index `writable_start_index + 1`,
+  rotiert beim Überschreiten des Budgets, überspringt geschützte Dateinamen und
+  liefert Dateiname plus Offset je Bild. Vorhandene Shards bleiben unverändert,
+  damit erhaltene Verweise ihre Offsets behalten. Abbruch erzeugt keinen
+  Teilentwurf.
+
+Abgesichert durch `artwork-shard-planning-and-writing` (Dateinamen,
+Budgetgrenzen, Deduplizierung, Rotation, geschützte Namen, Abbruch) und
+`artwork_shard_parity.py` mit 60 Zufallsfällen gegen
+`_select_ithmb_rewrite_plan`. Bilddateien laden, skalieren und JPEG kodieren
+sowie das Schreiben auf das Gerät bleiben eigene Aufgaben.
+
+### Cover Art und Bewertung aus Dateien: 4. November 2026
+
+`read_media_tags` liefert jetzt zusätzlich das eingebettete Bild und die
+Bewertung, ohne die Datei zu verändern oder zu konvertieren:
+
+- **ID3v2**: `APIC` (v2.3/2.4) und `PIC` (v2.2) — MIME-Typ, Bildtyp, Beschreibung
+  (ein oder zwei NUL-Bytes je Kodierung) und die rohen Bildbytes. Das erste Bild
+  gewinnt, spätere Rahmen ersetzen es nicht. `POPM`/`POP` liefern den rohen
+  Bewertungsbyte samt 32-Bit-Zähler.
+- **MP4**: `covr` mit Datentyp 14 (PNG) oder 13 (JPEG) und `tvsn` als
+  ganzzahlige Staffelnummer.
+
+Bildbytes werden weder skaliert noch neu kodiert; die Ableitung der
+Geräteformate bleibt dem Aufrufer überlassen. Dateien ohne Bild liefern einen
+leeren Bereich, keine geratenen Platzhalter.
+
+Abgesichert durch `media-tag-extraction` (APIC, zweites Bild wird ignoriert,
+POPM, `covr`, `tvsn`, leere Datei) und `media_tags_parity.py`, das APIC-Bytes und
+POPM-Werte gegen mutagen vergleicht.
+
+### Cover-Vorschau in der Oberfläche: 4. November 2026
+
+Die Desktop-Anwendung zeigt jetzt das Cover des ausgewählten Titels an:
+
+- `read_artwork_preview` liest `iPod_Control/Artwork/ArtworkDB`, löst die
+  `artwork_id_ref` des Titels auf eine MHII auf, nimmt das erste Thumbnail mit
+  nativem Codec, liest den Rahmen aus der `.ithmb`-Datei und dekodiert ihn zu
+  RGB888. Nichts wird geschrieben, skaliert oder neu kodiert.
+- Unbekannte Formate, fehlende Shards und defekte ArtworkDB führen zu einer
+  leeren Vorschau statt zu einer geratenen Ersatzgrafik. Abbruch schlägt
+  weiterhin durch.
+- `LibraryTrack` führt dafür die optionale `artwork_id`; das Fenster lädt das
+  Bild erst bei der Auswahl und merkt sich das letzte Paar aus Gerät und
+  Bild-ID, damit Blättern in der Liste nicht erneut die Datenbank liest.
+
+Abgesichert durch `artwork-preview-decoding` (Rundlauf über
+`encode_ithmb_pixels`, RGB565-Toleranz, unbekannte ID, fehlende und defekte
+ArtworkDB) und `qt-viewer-state-and-models`.
+
+### Gerätemodelle und Cover-Formate: 4. November 2026
+
+`inspect_device` bestimmt jetzt auch das Gerätemodell:
+
+- `canonical_model_number` normalisiert die SysInfo-`ModelNumStr` wie die
+  Referenz: `xA623` → `MA623`, `P9804` → `M9804`, sonst Großbuchstaben und
+  höchstens fünf Zeichen. Unbekannte Formen werden nicht geraten.
+- `device_model` sucht exakt, dann mit ersetztem `M`, dann über die ersten vier
+  Zeichen in Tabellenreihenfolge. `DeviceInfo::model` bleibt leer, wenn nichts
+  passt.
+- `device_cover_art_formats(family, generation)` liefert die
+  Cover-Format-IDs einer Generation; eine Family-Abfrage ohne Generation
+  antwortet nur, wenn alle Generationen dieselben Formate haben.
+
+Die Tabellen (210 Modellzeilen, 24 Fähigkeitseinträge, 46 Format-IDs) sind aus
+den beibehaltenen Python-Modulen **generiert**:
+`scripts/generate_cpp_device_table.py` schreibt
+`cpp/src/generated_device_models.hpp`. Die Reihenfolge der Modelltabelle bleibt
+bewusst erhalten, weil der Präfix-Rückfall den ersten Treffer nimmt.
+
+`read_device_model` liest ausschließlich `iPod_Control/Device/SysInfo` und
+liefert die Modellzeile; die Desktop-Oberfläche nutzt das für den Fenstertitel
+und cached das Ergebnis je Geräteordner, ohne die Datenbank erneut zu öffnen.
+
+Abgesichert durch `device-model-and-artwork-formats`, `device_models_parity.py`
+(alle 210 Modelle, sechs Sonderformen, alle 24 Generationen, Family-Abfragen
+gegen `capabilities`) und `device-lock-commit-and-rollback` (SysInfo-Modell,
+fehlende Datei). USB-/VPD-Erkennung, Auswerfen und die übrigen Fähigkeitsfelder
+bleiben offen.
+
+### Cover Art schreiben (Entwurf): 4. November 2026
+
+`prepare_cover_art` erzeugt aus fertig dekodierten RGB-Frames einen
+Schreibentwurf, den `commit_transfer` anschließend sicher auf das Gerät bringt:
+
+- Jeder Zielrahmen muss exakt die sichtbare Größe seines ithmb-Formats haben.
+  Skalieren und JPEG/PNG-Dekodieren bleiben Aufgabe des Bildladers (Qt), damit
+  der Kern keine geratene Resampling-Qualität erfindet.
+- Unbekannte Formate, Formate ohne nativen Codec, doppelte Ziele und falsche
+  Rahmengrößen werden abgelehnt.
+- Neue Cover landen in **neuen** Shard-Dateien; vorhandene Shards sind geschützt
+  und behalten Dateiname und Offset, damit bestehende Verweise gültig bleiben.
+- Die ArtworkDB wird aus dem vorhandenen Katalog neu gebaut: bestehende Bilder,
+  Dateiformate und unbekannte Kopfbytes bleiben erhalten, die neue MHII bekommt
+  die nächste freie Bild-ID und die persistente Track-ID.
+
+Der Verweis vom Titel auf sein Cover steht ebenfalls: `NewMediaTrack` führt
+`artwork_id`/`artwork_size`, und der Author schreibt `artwork_count`,
+`artwork_size`, `has_artwork` und `artwork_id_ref` — nur wenn eine Bild-ID
+gesetzt ist und der MHIT-Kopf lang genug ist (0x2d/0x4f). Ein 0x19-Kopf wird
+abgelehnt, statt den Verweis stillschweigend zu verlieren.
+
+Damit ist die Runde geschlossen: `TransferEntry` trägt das eingebettete Bild
+(beim Planen aus den Tags gelesen), der Desktop-Adapter `make_cover_targets`
+dekodiert es einmal und skaliert es auf die exakten Maße der Geräteformate,
+`next_artwork_image_id` vergibt die Bild-ID vor dem Authoring, und
+`commit_transfer` schreibt Medien → Shards → ArtworkDB → iTunesDB in einem
+atomaren Lauf. Ist das Gerätemodell unbekannt oder das Bild unlesbar, wird ohne
+Cover übertragen und der Status nennt den Grund.
+
+Abgesichert durch `cover-art-authoring-draft` (Kodierung, Shard-Schutz,
+ID-Vergabe, Katalog-Zusammenführung, Ablehnungen),
+`music-podcast-and-audiobook-authoring` (Artwork-Felder, Ablehnung bei kurzem
+Kopf) und `transfer-controller-end-to-end` (BMP-Cover über den ganzen Weg bis
+zum `artwork_id_ref` in der signierten Datenbank).
+
+### PC-Index schreiben und Ordner importieren: 4. November 2026
+
+Bisher konnte die Anwendung den PC-Mediathekindex nur **lesen**. Jetzt gibt es
+den ersten Schreiber:
+
+- `import_media_folder` scannt einen Ordner (optional rekursiv), prüft jede
+  MP3/M4A/M4B über `probe_media_file`, liest die Tags und schreibt je Titel eine
+  Zeile plus **eine** Snapshot-Zeile — alles in einer Transaktion. Abbruch oder
+  ein Fehler rollt den gesamten Import zurück.
+- Schema und Schlüssel sind **kompatibel** zum beibehaltenen Python-`MediaIndex`:
+  gleiche Tabellen (`tracks`, `snapshots`, inklusive `last_played`/`unchecked`),
+  gleicher Zeilen-Schlüssel (`normcase(absolute)`), gleicher Cache-Stempel
+  (`v1:<mtime>:<size>`) und derselbe Sammlungsschlüssel
+  (SHA-256 über `json.dumps(settings, sort_keys=True)`). Der Schlüssel nutzt
+  bewusst den **rohen** Ordnerstring; nur der Dedupe-Schlüssel wird normcast.
+- Die Metadaten-Zeile entspricht `PCTrack.asdict()`: Titel/Künstler/Album,
+  Track-/Disc-Paare, Dauer, Bitrate, Abtastrate, VBR, Bewertung (POPM 0–255 →
+  0–100), `art_hash` (MD5 der Cover-Bytes), Podcast-/Hörbuch-Kennung, Kapitel
+  (`{"startpos", "title"}`) und Untertitel. Unbekanntes bleibt `null`, nichts
+  wird geraten.
+- Grenzen: nur Audio (kein Video, keine Fotos, keine Playlists), und bereits
+  vorhandene Zeilen werden aktualisiert, nie gelöscht.
+- **Datei → Ordner importieren…** startet denselben Dienst im Hintergrund
+  (der Worker fasst keine Widgets an), zeigt den Fortschritt in der
+  Statusleiste, bricht mit `Esc` ab und öffnet danach die neue Sammlung. Der
+  Zielordner folgt derselben Regel wie beim Öffnen: `PODSYNC_NATIVE_DATA_DIR`
+  oder `~/iOpenPod/library`.
+
+Abgesichert durch `host-folder-import` (Scan, Kategorien, Upsert,
+Abbruch ohne Seiteneffekt) und `host_import_parity.py`: Der C++-Import schreibt
+einen Index, den Python mit `MediaIndex.restore()` findet, dessen Sammlungs-
+schlüssel dem von `configuration_key()` entspricht und dessen Zeilen sich
+verlustfrei als `PCTrack` laden lassen.
+
+### Podcast-Feeds lesen: 4. November 2026
+
+`parse_podcast_feed` liest RSS 2.0 und Atom direkt, ohne Netzwerk und ohne
+externe Bibliothek:
+
+- **Feed**: Titel (Standard „Unknown Podcast"), Autor (`author`, sonst
+  `itunes:author`), Beschreibung (`content:encoded` → `summary` →
+  `description` → `subtitle`), Sprache, erste `itunes:category` und das
+  Cover (`image`/`url`, sonst `itunes:image`). Cover-URLs werden wie in der
+  Referenz normalisiert: eine reine Endungs-Query (`.jpg`, `.png`, …) wandert in
+  den Pfad, sofern er die Endung nicht schon trägt.
+- **Episoden**: nur Einträge mit Audio-Enclosure (`enclosure` oder
+  Atom-`link rel="enclosure"` mit `audio`-Typ oder Audio-Endung) werden
+  übernommen; andere Einträge (reine Shownotes) fallen weg. Übernommen werden
+  GUID (sonst die Audio-URL), Titel (Standard „Untitled Episode"), Beschreibung,
+  Enclosure-URL und -Größe, `itunes:duration` (Sekunden, `MM:SS`, `H:MM:SS`),
+  `itunes:episode`/`itunes:season` sowie das Datum aus `pubDate`/`published`/
+  `updated` als Unix-Sekunden (RFC 2822 mit `GMT`/`UTC` und ISO 8601).
+- **Bewusste Grenze**: Beschreibungen werden zu Text reduziert; HTML-Markup aus
+  Feeds wird nicht durchgereicht, weil der Geräteschreiber Text erwartet.
+
+Abgesichert durch `podcast-feed-parsing` (Durations-, Cover- und
+Enclosure-Regeln, RSS und Atom, Nicht-Audio wird verworfen) und
+`podcast_feed_parity.py`: derselbe XML-Text wird von **feedparser** samt den
+beibehaltenen Helfern (`_parse_episode`, `_rss_description`, `_get_artwork_url`,
+`_get_itunes_category`, `normalize_artwork_url`) gelesen; Titel, Autor,
+Beschreibung, Cover, Kategorie, Sprache und jede Episode müssen übereinstimmen.
+
+### Podcast-Abos auf dem Gerät: 4. November 2026
+
+Abos liegen wie in der Referenz **auf dem iPod**, nicht auf dem PC:
+`iPod_Control/iOpenPodPodcasts/subscriptions.json` mit
+`{"version": 1, "feeds": [...]}`.
+
+- `load_subscriptions` liefert bei fehlender Datei eine leere Liste und
+  **verweigert** eine beschädigte Datei, statt sie zu überschreiben.
+- `save_subscriptions` schreibt über eine temporäre Datei und benennt sie um
+  (mit Rückfall, weil manche Dateisysteme ein vorhandenes Ziel nicht ersetzen).
+- Gespeichert wird nur der Zustand, den der Feed nicht wiederherstellen kann:
+  Episoden mit Status `downloaded`/`downloading`/`on_ipod`, bekannter
+  Abspielhistorie oder manueller Gehört-Markierung. Alle anderen kommen beim
+  nächsten Aktualisieren aus dem Feed. Beschreibung, Dateigröße und
+  Episode-/Staffelnummern werden bewusst nicht dupliziert.
+- `upsert_feed`/`remove_feed` arbeiten über die Feed-URL;
+  `merge_fetched_feed` erhält den lokalen Zustand je GUID, behält aus dem Feed
+  verschwundene Episoden, solange sie lokalen Zustand tragen, und übernimmt nur
+  **nicht-leere** Metadaten des frisch geladenen Feeds.
+
+Abgesichert durch `podcast-subscriptions` (Rundlauf, gespeicherte Teilmenge,
+Upsert/Entfernen, Merge-Regeln, kaputte Datei bleibt unverändert) und
+`podcast_store_parity.py` in **beide Richtungen**: Python schreibt das Dokument,
+der native Leser liefert dieselben Felder; das native Dokument lädt über
+`PodcastFeed.from_dict` und `to_dict()` erzeugt exakt dasselbe Dokument zurück.
+
+### Podcast-Aktualisierung über das Netz: 4. November 2026
+
+`fetch_feed` holt den Feed und aktualisiert das Abo; Vorbild ist
+`feed_parser._fetch_feed_bytes`/`fetch_feed`.
+
+- Der Abruf schickt `User-Agent: iOpenPod (Podcast Manager)`, einen
+  RSS/Atom-`Accept` und **`Accept-Encoding: identity`**, folgt sicheren
+  Weiterleitungen (maximal 10) und bricht nach 20 s ab.
+- Gelesen werden die **Rohbytes**, nicht die von der Bibliothek bereits
+  entpackten: viele Podcast-CDNs behaupten `gzip` und liefern klares XML.
+  `decode_feed_bytes` entpackt daher selbst — gzip (auch mehrere
+  aneinandergehängte Member) und deflate (zlib-Header) — und gibt bei
+  ungültigen oder irreführenden Headern die Rohbytes zurück.
+- Abgelehnt wird nur, was gar nicht parst **und** keine Episode liefert
+  (die Referenzregel `bozo and not entries`). Ein leerer Body ist kein Fehler,
+  ein Feed ohne Einträge ebenfalls nicht; beim Erstabruf ohne Titel steht der
+  Platzhalter `Unknown Podcast`.
+- `podcast-feed-retrieval` prüft Decoder, Ablehnungsregeln und den Merge beim
+  Aktualisieren (Status, Downloadpfad, Track-ID und Abspielhistorie bleiben,
+  aus dem Feed verschwundene Episoden mit lokalem Zustand ebenfalls,
+  Slot-/Füll-/Lösch-Einstellungen überleben den Refresh).
+  `podcast_fetch_parity.py` vergleicht zusätzlich gegen die Referenz: 12
+  Decoder-Fälle, 5 Ablehnungsfälle und 10 HTTP-Fälle gegen einen lokalen
+  Server, der genau die Fehlvarianten ausliefert (gzip angekündigt, Klartext
+  gesendet; leere Antwort; 404; Weiterleitung; abgeschnittenes XML).
+
+Zwei bewusste Abweichungen, beide nur Sicherheitsnetze: Antworten über 64 MiB
+werden abgebrochen (upstream unbegrenzt), und der Zeitablauf gilt als
+Transfer-Timeout statt als Verbindungs-/Lese-Timeout.
+
+Damit der Abruf auch im ausgelieferten Programm geprüft werden kann, kennt
+`DeinTunes.exe` die Diagnose `--fetch-feed <url>`: sie holt den Feed und gibt
+eine JSON-Zusammenfassung aus, ohne ein Fenster zu öffnen. Die
+Deployment-Prüfung (`check_cpp_desktop_runtime.py`) startet dafür einen lokalen
+Server, ruft den Feed aus dem installierten `app`-Ordner mit einem auf
+`System32` reduzierten `PATH` ab und prüft zusätzlich, dass ein TLS-Backend
+(`qschannelbackend.dll`) mitgeliefert wird — Podcast-Feeds sind im Regelfall
+HTTPS, deshalb wird `Qt6Network` samt TLS-Plugins jetzt mit deployt.
+
+### Podcast-Folgen herunterladen: 4. November 2026
+
+`download_local_episode` lädt eine Folge auf den PC und setzt abgebrochene
+Übertragungen fort; Vorbild ist `resumable_download.py` samt `_safe_filename`
+und `_ext_from_content_type` aus `downloader.py`.
+
+- Zwischendateien liegen neben dem Ziel:
+  `.podsync-<id>.part` und `.podsync-<id>.json` mit dem Prüfwert der
+  Repräsentation. Die ID ist `sha256(guid + "\n" + audio_url)` auf 32 Zeichen,
+  damit zwei Folgen sich nie dieselbe Zwischendatei teilen. Verknüpfungen an
+  diesen Pfaden werden abgelehnt.
+- Fortgesetzt wird **nur** bei derselben Repräsentation: `Range` zusammen mit
+  `If-Range`, und ein `206` muss exakt den angeforderten Bereich und
+  `Content-Range` passend zur Gesamtgröße liefern. Ändert sich ETag bzw.
+  Last-Modified oder antwortet der Server mit `416`, wird genau einmal ohne
+  Bereich neu geladen — zwei Versionen einer Folge werden nie aneinandergehängt.
+- Der Prüfwert wird **vor** dem Schreiben der Nutzdaten veröffentlicht und die
+  Datei dabei zuerst gekürzt, damit niemals alte Bytes mit einem neuen ETag
+  zusammenstehen. Nach dem Flush wird die Datei synchronisiert und umbenannt,
+  die Zwischendatei verschwindet zuletzt mit dem Manifest.
+- Abgelehnt werden komprimierte Antworten (`Content-Encoding` ≠ `identity`,
+  sonst wären Bereiche nicht sicher), Serverfehler und unvollständige
+  Übertragungen; ein Abbruch lässt `.part` und Manifest stehen, damit der
+  nächste Lauf fortsetzen kann.
+- Ist die Zieldatei schon vorhanden und nicht leer, wird sie ohne erneute
+  Übertragung übernommen; eine leere Datei wird neu gefüllt.
+- Dateiname: GUID auf Wortzeichen reduziert (Unicode wie in Python), Endung aus
+  der URL, sonst aus dem `Content-Type`; sehr lange GUIDs werden gehasht.
+  Abweichend von der Referenz nur in den Meldungen für Serverfehler (dort
+  `Unerwartete Downloadantwort: 404` statt des `requests`-Textes) und bei
+  Zeitüberschreitungen.
+
+`podcast-episode-downloads` prüft Namen, Fortsetzen (exakter `Range`-Kopf),
+geänderte Repräsentation, `416`, alle Ablehnungen und den Abbruch gegen einen
+lokalen Server, der diese Fälle gezielt auslöst. `podcast_download_parity.py`
+vergleicht 24 Namensfälle mit `_safe_filename`/`_ext_from_content_type` und 9
+Übertragungsfälle mit der Referenz — inklusive **verschränktem** Ablauf: eine
+vom C++-Client abgebrochene Übertragung wird von Python aus dessen `.part` und
+Manifest fertiggestellt, es gibt also keine privaten Zwischenformate.
+
+### Podcast-Katalog im Fenster: 4. November 2026
+
+Das Fenster hat ein Podcast-Bereich (`Podcast-Abos`) als andockbares Fenster
+plus ein Menü `Podcasts`. Beides erscheint, sobald eine **Gerätedatenbank**
+geöffnet ist; bei einem PC-Index bleibt es aus, weil Abos auf dem iPod liegen.
+
+- Die Liste zeigt Sendung, Autor, Folgenzahl und die gespeicherten
+  Ablage-Einstellungen; darunter die Folgen mit Datum, Dauer und Status
+  (`nicht geladen`, `wird geladen`, `geladen`, `auf dem iPod`).
+- `Abo hinzufügen…` fragt die Feed-Adresse ab, lädt den Feed, verschmilzt ihn
+  mit einem schon gespeicherten Abo gleicher Adresse und schreibt die Datei auf
+  das Gerät. `Aktualisieren` macht dasselbe für das gewählte Abo,
+  `Folge herunterladen…` lädt in den Podcast-Ordner (`PODSYNC_NATIVE_DATA_DIR/data/podcasts`
+  bzw. `~/iOpenPod/podcasts`) und speichert Pfad, Größe und Status,
+  `Abo entfernen` löscht den Eintrag auf dem Gerät und lässt geladene Folgen
+  liegen.
+- Netz- und Dateiarbeit laufen in einem Worker-Thread
+  (`PodcastCatalog`), das Fenster pollt nur Fortschritt und Ergebnis —
+  inklusive Prozentanzeige beim Download, Abbruch über `Esc` und einer
+  Fehlermeldung statt einer stillen Ausnahme. Eine beschädigte
+  `subscriptions.json` wird gemeldet und **nicht** überschrieben.
+- `podcast-catalog-end-to-end` prüft gegen einen lokalen Server und einen echten
+  Geräteordner: Abonnieren, Aktualisieren, Herunterladen (Bytes verglichen),
+  Entfernen, gespeicherte Teilmenge und die Ablehnung einer kaputten Datei.
+  `qt-viewer-state-and-models` prüft zusätzlich, dass der Bereich ohne Gerät
+  leer und untätig bleibt und sich bei einem Gerät mit gespeicherten Abos
+  füllt (Sendungen, Folgen, Status, Datei unverändert).
+
+Offen: die geladenen Folgen in den Geräteschreibpfad einreihen (die Bausteine
+`plan_transfer`/`commit_transfer` samt Kapiteln und Cover stehen bereit) und
+die Ablage-Einstellungen im Fenster bearbeiten.
 
 ## Lizenz
 

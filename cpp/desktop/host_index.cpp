@@ -169,7 +169,7 @@ std::shared_ptr<const LibrarySnapshot> read_host_index(const std::filesystem::pa
         bool valid_date = false; const auto added = query.value(3).toDouble(&valid_date);
         if (!valid_date) fail("Invalid PC track date");
         LibraryTrack row{static_cast<std::uint32_t>(id), {}, number(metadata, "duration_ms"), mac_date(added), {}, {},
-            text(metadata, "title"), text(metadata, "artist"), text(metadata, "album"), text(metadata, "genre"), category(metadata), local_path};
+            text(metadata, "title"), text(metadata, "artist"), text(metadata, "album"), text(metadata, "genre"), category(metadata), {}, local_path};
         if (const auto released = number(metadata, "date_released")) row.date_released_mac = mac_date(static_cast<double>(*released));
         LibrarySearchKeys keys;
         const std::optional<std::string>* fields[]{&row.title, &row.artist, &row.album, &row.genre};

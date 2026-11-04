@@ -25,6 +25,19 @@ enthält aber noch keine PC-Mediathekverwaltung. Eine
 eingelesene iPod-Datenbank oder deren Sicherung ist eine Geräteansicht und wird
 nicht als lokale PC-Mediathek ausgegeben. Es gibt keine Schreib-/Löschaktionen.
 
+Für Geräteansichten zeigt das Fenster das Cover des ausgewählten Titels: die
+MHII-Verknüpfung des Datensatzes wird über `read_artwork_preview` in der
+`iPod_Control/Artwork/ArtworkDB` aufgelöst, der Rahmen aus der `.ithmb`-Datei
+gelesen und über den nativen Rastercodec dekodiert. Fehlende Bilder, unbekannte
+Formate und defekte Datenbanken blenden die Vorschau aus, statt eine
+Ersatzgrafik zu erfinden. Das Bild wird erst bei der Auswahl geladen und für das
+zuletzt gewählte Paar aus Gerät und Bild-ID zwischengespeichert.
+
+Gehört die geöffnete Datenbank zu einem Geräteordner (`iPod_Control/iTunes`),
+ergänzt der Fenstertitel das aus `SysInfo` erkannte Modell um Familie und
+Generation. Die Auflösung liest nur die kleine `SysInfo`-Datei und wird je
+Geräteordner zwischengespeichert; ein unbekanntes Modell bleibt ohne Zusatz.
+
 ## 1. Startbares lesendes Qt/C++-Fenster — umgesetzt
 
 - Qt 6.11.3 mit zugehörigem MinGW 13.1.0 privat und prüfsummengeprüft eingerichtet.
@@ -80,6 +93,54 @@ Abnahme: Nach Format- und Fehlerfalltests auf realer Hardware prüfen. Standard
 bleibt manuelle Verwaltung. Gehörte Folgen werden dadurch weder auf dem PC noch
 auf dem iPod automatisch entfernt.
 
+### Stand 4. November 2026
+
+`prepare_media_batch_addition` erzeugt Musik-, Podcast- und Hörbuchdatensätze
+(MP3/M4A/M4B) mit passenden Flags, MHOD-Texten, Gruppen in Datensatz 3 und den
+Gerätekategorien Musik/Hörbücher. Vollständige MHIT-Bytes werden für die
+Datenbankversionen 0x19/0x2d/0x4f gegen den Python-Writer geprüft
+(`media_addition_parity.py`, 21 Fälle). Damit steht der Metadaten- und
+Kategorie-Teil des manuellen Übertragungswegs.
+
+**Umgesetzt am 4. November 2026:** Medienprüfung, Platzbudget und Dateistaging.
+`probe_media_file` liest MP3- und MP4-Audiodateien direkt (kein externes
+Werkzeug), `plan_transfer` vergibt kollisionsfreie Gerätepfade und prüft den
+freien Speicher, `stage_transfer` kopiert größenverifiziert und räumt bei
+Fehlern oder Abbruch vollständig auf. Die CTest-Suite
+`media-probe-space-and-staging` deckt echte Dateien und alle Ablehnungspfade ab.
+
+**Umgesetzt am 4. November 2026:** geschützter Schreibvorgang und Oberfläche.
+`commit_transfer` prüft Gerät und Anfrage, setzt eine exklusive Sperre, signiert
+HASH58-Geräte (nach Kompression), schreibt die Nutzdateien, sichert die alte
+Datenbank und ersetzt sie atomar; jeder Fehler und jeder Abbruch setzt zurück.
+Im C++-Fenster lassen sich MP3/M4A/M4B auf Musik, Podcasts oder Hörbücher
+ziehen; eine Bestätigung mit Größe und Ziel steht davor, der Fortschritt läuft
+in der Statusleiste, `Esc` bricht ab. Trägt eine Datei ein Cover und ist das
+Gerätemodell bekannt, wird es auf die Formate dieses Modells skaliert, als
+eigene Shards plus ArtworkDB geschrieben und im Titel über `artwork_id_ref`
+verknüpft; der Status nennt „mit Cover" oder den Grund, warum es entfiel. Kapitel,
+die die Datei selbst mitbringt (ID3 `CHAP`, MP4 `chpl`), wandern als MHOD 17 in
+die Metadatenliste. Die Suiten
+`device-lock-commit-and-rollback` und `transfer-controller-end-to-end` decken
+Sperre, Signatur, Sicherung, Rücksetzen und einen vollständigen Lauf ab.
+
+Damit ist der manuelle Übertragungsweg für **HASH58-Geräte** (iPod Classic,
+Video, Nano 3G/4G) vollständig. Offen bleiben:
+
+1. **Hardware-Abnahme** — echter iPod, echtes Dateisystem, echtes Ein-/Auswerfen
+   und Sichtprüfung der neuen Titel. Automatische Tests ersetzen das nicht.
+2. **HASH72/HASHAB** — Nano 5G/6G/7G und Shuffle brauchen die USB-Geräte-UUID
+   beziehungsweise den HASHAB-Schlüssel; der Schreibweg weist sie derzeit
+   ausdrücklich ab.
+3. **Weitere Funktionen** — Cover-Vorschau, Kapitel-Metadaten und das Schreiben
+   neuer Cover (Bilddatei → Geräteformate → neue Shards plus ArtworkDB, im Titel
+   über `artwork_id_ref` verknüpft) sind vorhanden. Offen bleiben Video,
+   Wiedergabe, Podcast-Abos und lokale Playlistverwaltung als eigene
+   Arbeitspakete sowie ein Bilddatei-Decoder für JPEG/PNG-Eingaben (der Entwurf
+   erwartet bereits dekodierte RGB-Frames).
+
+Die Zahl grüner Formatprüfungen bleibt kein Fertigstellungsgrad der Anwendung.
+
 ## 3. Vollständiger Ersatz
 
 Weitere Gerätewege wie SQLite-Datenbanken, HASHAB und Shuffle-Formate benötigen
@@ -92,8 +153,21 @@ Die Zahl grüner Formatprüfungen ist kein Fertigstellungsgrad der Anwendung.
 Der vollständige, hardwaregeprüfte Ersatz bleibt ein mehrwöchiger
 Entwicklungsumfang. Ein belastbarer Termin erfordert zunächst einen
 durchgängigen Geräteworkflow und dessen Fehlerfalltests. Das sichtbare
-Desktopfenster und lesende PC-Indexanbindung sind vorhanden; die nächsten
-UI-Schritte sind native Datei-/Ordnerimporte, der Podcastkatalog und seine
-Aktualisierungs-/Downloaddienste. Lokale Playlistdefinitionen und Wiedergabe
+Desktopfenster und lesende PC-Indexanbindung sind vorhanden. Der native
+Ordnerimport ist umgesetzt: `import_media_folder` schreibt den PC-Index
+Python-kompatibel (Sammlungsschlüssel und `PCTrack`-Zeilen), und
+**Datei → Ordner importieren…** führt ihn im Hintergrund aus, meldet den
+Fortschritt, bricht mit `Esc` ab und öffnet die neue Sammlung. Offen sind
+Video/Fotos/Playlists im Import sowie Löschungen. Danach folgen der
+Podcastkatalog und seine Aktualisierungs-/Downloaddienste. Feed-Leser
+(`parse_podcast_feed`, RSS/Atom, gegen feedparser geprüft) und Abo-Speicher
+(`subscriptions.json` auf dem Gerät, beidseitig gegen `PodcastFeed` geprüft)
+sowie der Netzabruf mit eigener Content-Encoding-Behandlung (`fetch_feed`)
+und der fortsetzbare Folgen-Download (`download_local_episode`, inklusive
+verschränktem Fortsetzen mit der Referenz) sowie der Podcast-Bereich im Fenster
+(`PodcastCatalog`: abonnieren, aktualisieren, herunterladen, entfernen) stehen
+bereits; offen ist das Einreihen der geladenen Folgen in den Geräteschreibpfad
+und das Bearbeiten der Ablage-Einstellungen im Fenster.
+Lokale Playlistdefinitionen und Wiedergabe
 werden gesondert angebunden. Der sichere manuelle Geräteworkflow
 bleibt parallel dazu der nächste große Kernmeilenstein.

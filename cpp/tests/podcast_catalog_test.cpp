@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MIT
+// End-to-end check of the podcast catalogue: subscribe, refresh, download,
+// remove — against a local server and a real device folder.
+#include "podcast_catalog.hpp"
+#include "podcast_store.hpp"
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QHostAddress>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QThread>
+#include <QUuid>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+namespace {
+
+using namespace deintunes::desktop::qt;
+namespace fs = std::filesystem;
+
+void require(bool condition, const std::string& message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+std::string read_all(const fs::path& file) {
+    std::ifstream input(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+}
+
+std::string payload_of(std::size_t size) {
+    std::string bytes(size, '\0');
+    for (std::size_t index = 0; index < size; ++index) bytes[index] = static_cast<char>('a' + index % 26);
+    return bytes;
+}
+
+// Serves one feed and its episode files.
+class TestServer : public QTcpServer {
+public:
+    QByteArray feed, audio;
+    QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(serverPort()); }
+
+    TestServer() {
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (auto* socket = nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket] { serve(socket); });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+    }
+
+private:
+    void serve(QTcpSocket* socket) {
+        const auto request = socket->property("pending").toByteArray() + socket->readAll();
+        if (!request.contains("\r\n\r\n")) {
+            socket->setProperty("pending", request);
+            return;
+        }
+        const auto path = QString::fromUtf8(request).section(QStringLiteral(" "), 1, 1);
+        QByteArray body;
+        QByteArray type = "audio/mpeg";
+        int status = 200;
+        if (path == QLatin1String("/feed.xml")) {
+            body = feed;
+            type = "application/rss+xml";
+        } else if (path.startsWith(QLatin1String("/ep-"))) {
+            body = audio;
+        } else {
+            status = 404;
+            type = "text/plain";
+        }
+        QByteArray head = "HTTP/1.0 " + QByteArray::number(status) + (status == 200 ? " OK\r\n" : " Not Found\r\n");
+        head += "Content-Type: " + type + "\r\n";
+        head += "Etag: \"v1\"\r\nAccept-Ranges: bytes\r\n";
+        head += "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n";
+        socket->write(head);
+        socket->write(body);
+        socket->flush();
+        socket->disconnectFromHost();
+    }
+};
+
+std::optional<PodcastProgress> wait_for(PodcastCatalog& catalog, int timeout_ms = 30000) {
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < timeout_ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        if (auto finished = catalog.take_finished()) return finished;
+        QThread::msleep(2);
+    }
+    return std::nullopt;
+}
+
+void checks(const fs::path& base) {
+    const auto root = base / "ipod";
+    fs::create_directories(root / "iPod_Control");
+    const auto directory = base / "downloads";
+    const auto audio = payload_of(30000);
+
+    TestServer server;
+    require(server.listen(QHostAddress::LocalHost), "The test server could not listen");
+    server.audio = QByteArray(audio.data(), static_cast<int>(audio.size()));
+    const auto base_url = server.url();
+    server.feed = QStringLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n"
+        "<channel><title>Sendung</title><itunes:author>Redaktion</itunes:author><language>de</language>\n"
+        "<item><title>Folge 1</title><guid>ep-1</guid>"
+        "<pubDate>Mon, 05 Feb 2024 10:00:00 GMT</pubDate><itunes:duration>10:00</itunes:duration>\n"
+        "<enclosure url=\"%1/ep-1.mp3\" type=\"audio/mpeg\" length=\"30000\"/></item>\n"
+        "<item><title>Folge 2</title><guid>ep-2</guid>"
+        "<pubDate>Tue, 06 Feb 2024 10:00:00 GMT</pubDate>\n"
+        "<enclosure url=\"%1/ep-2.mp3\" type=\"audio/mpeg\" length=\"30000\"/></item>\n"
+        "</channel></rss>\n").arg(base_url).toUtf8();
+
+    PodcastCatalog catalog;
+    std::string error;
+    require(catalog.open(root, error), "Opening an empty device folder failed: " + error);
+    require(catalog.opened() && catalog.feeds().empty(), "An empty device must have no subscriptions");
+
+    // ── subscribe ────────────────────────────────────────────────────────
+    catalog.subscribe(base_url.toStdString() + "/feed.xml");
+    const auto subscribed = wait_for(catalog);
+    require(subscribed && subscribed->task == PodcastTask::done, "Subscribing did not finish");
+    auto feeds = catalog.feeds();
+    require(feeds.size() == 1, "The subscription was not stored");
+    require(feeds[0].title == "Sendung" && feeds[0].episodes.size() == 2, "The feed was not parsed");
+    require(feeds[0].episodes[0].guid == "ep-1" && feeds[0].episodes[1].guid == "ep-2",
+            "Episodes are missing or misordered");
+    require(feeds[0].last_refreshed > 1.7e9, "The refresh time was not stored");
+    const auto saved = load_subscriptions(root);
+    require(saved.size() == 1 && saved[0].feed_url == feeds[0].feed_url,
+            "The device file does not hold the feed");
+
+    // ── refresh keeps local state ────────────────────────────────────────
+    catalog.refresh(0);
+    const auto refreshed = wait_for(catalog);
+    require(refreshed && refreshed->task == PodcastTask::done, "Refreshing did not finish");
+    feeds = catalog.feeds();
+    require(feeds.size() == 1 && feeds[0].episodes.size() == 2, "Refreshing changed the episodes");
+
+    // ── download ─────────────────────────────────────────────────────────
+    catalog.download(0, 0, directory);
+    const auto downloaded = wait_for(catalog);
+    require(downloaded && downloaded->task == PodcastTask::done,
+            "Downloading did not finish: " + (downloaded ? downloaded->error : std::string("timeout")));
+    feeds = catalog.feeds();
+    const auto episode = feeds[0].episodes[0];
+    require(episode.status == std::string(podcast_status_downloaded), "The episode status was not stored");
+    require(!episode.downloaded_path.empty() && fs::exists(fs::path(episode.downloaded_path)),
+            "The downloaded file is missing");
+    require(read_all(fs::path(episode.downloaded_path)) == audio, "The downloaded bytes differ");
+    require(episode.size_bytes == audio.size(), "The stored size is wrong");
+    const auto stored = load_subscriptions(root);
+    require(stored.size() == 1 && stored[0].episodes.size() == 1,
+            "Only episodes with local state belong in the device file");
+    require(stored[0].episodes[0].downloaded_path == episode.downloaded_path,
+            "The stored path does not match the downloaded file");
+    require(stored[0].episodes[0].status == std::string(podcast_status_downloaded),
+            "The stored status does not match");
+
+    // ── remove ───────────────────────────────────────────────────────────
+    catalog.remove(0);
+    const auto removed = wait_for(catalog);
+    require(removed && removed->task == PodcastTask::done, "Removing did not finish");
+    require(catalog.feeds().empty(), "The subscription was not removed");
+    require(load_subscriptions(root).empty(), "The device file still holds the removed subscription");
+    require(fs::exists(fs::path(episode.downloaded_path)),
+            "Removing a subscription must keep downloaded episodes");
+
+    // ── a malformed device file is refused, not replaced ─────────────────
+    const auto store = podcast_subscriptions_path(root);
+    {
+        std::ofstream out(store, std::ios::binary | std::ios::trunc);
+        out << "not json";
+    }
+    PodcastCatalog refusing;
+    std::string refusal;
+    require(!refusing.open(root, refusal), "A malformed subscription file must be refused");
+    require(!refusal.empty() && read_all(store) == "not json", "The malformed file was touched");
+    require(refusing.load_error() == refusal, "The load error was not kept");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    QCoreApplication application(argc, argv);
+    try {
+        const auto base = fs::temp_directory_path() /
+                          ("deintunes-podcast-catalog-" + QUuid::createUuid().toString().toStdString());
+        fs::create_directories(base);
+        checks(base);
+        std::error_code ignored;
+        fs::remove_all(base, ignored);
+        std::cout << "Validated the podcast catalogue: subscribe, refresh, download, remove and refusal\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

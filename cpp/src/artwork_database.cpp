@@ -251,11 +251,17 @@ ArtworkCatalog artwork_catalog(const ArtworkDatabase& database, std::stop_token 
     }
     return result;
 }
-ArtworkDatabase make_artwork_database(const ArtworkCatalog& catalog, std::stop_token stop) {
+ArtworkDatabase make_artwork_database(const ArtworkCatalog& catalog, std::stop_token stop,
+                                      std::span<const std::uint8_t> reference_root_header) {
     if (catalog.images.size() > max_nodes || catalog.file_formats.size() > max_nodes)
         throw DatabaseError(DatabaseErrorCode::too_large, 0, "Artwork catalog budget exceeded");
     ArtworkDatabase result{fresh("mhfd", 132), {}};
     put(result.root.header, 16, 2); put(result.root.header, 28, catalog.next_image_id); put(result.root.header, 48, 2);
+    // Unknown root spans survive a replacement; 48..52 is always rewritten.
+    if (reference_root_header.size() >= 48)
+        std::copy_n(reference_root_header.begin() + 32, 16, result.root.header.begin() + 32);
+    if (reference_root_header.size() >= 68)
+        std::copy_n(reference_root_header.begin() + 60, 8, result.root.header.begin() + 60);
     ArtworkChunk images = fresh("mhli", 92), albums = fresh("mhla", 92), files = fresh("mhlf", 92);
     std::set<std::uint32_t> ids;
     Budget budget{7, 132 + 3 * 96 + 3 * 92, stop};

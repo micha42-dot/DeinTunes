@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: MIT
 #include "window.hpp"
 #include "host_index_fixture.hpp"
+#include "podcast_store.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include "deintunes/ipod/record_codec.hpp"
 #include <QAbstractItemModelTester>
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QDockWidget>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QLineEdit>
 #include <QLabel>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPushButton>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QThread>
@@ -26,6 +31,13 @@ using namespace deintunes::desktop::qt;
 namespace {
 using Bytes = std::vector<std::uint8_t>;
 void require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
+std::filesystem::path fs_path(const QString& value) {
+#ifdef _WIN32
+    return std::filesystem::path(value.toStdWString());
+#else
+    return std::filesystem::path(value.toUtf8().constData());
+#endif
+}
 void put(Bytes& bytes, std::size_t at, std::uint32_t value) { for (unsigned i = 0; i < 4; ++i) bytes.at(at + i) = static_cast<std::uint8_t>(value >> (i * 8)); }
 Bytes header(const char* magic, std::size_t size) { Bytes bytes(size); std::copy_n(magic, 4, bytes.begin()); put(bytes, 4, static_cast<std::uint32_t>(size)); return bytes; }
 Bytes database(std::size_t count) {
@@ -63,6 +75,10 @@ void checks() {
     Window window; window.show();
     auto table = window.findChild<QTableView*>("trackTable"); auto tree = window.findChild<QTreeView*>("sourceTree"); auto search = window.findChild<QLineEdit*>("librarySearch");
     require(table && tree && search && table->model()->rowCount() == 0, "Viewer fabricated initial rows");
+    // The cover pane exists but stays empty until a track with artwork is
+    // selected; a missing ArtworkDB must never invent a placeholder image.
+    auto cover = window.findChild<QLabel*>("coverPreview");
+    require(cover && cover->pixmap().isNull(), "Cover preview invented artwork");
     QAbstractItemModelTester trackTester(table->model(), QAbstractItemModelTester::FailureReportingMode::Fatal);
     QAbstractItemModelTester sourceTester(tree->model(), QAbstractItemModelTester::FailureReportingMode::Fatal);
     int heartbeats = 0; QTimer heartbeat; heartbeat.setInterval(1); QObject::connect(&heartbeat, &QTimer::timeout, [&] { ++heartbeats; }); heartbeat.start();
@@ -110,6 +126,86 @@ void checks() {
     window.setEnglish(false);
     require(pc_tree->model()->data(pc_tree->model()->index(0, 0)).toString() == "Auf diesem PC" && window.findChild<QLabel*>("viewTitle")->text() == "Musik", "PC language switch left labels or selection behind");
     require(window.findChild<QAction*>("language0")->isChecked(), "Language menu checkmark disagrees with active language");
+
+    // A folder import writes the PC index into a portable data directory and
+    // opens the resulting collection.
+    {
+        window.setEnglish(true);
+        const auto portable = temporary.path() + "/portable";
+        const auto library = portable + "/music";
+        require(QDir().mkpath(library), "Cannot create the import fixture folder");
+        QByteArray frames("\xff\xfb\x90\x00", 4);
+        frames.resize(417);
+        {
+            QFile out(QDir(library).filePath("Imported.mp3"));
+            require(out.open(QIODevice::WriteOnly), "Cannot create the import fixture");
+            for (int i = 0; i < 120; ++i) require(out.write(frames) == 417, "Import fixture write failed");
+        }
+        qputenv("PODSYNC_NATIVE_DATA_DIR", portable.toUtf8());
+        window.importFolder(library);
+        QElapsedTimer timer; timer.start();
+        while (window.importing() && timer.elapsed() < 20000) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(1);
+        }
+        require(!window.importing(), "Folder import did not finish");
+        settle(window);
+        require(window.lastError().isEmpty(), "Folder import reported an error");
+        require(table->model()->rowCount() == 1, "Imported track is missing");
+        require(window.trackModel()->track(0)->title && *window.trackModel()->track(0)->title == "Imported",
+            "Imported title was not derived from the file name");
+        require(window.windowTitle().contains("PC Library Index"), "Imported collection was not opened");
+        qunsetenv("PODSYNC_NATIVE_DATA_DIR");
+        QDir(portable).removeRecursively();
+    }
+    // The podcast pane exists but stays inert without a device folder: no
+    // invented subscriptions and no device action that could run.
+    auto dock = window.findChild<QDockWidget*>("podcastDock");
+    auto feed_table = window.findChild<QTableView*>("podcastFeeds");
+    auto episode_table = window.findChild<QTableView*>("podcastEpisodes");
+    auto subscribe = window.findChild<QPushButton*>("podcastSubscribe");
+    require(dock && feed_table && episode_table && subscribe, "Podcast pane is missing");
+    require(feed_table->model()->rowCount() == 0 && episode_table->model()->rowCount() == 0,
+            "Podcast pane fabricated subscriptions");
+    require(!subscribe->isEnabled(), "Subscribing must need an open device");
+    require(!dock->isVisible(), "The podcast pane must stay hidden without a device");
+    auto podcast_menu = window.menuBar()->findChild<QMenu*>("podcastMenu");
+    require(podcast_menu && podcast_menu->title().contains("Podcast"), "The podcast menu is missing");
+
+    // A device folder with stored subscriptions fills the pane from the device.
+    {
+        const auto device = temporary.path() + "/ipod";
+        QDir().mkpath(device + "/iPod_Control/Device");
+        QDir().mkpath(device + "/iPod_Control/iTunes");
+        { QFile info(device + "/iPod_Control/Device/SysInfo"); require(info.open(QIODevice::WriteOnly), "Cannot create SysInfo");
+          info.write("FirewireGuid: 0011223344556677\nModelNumStr: xA623\n"); }
+        { QFile out(device + "/iPod_Control/iTunes/iTunesDB"); require(out.open(QIODevice::WriteOnly), "Cannot create device database");
+          const auto bytes = database(2); require(out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == static_cast<qint64>(bytes.size()), "Device fixture write failed"); }
+        PodcastFeed feed;
+        feed.feed_url = "https://example.invalid/feed.xml";
+        feed.title = "Abgleich Sendung";
+        PodcastEpisode first, second;
+        first.guid = "ep-1"; first.title = "Folge 1"; first.audio_url = "https://example.invalid/ep-1.mp3";
+        first.status = std::string(podcast_status_downloaded); first.downloaded_path = "C:/cache/ep-1.mp3";
+        // Only episodes that carry local state reach the device file, so the
+        // second episode needs a listening history to be stored.
+        second.guid = "ep-2"; second.title = "Folge 2"; second.audio_url = "https://example.invalid/ep-2.mp3";
+        second.play_count = 3; second.last_played = 1700000500;
+        feed.episodes = {first, second};
+        save_subscriptions(fs_path(device), std::vector<PodcastFeed>{feed});
+        window.openDatabase(device + "/iPod_Control/iTunes/iTunesDB");
+        settle(window);
+        require(dock->isVisible(), "The podcast pane did not appear for a device with subscriptions");
+        require(feed_table->model()->rowCount() == 1, "The stored subscription is missing from the pane");
+        require(episode_table->model()->rowCount() == 2, "The stored episodes are missing from the pane");
+        // The window is in English here, so the stored state is shown as such.
+        require(episode_table->model()->index(0, 3).data().toString() == "downloaded",
+                "The episode status is not shown");
+        require(subscribe->isEnabled(), "Subscribing must be possible on an open device");
+        // The subscription file stays what it was: the pane only reads.
+        require(load_subscriptions(fs_path(device)).size() == 1, "The pane changed the stored subscriptions");
+        QDir(device).removeRecursively();
+    }
     window.close();
 }
 }

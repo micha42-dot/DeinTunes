@@ -64,6 +64,10 @@ std::shared_ptr<const LibrarySnapshot> project(std::vector<std::uint8_t> bytes, 
             number(*database, record.chunk, "date_added"), number(*database, record.chunk, "date_released"), number(*database, record.chunk, "media_type"),
             text(record, 1), text(record, 4), text(record, 3), text(record, 5), MediaCategory::unknown};
         row.category = category(row.media_type);
+        // Zero means "no artwork"; an ID outside 32 bits is not a valid MHII link.
+        if (const auto artwork = number(*database, record.chunk, "artwork_id_ref");
+            artwork && *artwork > 0 && *artwork <= 0xffffffffULL)
+            row.artwork_id = static_cast<std::uint32_t>(*artwork);
         LibrarySearchKeys keys;
         const std::optional<std::string>* fields[]{&row.title, &row.artist, &row.album, &row.genre};
         for (std::size_t i = 0; i < 4; ++i) {

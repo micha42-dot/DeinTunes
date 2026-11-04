@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: MIT
+// Reconciles subscriptions with the podcast tracks the device holds. Reference:
+// retained iOpenPod podcasts/podcast_sync.py (PodcastTrackMatcher).
+#include "podcast_sync.hpp"
+#include <QString>
+#include <algorithm>
+#include <filesystem>
+#include <map>
+#include <system_error>
+#include <utility>
+#include <variant>
+
+namespace deintunes::desktop::qt {
+namespace {
+
+using ipod::DatabaseContent;
+using ipod::MediaRecord;
+using ipod::RecordIndex;
+
+// MHOD types the matcher reads: Title, Album and Podcast Enclosure URL.
+constexpr std::uint32_t mhod_title = 1, mhod_album = 3, mhod_podcast_enclosure_url = 15;
+// MEDIA_TYPE_PODCAST: the matcher only indexes tracks that carry it.
+constexpr std::uint32_t media_type_podcast = 0x04;
+
+std::uint64_t number(const DatabaseContent& database, const RecordIndex& record, std::string_view name) {
+    const auto value = database.field(record, name);
+    if (!value) return 0;
+    if (const auto* unsigned_value = std::get_if<std::uint64_t>(&*value)) return *unsigned_value;
+    if (const auto* signed_value = std::get_if<std::int64_t>(&*value))
+        return *signed_value < 0 ? 0 : static_cast<std::uint64_t>(*signed_value);
+    if (const auto* real = std::get_if<float>(&*value))
+        return *real <= 0.0f ? 0 : static_cast<std::uint64_t>(*real);
+    return 0; // a range field carries no number
+}
+
+// Last definition wins, matching how a parsed track dict is filled.
+std::string text_of(const MediaRecord& record, std::uint32_t type) {
+    std::string result;
+    for (const auto& object : record.metadata)
+        if (object.type && *object.type == type && object.text) result = *object.text;
+    return result;
+}
+
+// Python lowercases with full Unicode semantics, so the device side does too.
+std::string lowered(const std::string& value) {
+    if (value.empty()) return {};
+    const auto text = QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+    return text.toLower().toUtf8().toStdString();
+}
+
+std::uint64_t track_play_count(const DevicePodcastTrack& track) {
+    return std::max<std::uint64_t>(track.play_count, track.recent_play_count);
+}
+
+// _update_episode_playback_from_track()
+bool update_playback_from_track(PodcastEpisode& episode, const DevicePodcastTrack& track) {
+    bool changed = false;
+    const bool not_listened = episode.listened_override && !*episode.listened_override;
+    if (track.recent_play_count > 0 && not_listened) {
+        episode.listened_override.reset();
+        changed = true;
+    }
+    if (episode.listened_override && !*episode.listened_override) return changed;
+
+    const auto play_count = track_play_count(track);
+    if (play_count > episode.play_count) {
+        episode.play_count = static_cast<std::uint32_t>(std::min<std::uint64_t>(play_count, 0xffffffffULL));
+        changed = true;
+    }
+    if (track.last_played > episode.last_played) {
+        episode.last_played = track.last_played;
+        changed = true;
+    }
+    return changed;
+}
+
+bool file_present(const std::string& path) {
+    if (path.empty()) return false;
+    std::error_code ignored;
+    return std::filesystem::exists(std::filesystem::path(path), ignored);
+}
+
+} // namespace
+
+std::vector<DevicePodcastTrack> read_device_podcast_tracks(const DatabaseContent& database,
+                                                          const ipod::DeviceTimeContext& time) {
+    std::vector<DevicePodcastTrack> tracks;
+    tracks.reserve(database.tracks.size());
+    for (const auto& row : database.tracks) {
+        DevicePodcastTrack track;
+        track.track_id = static_cast<std::uint32_t>(number(database, row.chunk, "track_id"));
+        track.media_type = static_cast<std::uint32_t>(number(database, row.chunk, "media_type"));
+        track.play_count = static_cast<std::uint32_t>(number(database, row.chunk, "play_count_1"));
+        // The database stores Mac seconds; the retained parser exposes Unix ones.
+        const auto played = static_cast<std::uint32_t>(number(database, row.chunk, "last_played"));
+        track.last_played = played == 0 ? 0 : time.mac_to_unix(played);
+        track.title = text_of(row, mhod_title);
+        track.album = text_of(row, mhod_album);
+        track.enclosure_url = text_of(row, mhod_podcast_enclosure_url);
+        tracks.push_back(std::move(track));
+    }
+    return tracks;
+}
+
+bool episode_was_listened(const PodcastEpisode& episode, const DevicePodcastTrack* track) {
+    if (episode.listened_override) return *episode.listened_override;
+    const auto on_device = track ? track_play_count(*track) : 0;
+    return episode.play_count > 0 || on_device > 0;
+}
+
+bool reconcile_feed(PodcastFeed& feed, const std::vector<DevicePodcastTrack>& tracks,
+                    const std::function<bool(const std::string&)>& file_exists) {
+    // The index is built once and keeps the last definition of a key, exactly
+    // like the reference constructor.
+    std::map<std::string, const DevicePodcastTrack*> by_enclosure;
+    std::map<std::pair<std::string, std::string>, const DevicePodcastTrack*> by_title_album;
+    for (const auto& track : tracks) {
+        if (!(track.media_type & media_type_podcast)) continue;
+        if (!track.enclosure_url.empty()) by_enclosure[track.enclosure_url] = &track;
+        if (!track.title.empty() && !track.album.empty())
+            by_title_album[{lowered(track.title), lowered(track.album)}] = &track;
+    }
+
+    const auto exists = file_exists ? file_exists : file_present;
+    const auto feed_title = lowered(feed.title);
+    bool changed = false;
+
+    for (auto& episode : feed.episodes) {
+        const DevicePodcastTrack* matched = nullptr;
+        if (!episode.audio_url.empty()) {
+            const auto found = by_enclosure.find(episode.audio_url);
+            if (found != by_enclosure.end()) matched = found->second;
+        }
+        // The album of a podcast track is the show title, so the fallback key
+        // pairs the episode title with the title of its feed.
+        if (!matched && !episode.title.empty() && !feed.title.empty()) {
+            const auto found = by_title_album.find({lowered(episode.title), feed_title});
+            if (found != by_title_album.end()) matched = found->second;
+        }
+
+        if (matched) {
+            if (update_playback_from_track(episode, *matched)) changed = true;
+            if (episode.ipod_db_track_id != matched->track_id ||
+                episode.status != podcast_status_on_ipod) {
+                episode.ipod_db_track_id = matched->track_id;
+                episode.status = std::string(podcast_status_on_ipod);
+                changed = true;
+            }
+            continue;
+        }
+
+        // No longer on the device: clear the stale link and derive the state
+        // from the local file, keeping a transfer that is currently running.
+        if (episode.ipod_db_track_id != 0) {
+            episode.ipod_db_track_id = 0;
+            changed = true;
+        }
+        if (episode.status == podcast_status_downloading) continue;
+
+        const bool has_local_file = !episode.downloaded_path.empty() && exists(episode.downloaded_path);
+        if (!has_local_file && !episode.downloaded_path.empty()) {
+            episode.downloaded_path.clear();
+            changed = true;
+        }
+        const auto next_status = has_local_file ? podcast_status_downloaded : podcast_status_not_downloaded;
+        if (episode.status != next_status) {
+            episode.status = std::string(next_status);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+} // namespace deintunes::desktop::qt

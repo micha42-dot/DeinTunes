@@ -21,6 +21,8 @@ PROGRAMS = (
     "database_rebuild_parity",
     "database_references_parity",
     "music_addition_parity",
+    "media_addition_parity",
+    "media_tags_parity",
     "library_index_parity",
     "smart_evaluation_parity",
     "smart_materialization_parity",
@@ -31,7 +33,15 @@ PROGRAMS = (
     "artwork_database_parity",
     "ithmb_codec_parity",
     "desktop_library_parity",
+    "artwork_shard_parity",
+    "device_models_parity",
 )
+# Programs that exercise a probe mode of a test binary instead of core-probe.
+# Keeping them here means `--build-dir` must contain those test executables.
+EXECUTABLES = {
+    "artwork_shard_parity": "artwork-addition-tests",
+    "device_models_parity": "device-models-tests",
+}
 
 
 def main():
@@ -43,14 +53,15 @@ def main():
     build = args.build_dir.resolve(strict=True)
     directory = build / "Release" if (build / "Release").is_dir() else build
     suffix = ".exe" if os.name == "nt" else ""
-    binaries = {name: (directory / (name + suffix)).resolve(strict=True) for name in ("core-probe", "deintunes-db-inspect")}
+    needed = {"core-probe", "deintunes-db-inspect"} | set(EXECUTABLES.values())
+    binaries = {name: (directory / (name + suffix)).resolve(strict=True) for name in sorted(needed)}
     fingerprints = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in binaries.items()}
     temporary = build / "reference-temp"
     temporary.mkdir(exist_ok=True)
     env = dict(os.environ, TEMP=str(temporary), TMP=str(temporary), TMPDIR=str(temporary), PYTHONUTF8="1")
 
     def run(name):
-        executable = binaries["deintunes-db-inspect" if name in PROGRAMS[:2] else "core-probe"]
+        executable = binaries[EXECUTABLES.get(name, "deintunes-db-inspect" if name in PROGRAMS[:2] else "core-probe")]
         try:
             process = subprocess.run([sys.executable, str(ROOT / "cpp/tests" / (name + ".py")), "--executable", str(executable)], capture_output=True, text=True, encoding="utf-8", env=env, timeout=240, cwd=ROOT, check=False)
             if process.returncode:

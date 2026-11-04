@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: MIT
+// Podcast subscriptions of the open device plus their episode transfers.
+// Network work runs on a worker thread; the GUI only reads snapshots and polls
+// the progress, so it never blocks on a slow feed or episode.
+#pragma once
+#include "podcast_feed.hpp"
+#include "podcast_sync.hpp"
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace deintunes::desktop::qt {
+
+enum class PodcastTask { idle, fetching, saving, downloading, done, failed, cancelled };
+
+struct PodcastProgress {
+    PodcastTask task = PodcastTask::idle;
+    int feed = -1, episode = -1;
+    std::int64_t received = 0, total = 0;
+    std::string message, error;
+    bool active() const noexcept {
+        return task == PodcastTask::fetching || task == PodcastTask::saving ||
+               task == PodcastTask::downloading;
+    }
+};
+
+class PodcastCatalog {
+public:
+    PodcastCatalog();
+    ~PodcastCatalog();
+    PodcastCatalog(const PodcastCatalog&) = delete;
+    PodcastCatalog& operator=(const PodcastCatalog&) = delete;
+
+    // Loads <root>/iPod_Control/iOpenPodPodcasts/subscriptions.json. A malformed
+    // file is reported and left untouched instead of being overwritten.
+    bool open(const std::filesystem::path& device_root, std::string& error);
+    void close();
+    bool opened() const;
+    std::filesystem::path root() const;
+    std::string load_error() const;
+    std::vector<PodcastFeed> feeds() const;
+    std::optional<PodcastFeed> feed(int index) const;
+
+    // Fetches the URL and stores it, or refreshes the entry with that URL.
+    void subscribe(const std::string& url);
+    void refresh(int index);
+    // Removes the subscription from the device; the downloaded episodes stay.
+    void remove(int index);
+    // Downloads one episode of a feed into `directory` and stores the new state.
+    void download(int feed_index, int episode_index, const std::filesystem::path& directory);
+
+    // Reconciles every stored feed with the podcast tracks the device holds and
+    // saves the result. Returns true when something changed. Local file
+    // existence is checked on disk, so this never invents a state.
+    bool reconcile(const std::vector<DevicePodcastTrack>& tracks);
+
+    void cancel();
+    PodcastProgress progress() const;
+    // Takes the finished result once; clears the terminal state.
+    std::optional<PodcastProgress> take_finished();
+
+private:
+    using Work = std::function<void(std::stop_token)>;
+    void launch(PodcastTask task, int feed, int episode, Work work);
+    void finish(PodcastTask task, std::string message, std::string error);
+    void publish(PodcastTask task);
+    std::vector<PodcastFeed> snapshot_feeds() const;
+    void store(std::vector<PodcastFeed> feeds);
+
+    mutable std::mutex mutex_;
+    std::filesystem::path root_;
+    bool opened_ = false;
+    std::string load_error_;
+    std::vector<PodcastFeed> feeds_;
+    PodcastProgress progress_, finished_;
+    bool has_finished_ = false;
+    std::thread worker_;
+    std::shared_ptr<std::stop_source> stop_ = std::make_shared<std::stop_source>();
+    std::atomic<bool> done_{false};
+};
+
+} // namespace deintunes::desktop::qt

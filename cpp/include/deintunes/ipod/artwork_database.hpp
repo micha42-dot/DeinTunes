@@ -49,5 +49,11 @@ ArtworkCatalog artwork_catalog(const ArtworkDatabase& database, std::stop_token 
 // The caller supplies real .ithmb locations and validates them before commit.
 // This creates a NEW database. Edit the owning snapshot to preserve existing
 // photo records, unknown metadata and extensions; a catalog is not a backup.
-ArtworkDatabase make_artwork_database(const ArtworkCatalog& catalog, std::stop_token stop = {});
+//
+// `reference_root_header` adopts the unknown root header spans [32,48) and
+// [60,68) from an existing ArtworkDB, exactly like the retained writer. A
+// header shorter than 48 bytes is ignored entirely; structural fields are
+// always recomputed.
+ArtworkDatabase make_artwork_database(const ArtworkCatalog& catalog, std::stop_token stop = {},
+                                      std::span<const std::uint8_t> reference_root_header = {});
 } // namespace deintunes::ipod

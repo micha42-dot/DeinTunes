@@ -9,6 +9,8 @@
 #include "deintunes/ipod/database_rebuild.hpp"
 #include "deintunes/ipod/database_references.hpp"
 #include "deintunes/ipod/music_addition.hpp"
+#include "deintunes/ipod/media_addition.hpp"
+#include "deintunes/ipod/media_transfer.hpp"
 #include "deintunes/ipod/database_compression.hpp"
 #include "deintunes/ipod/podcast_grouping.hpp"
 #include "deintunes/ipod/artwork_database.hpp"
@@ -501,6 +503,114 @@ void execute(std::istringstream& input) {
             const auto rebuilt = rebuild_master_library_indices(read_record(unhex(value)), tracks, {bool(flags & 1), bool(flags & 2)});
             std::cout << "{\"ok\":true,\"encoded\":"; hex(write_record(rebuilt)); std::cout << '}';
         }
+    } else if (command == "media-tags") {
+        const auto bytes = unhex(value);
+        const std::filesystem::path target(std::string(bytes.begin(), bytes.end()));
+        const auto tags = read_media_tags(target);
+        const auto emit = [](const char* name, const std::string& text, bool last = false) {
+            std::cout << '"' << name << "\":";
+            json_string(text);
+            if (!last) std::cout << ',';
+        };
+        std::cout << "{\"ok\":true,";
+        emit("title", tags.title);
+        emit("artist", tags.artist);
+        emit("album", tags.album);
+        emit("album_artist", tags.album_artist);
+        emit("genre", tags.genre);
+        emit("composer", tags.composer);
+        emit("comment", tags.comment);
+        emit("grouping", tags.grouping);
+        emit("category", tags.category);
+        emit("description", tags.description);
+        emit("subtitle", tags.subtitle);
+        emit("show_name", tags.show_name);
+        emit("episode_id", tags.episode_id);
+        emit("network_name", tags.network_name);
+        emit("keywords", tags.keywords);
+        emit("sort_show", tags.sort_show);
+        emit("show_locale", tags.show_locale);
+        emit("podcast_rss_url", tags.podcast_rss_url);
+        emit("cover_art_mime", tags.cover_art_mime);
+        std::cout << "\"cover_art_size\":" << tags.cover_art.size() << ",\"cover_art_hex\":";
+        // Hex only for small pictures; larger ones are compared by size alone.
+        if (tags.cover_art.size() <= 4096) hex(tags.cover_art);
+        else json_string("");
+        std::cout << ",\"has_rating\":" << (tags.has_rating ? "true" : "false")
+                  << ",\"rating\":" << static_cast<unsigned>(tags.rating)
+                  << ",\"rating_counter\":" << tags.rating_counter
+                  << ",\"tv_season\":" << tags.tv_season;
+        std::cout << ",\"chapters\":[";
+        for (std::size_t chapter = 0; chapter < tags.chapters.size(); ++chapter) {
+            if (chapter) std::cout << ',';
+            std::cout << "{\"start_ms\":" << tags.chapters[chapter].start_ms << ",\"title\":";
+            json_string(tags.chapters[chapter].title);
+            std::cout << '}';
+        }
+        std::cout << "],\"chapter_count\":" << tags.chapters.size();
+        std::cout << ",\"year\":" << tags.year << ",\"track_number\":" << tags.track_number
+                  << ",\"total_tracks\":" << tags.total_tracks << ",\"disc_number\":" << tags.disc_number
+                  << ",\"total_discs\":" << tags.total_discs
+                  << ",\"is_podcast\":" << (tags.is_podcast ? "true" : "false")
+                  << ",\"is_audiobook\":" << (tags.is_audiobook ? "true" : "false") << '}';
+    } else if (command == "media-batch") {
+        std::int64_t clock = 0; std::uint64_t seed = 0; std::size_t count = 0;
+        input >> clock >> seed;
+        const auto get_text = [&] {
+            std::string encoded; input >> encoded;
+            const auto bytes = unhex(encoded);
+            return std::string(bytes.begin(), bytes.end());
+        };
+        const auto playlist = get_text();
+        input >> count;
+        if (!input || count > 10001) throw std::invalid_argument("Invalid probe media batch count");
+        std::vector<NewMediaTrack> tracks(count);
+        for (auto& track : tracks) {
+            track.title = get_text(); track.device_location = get_text(); track.artist = get_text();
+            track.album = get_text(); track.album_artist = get_text(); track.genre = get_text();
+            unsigned kind = 0, vbr = 0;
+            input >> kind; track.kind = static_cast<MediaKind>(kind);
+            track.filetype = get_text(); track.filetype_description = get_text();
+            input >> track.size_bytes >> track.duration_ms >> track.bitrate_kbps >> track.sample_rate_hz
+                  >> track.year >> track.track_number >> track.total_tracks >> track.disc_number >> track.total_discs
+                  >> vbr >> track.bookmark_time_ms;
+            if (!input || vbr > 1 || track.bookmark_time_ms > track.duration_ms)
+                throw std::invalid_argument("Incomplete media batch request");
+            track.vbr = vbr != 0;
+            track.composer = get_text(); track.comment = get_text(); track.category = get_text();
+            track.description = get_text(); track.subtitle = get_text(); track.show_name = get_text();
+            track.episode_id = get_text(); track.network_name = get_text(); track.keywords = get_text();
+            track.sort_show = get_text(); track.show_locale = get_text(); track.grouping = get_text();
+            track.podcast_enclosure_url = get_text(); track.podcast_rss_url = get_text();
+        }
+        MediaAdditionOptions options(clock);
+        if (!playlist.empty()) options.new_playlist_title = playlist;
+        options.identity_source = [seed]() mutable { return seed++; };
+        const auto draft = prepare_media_batch_addition(read_database(unhex(value)), tracks, options);
+        std::cout << "{\"ok\":true,\"encoded\":";
+        hex(draft.database->bytes());
+        std::cout << ",\"tracks\":[";
+        for (std::size_t i = 0; i < draft.tracks.size(); ++i) {
+            if (i) std::cout << ',';
+            const auto& track = draft.tracks[i];
+            std::cout << "{\"track_id\":" << track.track_id << ",\"album_id\":" << track.album_id
+                      << ",\"artist_id\":" << track.artist_id << ",\"persistent_id\":";
+            number(track.track_persistent_id);
+            std::cout << ",\"kind\":" << static_cast<unsigned>(track.kind) << '}';
+        }
+        std::cout << "],\"playlist_id\":";
+        if (draft.playlist_id) number(*draft.playlist_id); else std::cout << "null";
+        std::cout << ",\"categories\":[";
+        for (std::size_t i = 0; i < draft.finalized_category_playlists.size(); ++i) {
+            if (i) std::cout << ','; number(draft.finalized_category_playlists[i]);
+        }
+        std::cout << "],\"podcast_playlists\":[";
+        for (std::size_t i = 0; i < draft.rebuilt_podcast_playlists.size(); ++i) {
+            if (i) std::cout << ','; number(draft.rebuilt_podcast_playlists[i]);
+        }
+        std::cout << "],\"added_groups\":" << draft.added_podcast_groups
+                  << ",\"removed_groups\":" << draft.removed_podcast_groups
+                  << ",\"consistent\":" << (draft.references.references_consistent() ? "true" : "false") << '}';
     } else if (command == "music-batch") {
         std::int64_t clock = 0; std::uint64_t seed = 0; std::size_t count = 0;
         input >> clock >> seed;

@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT
+#include "podcast_model.hpp"
+#include <QDateTime>
+#include <QStringList>
+#include <QTimeZone>
+#include <utility>
+
+namespace deintunes::desktop::qt {
+namespace {
+
+QString text_of(const std::string& value) {
+    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+}
+
+} // namespace
+
+QString podcast_status_label(const std::string& status, bool english) {
+    if (status == podcast_status_not_downloaded) return english ? QStringLiteral("not downloaded") : QStringLiteral("nicht geladen");
+    if (status == podcast_status_downloading) return english ? QStringLiteral("downloading") : QStringLiteral("wird geladen");
+    if (status == podcast_status_downloaded) return english ? QStringLiteral("downloaded") : QStringLiteral("geladen");
+    if (status == podcast_status_on_ipod) return english ? QStringLiteral("on iPod") : QStringLiteral("auf dem iPod");
+    return text_of(status);
+}
+
+QString podcast_date_label(std::int64_t unix_seconds) {
+    if (unix_seconds <= 0) return {};
+    return QDateTime::fromSecsSinceEpoch(unix_seconds, QTimeZone::UTC).toString(QStringLiteral("yyyy-MM-dd"));
+}
+
+QString podcast_duration_label(std::uint32_t seconds) {
+    if (seconds == 0) return {};
+    const auto hours = seconds / 3600, minutes = (seconds % 3600) / 60, rest = seconds % 60;
+    if (hours) return QStringLiteral("%1:%2:%3").arg(hours).arg(minutes, 2, 10, QLatin1Char('0')).arg(rest, 2, 10, QLatin1Char('0'));
+    return QStringLiteral("%1:%2").arg(minutes).arg(rest, 2, 10, QLatin1Char('0'));
+}
+
+PodcastFeedModel::PodcastFeedModel(QObject* parent) : QAbstractTableModel(parent) {}
+
+int PodcastFeedModel::rowCount(const QModelIndex& parent) const {
+    return !parent.isValid() ? static_cast<int>(feeds_.size()) : 0;
+}
+
+int PodcastFeedModel::columnCount(const QModelIndex& parent) const { return parent.isValid() ? 0 : 4; }
+
+QVariant PodcastFeedModel::data(const QModelIndex& index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(feeds_.size())) return {};
+    const auto& feed = feeds_[static_cast<std::size_t>(index.row())];
+    if (role == Qt::DisplayRole) {
+        switch (index.column()) {
+        case 0: return text_of(feed.title);
+        case 1: return text_of(feed.author);
+        case 2: return static_cast<qulonglong>(feed.episodes.size());
+        case 3: {
+            // The stored per-feed settings, exactly as they are on the device.
+            auto summary = QStringLiteral("%1 · %2").arg(feed.episode_slots).arg(text_of(feed.fill_mode));
+            if (feed.clear_when_listened) summary += QStringLiteral(" · ") + (english_ ? QStringLiteral("after listening") : QStringLiteral("nach Hören"));
+            return summary;
+        }
+        default: return {};
+        }
+    }
+    if (role == Qt::ToolTipRole) {
+        auto tip = text_of(feed.feed_url);
+        if (!feed.artwork_url.empty()) tip += QLatin1Char('\n') + text_of(feed.artwork_url);
+        return tip;
+    }
+    return {};
+}
+
+QVariant PodcastFeedModel::headerData(int section, Qt::Orientation orientation, int role) const {
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole) return {};
+    const QStringList german{QStringLiteral("Sendung"), QStringLiteral("Autor"), QStringLiteral("Folgen"), QStringLiteral("Ablage")};
+    const QStringList english{QStringLiteral("Show"), QStringLiteral("Author"), QStringLiteral("Episodes"), QStringLiteral("Sync")};
+    const auto& labels = english_ ? english : german;
+    return section >= 0 && section < labels.size() ? labels.at(section) : QVariant{};
+}
+
+void PodcastFeedModel::replace(std::vector<PodcastFeed> feeds) {
+    beginResetModel();
+    feeds_ = std::move(feeds);
+    endResetModel();
+}
+
+void PodcastFeedModel::language(bool english) {
+    beginResetModel();
+    english_ = english;
+    endResetModel();
+}
+
+const PodcastFeed* PodcastFeedModel::feed(int row) const {
+    if (row < 0 || row >= static_cast<int>(feeds_.size())) return nullptr;
+    return &feeds_[static_cast<std::size_t>(row)];
+}
+
+PodcastEpisodeModel::PodcastEpisodeModel(QObject* parent) : QAbstractTableModel(parent) {}
+
+int PodcastEpisodeModel::rowCount(const QModelIndex& parent) const {
+    return !parent.isValid() ? static_cast<int>(episodes_.size()) : 0;
+}
+
+int PodcastEpisodeModel::columnCount(const QModelIndex& parent) const { return parent.isValid() ? 0 : 4; }
+
+QVariant PodcastEpisodeModel::data(const QModelIndex& index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(episodes_.size())) return {};
+    const auto& episode = episodes_[static_cast<std::size_t>(index.row())];
+    if (role == Qt::DisplayRole) {
+        switch (index.column()) {
+        case 0: return text_of(episode.title.empty() ? episode.guid : episode.title);
+        case 1: return podcast_date_label(episode.pub_date);
+        case 2: return podcast_duration_label(episode.duration_seconds);
+        case 3: return podcast_status_label(episode.status, english_);
+        default: return {};
+        }
+    }
+    if (role == Qt::ToolTipRole) {
+        auto tip = text_of(episode.audio_url);
+        if (!episode.downloaded_path.empty()) tip += QLatin1Char('\n') + text_of(episode.downloaded_path);
+        return tip;
+    }
+    return {};
+}
+
+QVariant PodcastEpisodeModel::headerData(int section, Qt::Orientation orientation, int role) const {
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole) return {};
+    const QStringList german{QStringLiteral("Folge"), QStringLiteral("Datum"), QStringLiteral("Dauer"), QStringLiteral("Status")};
+    const QStringList english{QStringLiteral("Episode"), QStringLiteral("Date"), QStringLiteral("Length"), QStringLiteral("Status")};
+    const auto& labels = english_ ? english : german;
+    return section >= 0 && section < labels.size() ? labels.at(section) : QVariant{};
+}
+
+void PodcastEpisodeModel::replace(std::vector<PodcastEpisode> episodes) {
+    beginResetModel();
+    episodes_ = std::move(episodes);
+    endResetModel();
+}
+
+void PodcastEpisodeModel::language(bool english) {
+    beginResetModel();
+    english_ = english;
+    endResetModel();
+}
+
+const PodcastEpisode* PodcastEpisodeModel::episode(int row) const {
+    if (row < 0 || row >= static_cast<int>(episodes_.size())) return nullptr;
+    return &episodes_[static_cast<std::size_t>(row)];
+}
+
+} // namespace deintunes::desktop::qt

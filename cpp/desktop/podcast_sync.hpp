@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+// Reconciles subscriptions with the podcast tracks the device actually holds.
+// Reference: retained iOpenPod podcasts/podcast_sync.py (PodcastTrackMatcher and
+// the playback helpers around it).
+#pragma once
+#include "podcast_feed.hpp"
+#include "deintunes/ipod/device_time.hpp"
+#include "deintunes/ipod/metadata.hpp"
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace deintunes::desktop::qt {
+
+// One podcast track as the device database exposes it, in the shape the retained
+// matcher works on. `last_played` is Unix seconds, converted from the device's
+// Mac timestamp like the retained parser does.
+struct DevicePodcastTrack {
+    std::uint32_t track_id = 0, media_type = 0;
+    // play_count is the stored cumulative count, recent_play_count the delta of
+    // the Play Counts file. The database alone carries no delta, so callers that
+    // only read iTunesDB leave it at zero.
+    std::uint32_t play_count = 0, recent_play_count = 0;
+    std::int64_t last_played = 0;
+    std::string title, album, enclosure_url;
+};
+
+// Every track the database holds, with the podcast columns filled in. The
+// matcher keeps only the podcast-flagged ones, exactly like the reference index.
+std::vector<DevicePodcastTrack> read_device_podcast_tracks(
+    const ipod::DatabaseContent& database,
+    const ipod::DeviceTimeContext& time = ipod::DeviceTimeContext::utc());
+
+// Links every podcast episode to a track: by enclosure URL first, otherwise by
+// title+album (case-insensitive), both matched against the last definition.
+// Episodes without a track lose a stale link and fall back to `downloaded` or
+// `not_downloaded`; a download path whose file disappeared is cleared. Playback
+// observed on the device is taken over when it is ahead of the stored history.
+// Returns true when anything changed, so the caller can decide to save.
+bool reconcile_feed(PodcastFeed& feed, const std::vector<DevicePodcastTrack>& tracks,
+                    const std::function<bool(const std::string&)>& file_exists = {});
+// True when an episode counts as listened: an explicit override wins, otherwise
+// a play count on either side does.
+bool episode_was_listened(const PodcastEpisode& episode, const DevicePodcastTrack* track = nullptr);
+
+} // namespace deintunes::desktop::qt
