@@ -36,4 +36,18 @@ struct DatabaseListRebuild {
 // No file I/O, implicit cleanup, device writes or deletion consent is performed.
 DatabaseListRebuild rebuild_database_lists(std::span<const std::uint8_t> source,
     std::span<const DatabaseListEdit> edits, DatabaseRebuildLimits limits = {}, std::stop_token stop = {});
+
+// A container the source does not have yet (older devices carry no artist
+// list). The caller supplies the complete empty dataset chunk — header plus
+// empty list, taken from the retained writer — and the owned records that go
+// into it. Such a dataset is appended behind the existing children and the
+// child count is written; every existing dataset stays byte-identical.
+struct DatabaseListAddition {
+    std::uint32_t dataset_type = 0;      // 1, 2, 3, 4, 5 or 8
+    std::vector<std::uint8_t> empty_dataset; // complete mhsd chunk, no records
+    std::vector<std::vector<std::uint8_t>> records; // complete, owned records
+};
+DatabaseListRebuild rebuild_database_lists(std::span<const std::uint8_t> source,
+    std::span<const DatabaseListEdit> edits, std::span<const DatabaseListAddition> additions,
+    DatabaseRebuildLimits limits = {}, std::stop_token stop = {});
 }

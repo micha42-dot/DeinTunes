@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "deintunes/ipod/device_write.hpp"
+#include "deintunes/ipod/media_transfer.hpp"
 #include <chrono>
 #include <filesystem>
 #include <memory>

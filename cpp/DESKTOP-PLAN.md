@@ -127,8 +127,17 @@ Sperre, Signatur, Sicherung, Rücksetzen und einen vollständigen Lauf ab.
 Damit ist der manuelle Übertragungsweg für **HASH58-Geräte** (iPod Classic,
 Video, Nano 3G/4G) vollständig. Offen bleiben:
 
-1. **Hardware-Abnahme** — echter iPod, echtes Dateisystem, echtes Ein-/Auswerfen
-   und Sichtprüfung der neuen Titel. Automatische Tests ersetzen das nicht.
+1. **Hardware-Abnahme** — erster Lauf am 4. November 2026 auf einem iPod mini 2G
+   (Flash-Mod, 32 GB): Lesen, Playlists, Play Counts und Gerätezeit stimmen mit
+   der Referenz überein; dabei wurde ein Zwei-Stunden-Fehler im Podcast-Pfad
+   gefunden und behoben (`read_device_time`). Der erste Schreibversuch am
+   4. November 2026 endete zweimal **vor** jedem Schreibzugriff: die
+   Datenbankversion 0x73 fehlte im Autor (behoben, versionklassenbasiert wie die
+   Referenz) und die Datenbank dieses Geräts hat keine Künstlerliste
+   (Dataset 8), die der Autor verlangt. Letzteres ist der nächste Kernschritt:
+   eine leere MHSD-8-Liste synthetisieren wie `write_mhli_empty`. Danach folgen
+   Schreibtest und Sichtprüfung am Gerät sowie Ein-/Auswerfen. Automatische
+   Tests ersetzen das nicht.
 2. **HASH72/HASHAB** — Nano 5G/6G/7G und Shuffle brauchen die USB-Geräte-UUID
    beziehungsweise den HASHAB-Schlüssel; der Schreibweg weist sie derzeit
    ausdrücklich ab.
@@ -166,8 +175,16 @@ sowie der Netzabruf mit eigener Content-Encoding-Behandlung (`fetch_feed`)
 und der fortsetzbare Folgen-Download (`download_local_episode`, inklusive
 verschränktem Fortsetzen mit der Referenz) sowie der Podcast-Bereich im Fenster
 (`PodcastCatalog`: abonnieren, aktualisieren, herunterladen, entfernen) stehen
-bereits; offen ist das Einreihen der geladenen Folgen in den Geräteschreibpfad
-und das Bearbeiten der Ablage-Einstellungen im Fenster.
+bereits. Geladene Folgen lassen sich über den geschützten Schreibpfad auf das
+Gerät übertragen, und der Abgleich mit der Gerätedatenbank übernimmt Status,
+Track-Nummer und Wiedergabe zurück ins Abo (`podcast_sync.cpp`, gegen
+`PodcastTrackMatcher` geprüft) und die Ablage-Regeln
+(`plan_podcast_slots` nach `build_podcast_managed_plan`, 17 Fälle gegen die
+Referenz geprüft) stehen. Die Play-Counts-Datei wird gelesen und in den
+Abgleich eingerechnet (`playcounts.cpp`, 14 Fälle gegen die Referenz geprüft),
+aber noch nicht in die Datenbank zurückgeschrieben. Offen sind das *Anwenden*
+der Ablage-Regeln (Titel aus der Gerätedatenbank entfernen), das Zurückschreiben
+der Wiedergabezähler und das Bearbeiten der Einstellungen im Fenster.
 Lokale Playlistdefinitionen und Wiedergabe
 werden gesondert angebunden. Der sichere manuelle Geräteworkflow
 bleibt parallel dazu der nächste große Kernmeilenstein.

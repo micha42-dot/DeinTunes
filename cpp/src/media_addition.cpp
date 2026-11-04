@@ -220,12 +220,20 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
             throw std::invalid_argument("New playlist needs a nonempty normalized title");
     }
     for (const auto& input : inputs) { check(options.stop); validate_input(input, text_bytes); }
+    // The retained writer derives the MHIT profile purely from the database
+    // version: <= 0x12 uses 156 bytes (not ported), <= 0x19 uses 328,
+    // <= 0x2d uses 504 and everything above uses 624. Measured against the
+    // reference for 0x13/0x15/0x19, 0x1a/0x28/0x2d and 0x2e/0x4f/0x55/0x61/
+    // 0x73/0x7f/0x80: every version inside a class renders identical bytes.
     std::span<const std::uint8_t> track_header;
-    switch (source.index.version) {
-    case 0x19: track_header = detail::fresh_mp3_19; break;
-    case 0x2d: track_header = detail::fresh_mp3_2d; break;
-    case 0x4f: track_header = detail::fresh_mp3_4f; break;
-    default: throw std::invalid_argument("Media authoring does not support this database version yet");
+    if (source.index.version <= 0x12) {
+        throw std::invalid_argument("Media authoring does not support this database version yet");
+    } else if (source.index.version <= 0x19) {
+        track_header = detail::fresh_mp3_19;
+    } else if (source.index.version <= 0x2d) {
+        track_header = detail::fresh_mp3_2d;
+    } else {
+        track_header = detail::fresh_mp3_4f;
     }
     if (source.index.header_length < 44) throw std::invalid_argument("Missing database secondary identity");
     const auto database_id = detail::read_le<std::uint64_t>(source.bytes(), 36);
@@ -245,9 +253,19 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
     }
     std::map<std::uint32_t, const DatasetIndex*> datasets;
     for (const auto& row : source.index.datasets) if (row.list_magic) datasets.emplace(row.type, &row);
-    for (const auto type : {1U, 2U, 4U, 8U})
+    for (const auto type : {1U, 2U, 4U})
         if (!datasets.contains(type))
-            throw std::invalid_argument("Media authoring needs existing track, playlist, album and artist containers");
+            throw std::invalid_argument("Media authoring needs existing track, playlist and album containers");
+    // Older devices (an iPod mini among them) carry no artist list. The retained
+    // writer creates an empty one instead of refusing, so the authoring path
+    // does the same: the container comes from the retained writer byte for byte.
+    std::vector<DatabaseListAddition> additions;
+    if (!datasets.contains(8U)) {
+        DatabaseListAddition addition;
+        addition.dataset_type = 8;
+        addition.empty_dataset.assign(detail::fresh_mhsd_type8.begin(), detail::fresh_mhsd_type8.end());
+        additions.push_back(std::move(addition));
+    }
     for (const auto& row : source.albums) {
         check(options.stop);
         const auto name = text(row, 200);
@@ -341,7 +359,8 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
             set_record_unsigned(artist, "artist_id", artist_id);
             set_record_unsigned(artist, "sql_id", identities.next_persistent_id());
             add_text(artist, 300, input.artist);
-            appended[8].push_back(write_record(artist));
+            if (additions.empty()) appended[8].push_back(write_record(artist));
+            else additions.front().records.push_back(write_record(artist));
         }
         added.push_back({track_id, album_id, artist_id, persistent, input.kind});
     }
@@ -404,7 +423,7 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
         if (appended.contains(type)) for (auto& bytes : appended.at(type)) edit.records.push_back(std::move(bytes));
         if (changed) edits.push_back(std::move(edit));
     }
-    auto composed = rebuild_database_lists(source.bytes(), edits, {}, options.stop);
+    auto composed = rebuild_database_lists(source.bytes(), edits, additions, {}, options.stop);
     auto prepared = read_database(std::move(composed.draft.bytes), options.stop);
     auto podcast = rebuild_podcast_playlists(std::move(prepared), options.stop);
     std::map<std::uint32_t, MediaKind> category_types;

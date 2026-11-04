@@ -217,8 +217,11 @@ def main():
                 add(source, song(location=":iPod_Control:Music:F00:CON.mp3"), valid=False)
                 add(source, song(size=0), valid=False)
                 add(first, song(), valid=False)  # duplicate actual device path
+                # A version outside the three recorded profiles is still authored:
+                # the retained writer derives the MHIT header from the version
+                # class, so 0x50 must render exactly like 0x4F.
                 unknown = bytearray(source); struct.pack_into("<I", unknown, 16, 80)
-                add(bytes(unknown), song(), valid=False)
+                add(bytes(unknown), song())
                 batch = add_batch(source, album())
                 add_batch(batch, [song(title=f"More {i}", location=f":iPod_Control:Music:F03:MORE{i}.mp3", artist="New", album="Shared", album_artist="Group") for i in range(3)], playlist=None)
                 add_batch(source, list(reversed(album())), playlist=None)

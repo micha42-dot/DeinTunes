@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "window.hpp"
 #include "host_index.hpp"
+#include "podcast_sync.hpp"
 #include <algorithm>
 #include <QActionGroup>
 #include <QApplication>
@@ -431,6 +432,7 @@ void Window::updateCover(int row) {
 
 void Window::updateHeading() {
     syncPodcasts();
+    reconcilePodcasts();
     if (!snapshot_) { heading_->clear(); return; }
     if (committed_.category && *committed_.category < MediaCategory::unknown) {
         const auto category = static_cast<std::size_t>(*committed_.category);
@@ -807,6 +809,10 @@ void Window::refreshPodcastViews() {
     podcast_remove_button_->setEnabled(opened && has_feed && !active);
     podcast_download_->setEnabled(opened && has_feed && has_episode && !active);
     podcast_download_button_->setEnabled(opened && has_feed && has_episode && !active);
+    podcast_send_->setEnabled(opened && has_feed && has_episode && !active &&
+                              !transfer_->progress().active());
+    podcast_send_button_->setEnabled(opened && has_feed && has_episode && !active &&
+                                     !transfer_->progress().active());
     podcast_show_->setEnabled(opened);
 }
 
@@ -932,6 +938,104 @@ void Window::removePodcast() {
     podcast_progress_->show();
     refreshPodcastViews();
     podcast_poll_.start();
+}
+
+void Window::reconcilePodcasts() {
+    if (!podcasts_ || !podcasts_->opened() || !snapshot_ || snapshot_->host_index ||
+        !snapshot_->database)
+        return;
+    // Never fight a running task: it owns the stored state until it reports.
+    if (podcasts_->progress().active()) return;
+    bool changed = false;
+    try {
+        const auto root = deviceRoot();
+        // Device timestamps are device-local: use the zone the device writes in
+        // instead of assuming UTC, otherwise every played time is shifted.
+        const auto time = root ? read_device_time(*root, snapshot_->source_path)
+                               : ipod::DeviceTimeContext::utc();
+        auto tracks = read_device_podcast_tracks(*snapshot_->database, time);
+        // Fold in what the device played since the last sync. The file is only
+        // read: the database is not rewritten here, so merging it again later
+        // yields the same numbers instead of counting twice.
+        if (root) {
+            if (const auto counts = ipod::read_play_counts(*root))
+                apply_play_counts(tracks, *counts, time);
+        }
+        changed = podcasts_->reconcile(tracks);
+    } catch (const std::exception&) {
+        return; // a broken database leaves the stored subscriptions alone
+    }
+    if (changed) refreshPodcastViews();
+}
+
+void Window::sendPodcastToDevice() {
+    if (!podcasts_ || podcasts_->progress().active() || transfer_->progress().active()) return;
+    const auto root = deviceRoot();
+    if (!root) {
+        statusBar()->showMessage(text("Kein Gerät geöffnet.", "No device is open."));
+        return;
+    }
+    const auto feed = podcast_feeds_->feed(podcast_feed_table_->currentIndex().row());
+    const auto episode = podcast_episodes_->episode(podcast_episode_table_->currentIndex().row());
+    if (!feed || !episode) return;
+    std::error_code ignored;
+    const auto file = fs_path(QString::fromStdString(episode->downloaded_path));
+    if (episode->downloaded_path.empty() || !std::filesystem::is_regular_file(file, ignored)) {
+        statusBar()->showMessage(text("Die Folge ist noch nicht heruntergeladen.",
+                                      "The episode is not downloaded yet."));
+        return;
+    }
+
+    QMessageBox confirm(this);
+    confirm.setIcon(QMessageBox::Warning);
+    confirm.setWindowTitle(text("Übertragung bestätigen", "Confirm transfer"));
+    confirm.setText(text("Folge auf das Gerät übertragen?", "Transfer the episode to the device?"));
+    confirm.setInformativeText(
+        QString::fromStdString(episode->title.empty() ? episode->guid : episode->title) + "\n" +
+        QString::fromStdString(feed->title) +
+        text("\nDie Gerätedatenbank wird neu geschrieben; die vorherige wird gesichert.",
+             "\nThe device database will be rewritten; the previous one is backed up."));
+    confirm.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    confirm.setDefaultButton(QMessageBox::No);
+    if (confirm.exec() != QMessageBox::Yes) {
+        statusBar()->showMessage(text("Abgebrochen", "Cancelled"));
+        return;
+    }
+
+    // Everything the feed knows about the episode travels with the file, so the
+    // device track carries the show, the enclosure URL and the episode GUID.
+    // The file's own tags still fill whatever is left empty here.
+    ipod::TransferSource source;
+    source.file = file;
+    source.kind = ipod::MediaKind::podcast;
+    auto& metadata = source.metadata;
+    metadata.kind = ipod::MediaKind::podcast;
+    metadata.title = episode->title.empty() ? episode->guid : episode->title;
+    metadata.album = feed->title;
+    metadata.artist = feed->author;
+    metadata.album_artist = feed->author;
+    metadata.show_name = feed->title;
+    metadata.episode_id = episode->guid;
+    metadata.description = episode->description;
+    metadata.comment = episode->description;
+    metadata.category = feed->category;
+    metadata.genre = feed->category;
+    metadata.podcast_enclosure_url = episode->audio_url;
+    metadata.podcast_rss_url = feed->feed_url;
+
+    transfer_database_path_ = path(snapshot_->source_path);
+    try {
+        transfer_->start(*root, std::vector<ipod::TransferSource>{std::move(source)});
+    } catch (const std::exception& error) {
+        statusBar()->showMessage(QString::fromUtf8(error.what()));
+        return;
+    }
+    progress_->setRange(0, 1);
+    progress_->setValue(0);
+    progress_->show();
+    transfer_poll_.start();
+    statusBar()->showMessage(text("Übertragung läuft…", "Transferring…"));
+    refreshPodcastViews();
 }
 
 } // namespace deintunes::desktop::qt

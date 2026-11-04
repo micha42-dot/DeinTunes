@@ -25,6 +25,16 @@ const char* record_magic(std::uint32_t type) {
     default: throw std::logic_error("No record type for opaque dataset");
     }
 }
+// List magic of a dataset type; only the types a caller may create are known.
+const char* list_magic(std::uint32_t type) {
+    switch (type) {
+    case 1: return "mhlt";
+    case 2: case 3: case 5: return "mhlp";
+    case 4: return "mhla";
+    case 8: return "mhli";
+    default: throw std::invalid_argument("This dataset type cannot be created");
+    }
+}
 // Enforce node budgets before index_database allocates vectors for records.
 void preflight(Bytes source, DatabaseRebuildLimits limits, std::stop_token stop) {
     const auto root = chunk_at(source, 0, source.size()); expect(root, "mhbd");
@@ -51,13 +61,46 @@ void put(std::vector<std::uint8_t>& bytes, std::size_t offset, std::size_t value
 }
 }
 DatabaseListRebuild rebuild_database_lists(std::span<const std::uint8_t> source,
-    std::span<const DatabaseListEdit> edits, DatabaseRebuildLimits limits, std::stop_token stop) {
+    std::span<const DatabaseListEdit> edits, std::span<const DatabaseListAddition> additions,
+    DatabaseRebuildLimits limits, std::stop_token stop) {
     check(stop);
     const auto maximum = std::min<std::uintmax_t>(limits.output_bytes, std::numeric_limits<std::uint32_t>::max());
     if (source.size() > std::min<std::uintmax_t>(limits.source_bytes, std::numeric_limits<std::uint32_t>::max()))
         throw DatabaseError(DatabaseErrorCode::too_large, 0, "Source database exceeds rebuild limit");
     preflight(source, limits, stop);
     const auto index = index_database(source, stop);
+    // New containers: validate the supplied empty dataset and its records before
+    // anything is composed, so a bad addition never yields a draft.
+    std::size_t addition_bytes = 0, addition_records = 0;
+    if (index.datasets.size() + additions.size() > limits.datasets)
+        throw DatabaseError(DatabaseErrorCode::too_large, 20, "Rebuilt dataset budget exceeded");
+    for (const auto& addition : additions) {
+        check(stop);
+        const auto dataset = chunk_at(addition.empty_dataset, 0, addition.empty_dataset.size());
+        expect(dataset, "mhsd");
+        if (dataset.header_length < 16 || dataset.total_length != addition.empty_dataset.size())
+            throw std::invalid_argument("Empty dataset container is not one complete mhsd chunk");
+        if (read_le<std::uint32_t>(addition.empty_dataset, 12) != addition.dataset_type)
+            throw std::invalid_argument("Empty dataset container type does not match the addition");
+        // Inside a list chunk the third header field is the record count, so the
+        // chunk is read without a total length here.
+        const auto list = chunk_at(addition.empty_dataset, dataset.header_length, dataset.total_length, true);
+        expect(list, list_magic(addition.dataset_type));
+        if (list.total_length != 0)
+            throw std::invalid_argument("Empty dataset container already holds records");
+        if (static_cast<std::size_t>(dataset.header_length) + list.header_length != addition.empty_dataset.size())
+            throw std::invalid_argument("Empty dataset container is not one header plus an empty list");
+        addition_bytes += addition.empty_dataset.size();
+        for (const auto& record : addition.records) {
+            check(stop);
+            const auto chunk = chunk_at(record, 0, record.size());
+            expect(chunk, record_magic(addition.dataset_type));
+            (void)read_record(record);
+            addition_bytes += record.size();
+            ++addition_records;
+        }
+    }
+    if (addition_records > limits.records) throw DatabaseError(DatabaseErrorCode::too_large, 8, "Rebuilt record budget exceeded");
     if (edits.size() > index.datasets.size()) throw std::invalid_argument("Too many dataset list edits");
     std::map<std::size_t, const DatabaseListEdit*> requested;
     for (const auto& edit : edits) {
@@ -116,8 +159,10 @@ DatabaseListRebuild rebuild_database_lists(std::span<const std::uint8_t> source,
         prepared.push_back(std::move(output)); result.lists.push_back(std::move(delta)); requested.erase(found);
     }
     if (!requested.empty()) throw std::invalid_argument("List edit does not target an existing source dataset");
-    if (retained > maximum || added > maximum - retained) throw DatabaseError(DatabaseErrorCode::too_large, 8, "Rebuilt database exceeds byte budget");
-    const auto final_size = static_cast<std::size_t>(retained + added);
+    if (addition_bytes > maximum || retained > maximum - addition_bytes ||
+        added > maximum - retained - addition_bytes)
+        throw DatabaseError(DatabaseErrorCode::too_large, 8, "Rebuilt database exceeds byte budget");
+    const auto final_size = static_cast<std::size_t>(retained + added + addition_bytes);
     result.draft.bytes.reserve(final_size);
     const auto append = [&](Bytes bytes) {
         while (!bytes.empty()) {
@@ -137,9 +182,24 @@ DatabaseListRebuild rebuild_database_lists(std::span<const std::uint8_t> source,
         put(result.draft.bytes, at + 8, output.output_size);
         put(result.draft.bytes, at + dataset.chunk.header_length + 8, output.records.size());
     }
+    for (const auto& addition : additions) {
+        check(stop);
+        const auto at = result.draft.bytes.size();
+        append(addition.empty_dataset);
+        for (const auto& record : addition.records) append(record);
+        put(result.draft.bytes, at + 8, result.draft.bytes.size() - at);
+        put(result.draft.bytes, at + read_le<std::uint32_t>(addition.empty_dataset, 4) + 8,
+            addition.records.size());
+    }
+    if (!additions.empty()) put(result.draft.bytes, 20, index.datasets.size() + additions.size());
     put(result.draft.bytes, 8, final_size);
     if (result.draft.bytes.size() != final_size) throw std::logic_error("Database rebuild size mismatch");
     result.draft.content_changed = !std::equal(source.begin(), source.end(), result.draft.bytes.begin(), result.draft.bytes.end());
     (void)index_database(result.draft.bytes, stop); check(stop); return result;
+}
+
+DatabaseListRebuild rebuild_database_lists(std::span<const std::uint8_t> source,
+    std::span<const DatabaseListEdit> edits, DatabaseRebuildLimits limits, std::stop_token stop) {
+    return rebuild_database_lists(source, edits, std::span<const DatabaseListAddition>{}, limits, stop);
 }
 }

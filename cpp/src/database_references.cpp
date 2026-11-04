@@ -106,10 +106,15 @@ DatabaseReferenceReport inspect_database_references(const DatabaseContent& db, R
         }
         for (const auto& row : db.albums) { check(stop); identity(out, albums, row.chunk, 4, number(db, row.chunk, album_id), ReferenceIssueCode::missing_album_id, ReferenceIssueCode::duplicate_album_id); }
         for (const auto& row : db.artists) { check(stop); identity(out, artists, row.chunk, 8, number(db, row.chunk, artist_id), ReferenceIssueCode::missing_artist_id, ReferenceIssueCode::duplicate_artist_id); }
+        // A track reference can only dangle towards a list that exists. Real
+        // devices without an artist list (an iPod mini, for example) still carry
+        // artist ids that point at nothing; that is Apple's own data and not an
+        // inconsistency the authoring path could or should repair.
+        const auto has_album_list = datasets.contains(4U), has_artist_list = datasets.contains(8U);
         for (const auto& row : db.tracks) {
             check(stop); const auto album = number(db, row.chunk, album_ref), artist = number(db, row.chunk, artist_ref);
-            if (album && !albums.contains(album)) out.add(ReferenceIssueCode::dangling_album, row.chunk, 1, album);
-            if (artist && !artists.contains(artist)) out.add(ReferenceIssueCode::dangling_artist, row.chunk, 1, artist);
+            if (has_album_list && album && !albums.contains(album)) out.add(ReferenceIssueCode::dangling_album, row.chunk, 1, album);
+            if (has_artist_list && artist && !artists.contains(artist)) out.add(ReferenceIssueCode::dangling_artist, row.chunk, 1, artist);
         }
         for (const auto& row : db.albums) {
             check(stop); const auto representative = number(db, row.chunk, album_track);

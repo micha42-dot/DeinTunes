@@ -6,6 +6,7 @@
 #include "podcast_feed.hpp"
 #include "deintunes/ipod/device_time.hpp"
 #include "deintunes/ipod/metadata.hpp"
+#include "deintunes/ipod/playcounts.hpp"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -23,6 +24,10 @@ struct DevicePodcastTrack {
     // only read iTunesDB leave it at zero.
     std::uint32_t play_count = 0, recent_play_count = 0;
     std::int64_t last_played = 0;
+    // Frame size of the device file and the moment it was added, both needed by
+    // the slot planner; times are Unix seconds.
+    std::uint64_t size_bytes = 0;
+    std::int64_t date_added = 0;
     std::string title, album, enclosure_url;
 };
 
@@ -43,5 +48,19 @@ bool reconcile_feed(PodcastFeed& feed, const std::vector<DevicePodcastTrack>& tr
 // True when an episode counts as listened: an explicit override wins, otherwise
 // a play count on either side does.
 bool episode_was_listened(const PodcastEpisode& episode, const DevicePodcastTrack* track = nullptr);
+
+// Folds the deltas of the device's Play Counts file into the view, by mhlt index
+// (the file is ordered like the track list). The reconciliation then sees what
+// the device played since the last sync.
+ipod::PlayCountMerge apply_play_counts(std::vector<DevicePodcastTrack>& tracks,
+                                       std::span<const ipod::PlayCountEntry> entries,
+                                       const ipod::DeviceTimeContext& time);
+
+// The device's own clock: its Preferences zone when that file carries one,
+// otherwise the offset its database was written with (header +0x6C). Falls back
+// to UTC when neither exists. Mac timestamps are device-local, so converting
+// them with UTC shifts every played time by the device's offset.
+ipod::DeviceTimeContext read_device_time(const std::filesystem::path& device_root,
+                                         const std::filesystem::path& database);
 
 } // namespace deintunes::desktop::qt

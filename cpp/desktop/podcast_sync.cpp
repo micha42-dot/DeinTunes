@@ -4,7 +4,10 @@
 #include "podcast_sync.hpp"
 #include <QString>
 #include <algorithm>
+#include <array>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <system_error>
 #include <utility>
@@ -74,6 +77,27 @@ bool update_playback_from_track(PodcastEpisode& episode, const DevicePodcastTrac
     return changed;
 }
 
+// Header field +0x6C: the timezone offset the database was written with.
+std::optional<std::int32_t> database_timezone_offset(const std::filesystem::path& database) {
+    std::ifstream input(database, std::ios::binary);
+    if (!input) return std::nullopt;
+    std::array<char, 0x70> head{};
+    input.read(head.data(), static_cast<std::streamsize>(head.size()));
+    if (input.gcount() < static_cast<std::streamsize>(head.size())) return std::nullopt;
+    if (std::string_view(head.data(), 4) != "mhbd") return std::nullopt;
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(head.data() + 0x6c);
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(bytes[0]) |
+                                     (static_cast<std::uint32_t>(bytes[1]) << 8) |
+                                     (static_cast<std::uint32_t>(bytes[2]) << 16) |
+                                     (static_cast<std::uint32_t>(bytes[3]) << 24));
+}
+
+std::vector<std::uint8_t> device_preferences(const std::filesystem::path& device_root) {
+    std::ifstream input(device_root / "iPod_Control" / "Device" / "Preferences", std::ios::binary);
+    if (!input) return {};
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
 bool file_present(const std::string& path) {
     if (path.empty()) return false;
     std::error_code ignored;
@@ -91,15 +115,42 @@ std::vector<DevicePodcastTrack> read_device_podcast_tracks(const DatabaseContent
         track.track_id = static_cast<std::uint32_t>(number(database, row.chunk, "track_id"));
         track.media_type = static_cast<std::uint32_t>(number(database, row.chunk, "media_type"));
         track.play_count = static_cast<std::uint32_t>(number(database, row.chunk, "play_count_1"));
+        track.size_bytes = number(database, row.chunk, "size");
         // The database stores Mac seconds; the retained parser exposes Unix ones.
         const auto played = static_cast<std::uint32_t>(number(database, row.chunk, "last_played"));
         track.last_played = played == 0 ? 0 : time.mac_to_unix(played);
+        const auto added = static_cast<std::uint32_t>(number(database, row.chunk, "date_added"));
+        track.date_added = added == 0 ? 0 : time.mac_to_unix(added);
         track.title = text_of(row, mhod_title);
         track.album = text_of(row, mhod_album);
         track.enclosure_url = text_of(row, mhod_podcast_enclosure_url);
         tracks.push_back(std::move(track));
     }
     return tracks;
+}
+
+ipod::DeviceTimeContext read_device_time(const std::filesystem::path& device_root,
+                                         const std::filesystem::path& database) {
+    return ipod::read_device_time_context(device_preferences(device_root),
+                                          database_timezone_offset(database));
+}
+
+ipod::PlayCountMerge apply_play_counts(std::vector<DevicePodcastTrack>& tracks,
+                                       std::span<const ipod::PlayCountEntry> entries,
+                                       const ipod::DeviceTimeContext& time) {
+    // The counters are the merge's working set; the view only keeps the three
+    // fields the matcher and the planner read back.
+    std::vector<ipod::PlaybackCounters> counters(tracks.size());
+    for (std::size_t at = 0; at < tracks.size(); ++at)
+        counters[at].play_count = tracks[at].play_count;
+    const auto merged = ipod::merge_play_counts(entries, counters, time);
+    for (std::size_t at = 0; at < tracks.size(); ++at) {
+        tracks[at].play_count = counters[at].play_count;
+        tracks[at].recent_play_count = counters[at].recent_play_count;
+        if (counters[at].last_played > tracks[at].last_played)
+            tracks[at].last_played = counters[at].last_played;
+    }
+    return merged;
 }
 
 bool episode_was_listened(const PodcastEpisode& episode, const DevicePodcastTrack* track) {

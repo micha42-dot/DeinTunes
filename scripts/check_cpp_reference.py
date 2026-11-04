@@ -35,12 +35,14 @@ PROGRAMS = (
     "desktop_library_parity",
     "artwork_shard_parity",
     "device_models_parity",
+    "playcounts_parity",
 )
 # Programs that exercise a probe mode of a test binary instead of core-probe.
 # Keeping them here means `--build-dir` must contain those test executables.
 EXECUTABLES = {
     "artwork_shard_parity": "artwork-addition-tests",
     "device_models_parity": "device-models-tests",
+    "playcounts_parity": "playcounts-tests",
 }
 
 

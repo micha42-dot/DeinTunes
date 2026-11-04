@@ -118,7 +118,13 @@ void checks() {
     invalid = input(); invalid.sample_rate_hz = 12345; rejects([&] { prepare_music_addition(source, invalid, settings); }, "Invalid sample rate accepted");
     invalid = input(); invalid.title = std::string(10000, 'x'); rejects([&] { prepare_music_addition(source, invalid, settings); }, "Silent title truncation accepted");
     invalid = input(); invalid.artist = std::string("a\0b", 3); rejects([&] { prepare_music_addition(source, invalid, settings); }, "NUL metadata accepted");
-    rejects([&] { prepare_music_addition(read_database(database(80)), input(), settings); }, "Unknown version was guessed");
+    // The retained writer derives the MHIT profile from the version class, so 80
+    // (0x50) is authored exactly like 0x4f; only versions without a profile are
+    // refused. Measured against write_mhit for 0x50.
+    rejects([&] { prepare_music_addition(read_database(database(18)), input(), settings); },
+        "Version without an MHIT profile was accepted");
+    const auto unknown_but_modern = prepare_music_addition(read_database(database(80)), input(), settings);
+    require(unknown_but_modern.database->tracks.size() == 1, "Version 0x50 was rejected");
     settings.identity_source = [] { return 100; }; rejects([&] { prepare_music_addition(source, input(), settings); }, "Stuck colliding ID provider succeeded");
     settings = options(); settings.stop = std::stop_token{}; std::stop_source stop; stop.request_stop(); settings.stop = stop.get_token();
     bool cancelled = false; try { prepare_music_addition(source, input(), settings); } catch (const DatabaseError& error) { cancelled = error.code() == DatabaseErrorCode::cancelled; }

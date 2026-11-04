@@ -1676,6 +1676,179 @@ Offen: die geladenen Folgen in den Geräteschreibpfad einreihen (die Bausteine
 `plan_transfer`/`commit_transfer` samt Kapiteln und Cover stehen bereit) und
 die Ablage-Einstellungen im Fenster bearbeiten.
 
+### Podcast-Abgleich mit dem Gerät: 4. November 2026
+
+Nach jedem Laden einer Gerätedatenbank gleicht der Podcast-Bereich die Abos mit
+dem ab, was wirklich auf dem iPod liegt; Vorbild ist `PodcastTrackMatcher` aus
+`podcasts/podcast_sync.py`.
+
+- `read_device_podcast_tracks` liest je Titel `track_id`, `media_type`,
+  `play_count_1` und `last_played` (Mac- in Unix-Sekunden umgerechnet) sowie die
+  MHOD-Texte 1/3/15 aus der Datenbank — die Enclosure-URL ist als UTF-8-MHOD
+  kodiert, nicht als Standardtext.
+- `reconcile_feed` indexiert nur Titel mit dem Podcast-Flag `0x04` und ordnet
+  eine Folge zuerst über die Enclosure-URL zu, sonst über
+  (Folgentitel, Sendungstitel) in Kleinschreibung; bei doppelten Schlüsseln
+  gewinnt der letzte Eintrag.
+- Ein Treffer setzt `status = on_ipod` samt `ipod_db_track_id` und übernimmt die
+  Wiedergabe: `play_count` wächst nur, `last_played` nur vorwärts, eine negative
+  Gehört-Markierung schützt den gespeicherten Stand, wird aber von einem neuen
+  Abspiel auf dem Gerät aufgehoben.
+- Ohne Treffer verschwindet ein veralteter Link, ein laufender Download bleibt
+  unangetastet, ein Pfad ohne Datei wird gelöscht und der Status fällt auf
+  `downloaded` bzw. `not_downloaded` zurück. Geändert wird nur gespeichert, wenn
+  sich wirklich etwas geändert hat.
+- `Folge auf den iPod übertragen…` schickt die gewählte, heruntergeladene Folge
+  mit den Metadaten des Feeds (Titel, Sendung, Enclosure-URL, Episode-GUID) über
+  den geschützten Schreibpfad auf das Gerät; nach dem Neuladen übernimmt der
+  Abgleich Status und Track-Nummer. Bewusst noch nicht umgesetzt: das Einlesen
+  der *Play Counts*-Datei, weshalb `recent_play_count` aus der Datenbank immer 0
+  ist.
+
+`podcast-device-reconciliation` prüft Zuordnung, Wiedergabe-Übernahme,
+veraltete Links und die Spalten einer echten Datenbank-Fixture;
+`podcast-catalog-end-to-end` und `qt-viewer-state-and-models` decken den Weg
+durch Katalog und Fenster ab (inklusive Aufräumen eines Pfads, dessen Datei
+fehlt). `podcast_sync_parity.py` vergleicht 15 Fälle Feld für Feld mit dem
+retained `PodcastTrackMatcher`.
+
+### Podcast-Ablage-Regeln: 4. November 2026
+
+`plan_podcast_slots` entscheidet je Abo, welche Folgen auf dem Gerät bleiben und
+welche weichen müssen; Vorbild ist `build_podcast_managed_plan` samt
+`_plan_newest_mode`, `_plan_next_mode`, `_pick_candidates` und
+`_should_clear_episode`. Es ist eine reine Rechnung: nichts wird geladen,
+geschrieben oder gelöscht.
+
+- `fill_mode = newest` bildet die Differenz zwischen den neuesten
+  `episode_slots` Folgen und dem Gerätebestand. Was in den Top-N bleibt, bleibt
+  liegen; nur was herausfällt, wird entfernt, und die Lücke wird mit den
+  neuesten noch fehlenden Folgen gefüllt.
+- `fill_mode = next` räumt zuerst nach den Regeln auf und füllt dann auf:
+  `clear_when_listened` entfernt Gehörtes (Play-Count oder Override),
+  `clear_older_than` alles, was älter als die Schwelle ist — gemessen am
+  Zeitpunkt, zu dem der Titel auf das Gerät kam (`immediate`, `1_day`, `3_days`,
+  `1_week`, `2_weeks`, `1_month`, `2_months`, `3_months`; `never` und unbekannte
+  Werte löschen nie nach Alter). Kandidaten sind Folgen mit Downloadadresse,
+  die nicht auf dem Gerät liegen und nicht als gehört gelten; sortiert nach
+  Veröffentlichung, in `next` ab der neuesten bereits vorhandenen Folge.
+- `clear_method = replace` entfernt nur mit Ersatz (und trimmt ein übervolles
+  Gerät trotzdem auf die Slotzahl), `remove` entfernt unbedingt.
+- Zum Schluss kappt ein Trim die Gesamtzahl auf `episode_slots` und entfernt
+  dafür die am längsten auf dem Gerät liegenden Titel; die Bytes beider Seiten
+  werden mitgezählt.
+
+`podcast-slot-planning` prüft beide Modi, Gehört- und Altersregeln, die
+Override-Ausnahme, den Ersatz-Zwang, den Überlauf-Trim und mehrere Abos.
+`podcast_plan_parity.py` vergleicht 17 Fälle (einschließlich doppelter GUIDs,
+fehlender Downloadadresse, `episode_slots = 0` und leerer Abos) inklusive
+Reihenfolge und Byte-Summen mit der Referenz; auf der Python-Seite ist nur der
+PC-Track-Bauer durch einen Platzhalter ersetzt, damit keine Audiodatei gelesen
+werden muss.
+
+Das *Anwenden* des Plans fehlt noch: das Entfernen von Titeln aus der
+Gerätedatenbank ist im C++-Kern nicht portiert, deshalb bleibt es bei der
+geprüften Entscheidung.
+
+### Play Counts lesen und einrechnen: 4. November 2026
+
+Der iPod schreibt die iTunesDB nicht selbst fort: er legt
+`iPod_Control/iTunes/Play Counts` mit den Deltas seit der letzten
+Synchronisierung an. `parse_play_counts`/`read_play_counts` und
+`merge_play_counts` bilden `itunesdb_parser/playcounts.py` nach (libgpod
+`playcounts_read()`).
+
+- Kopf `mhdp` mit `header_length`, `entry_length`, `entry_count`; ein Eintrag
+  trägt Play-Count, `last_played` (Mac-Zeit), Bookmark, Bewertung, unbekanntes
+  Feld, Skip-Count und `last_skipped`. Kürzere Einträge liefern nur die Felder,
+  die ihre Länge hergibt; `entry_length 0` liest nicht über den Puffer hinaus.
+- Bewertung `0` bedeutet „keine Eingabe" und wird zu `-1` (unverändert) — eine
+  auf dem PC gesetzte Bewertung wird also nie versehentlich gelöscht.
+- Abgelehnt werden zu kleine Dateien, falsche Magic, abgeschnittene Dateien
+  (weniger Bytes als Kopf und Einträge ankündigen) und ein Kopf unter 16 Byte;
+  `read_play_counts` liefert dann nichts statt einer Ausnahme. Die Größe ist
+  begrenzt, damit eine defekte Datei nicht den Speicher füllt.
+- Die Einrechnung ist additiv: `play_count_1` und der Kompatibilitätszähler
+  `play_count_2` wachsen um das Delta, `recent_playcount` hält das Delta dieser
+  Sitzung, Skips ebenso, eine geänderte Bewertung legt den alten Wert als
+  `app_rating` ab, der Bookmark des Geräts gewinnt, und Zeitstempel gehen nur
+  vorwärts. Reihen jenseits der Datei verlieren nur ihre Sitzungsdeltas.
+- Einträge gelten 1:1 in der Reihenfolge der `mhlt`-Zeilen, nicht über Track-IDs;
+  weichen die Zahlen ab, wird bis zum kleineren Ende eingerechnet.
+- Im Fenster werden die Deltas in den Geräte-Abgleich eingerechnet, bevor die
+  Abos abgeglichen werden. Die Datei wird dabei **nur gelesen**: das C++
+  schreibt die Datenbank an dieser Stelle nicht neu, deshalb bleibt ein zweiter
+  Lauf bei denselben Zahlen (der Abgleich nimmt das Maximum, nicht die Summe).
+
+`play-counts-merge` prüft Kopf, kurze Einträge, alle Ablehnungen und die
+Regeln der Einrechnung; `playcounts_parity.py` vergleicht 14 Fälle — volle und
+kurze Einträge, Bewertung 0, ältere Zeitstempel, mehr Titel als Einträge (und
+umgekehrt), leere und defekte Dateien — Feld für Feld mit der Referenz.
+
+### Erste Hardware-Abnahme: 4. November 2026
+
+Geprüft wurde ein **iPod mini 2. Generation** (M9801, SysInfo `iPod Q22B`, Firmware
+1.4.1) mit Flash-Mod auf 32 GB, FAT32, `FirewireGuid 0x000A270014174FB6`,
+`hashing_scheme 0` (keine Prüfsumme). Bestand: 506 Titel in 50 Shard-Ordnern
+(4,6 GB), 884 KB `iTunesDB`, 10 KB `Play Counts`, 124 KB `ArtworkDB`.
+
+Ergebnis, alles **nur lesend** (`cpp/tests/hardware_check_device.py`):
+
+| Prüfung | Ergebnis |
+|---|---|
+| Kopf und Datensätze | Version 115, 506 Titel, 262 Alben, 5 Playlists, 5 Podcast-Playlists, 2 Smart |
+| Titel gegen `load_ipod_library` | 506 = 506, die ersten acht Titel **identisch** |
+| Playlist-Titel | 5 = 5, identisch (Master heißt wie das Gerät) |
+| Play Counts gegen `parse_playcounts` | 506 Einträge **Feld für Feld identisch**, 1 mit Aktivität (Folge 503) |
+| Gerätezeit gegen `read_device_time_context` | beide `database_header`, Offset 7200 s |
+| Nicht lesbares Volume (vor dem Mounten) | `Database error 6`, Exitcode 1, kein Absturz |
+
+**Gefundener Fehler, auf dem Gerät gemessen:** Die Datenbank deklariert `UTC+2`,
+der Podcast-Pfad rechnete mit UTC — `last_played` lag damit **zwei Stunden** daneben
+(3785242475 Mac → 1702390475 Unix statt 1702397675). Behoben durch
+`read_device_time`: Geräte-`Preferences` (bekannte Layouts) → sonst der
+Datenbank-Offset aus dem Kopf (+0x6C) → sonst UTC, nie geraten. Auf dem Gerät
+gegen die Referenz bestätigt und in `podcast-device-reconciliation` mit den
+Gerätewerten abgesichert.
+
+Ebenfalls auf dieser Hardware belegt: das Öffnen des Volumes für
+SCSI-Pass-Through (was `vpd_windows.py` für die HASH72-UUID braucht) wird ohne
+Administratorrechte **verweigert**; die FirewireGuid ist dagegen ohne
+Dateisystem und ohne Admin aus der USB-Geräte-ID lesbar.
+
+### Schreibtest auf dem Gerät: 4. November 2026
+
+Mit Freigabe wurde ein echter Schreibversuch gemacht
+(`cpp/tests/device_write_probe.cpp`, Trockenlauf `--dry-run` schreibt nichts).
+Das Gerät blieb **unverändert**: iTunesDB 884 217 B, 506 Dateien, kein neuer
+Sicherungseintrag, beide Abbrüche erfolgten vor dem ersten Schreibzugriff.
+
+- Trockenlauf: Gerät als *iPod Mini / 2nd Gen* erkannt, `hashing_scheme 0`,
+  Zielort `:iPod_Control:Music:F00:0000.mp3` kollisionsfrei (die 30 Dateien in
+  `F00` heißen zufällig, keine Ortsangabe doppelt), Titel und Dauer aus den
+  ID3-Tags gelesen, 27 GB frei.
+- **Fund 1, behoben:** Der Autor kannte nur die Datenbankversionen 0x19, 0x2d und
+  0x4f; das Gerät schreibt **0x73 (115)**. Die Referenz leitet das MHIT-Profil
+  allein aus der Größenklasse ab (≤0x12 → 156, ≤0x19 → 328, ≤0x2D → 504, sonst
+  624). Nachgemessen: 0x13…0x19, 0x1a…0x2d und 0x2e…0x80 rendern je Klasse
+  byte-identisch, `prepare_media_batch_addition` bildet das jetzt ab und lehnt
+  nur noch ≤0x12 ab (`media-addition-and-identities` deckt 0x73 und 0x12 ab).
+  Dabei kam eine **falsche Paritätserwartung** ans Licht: der Fall „unbekannte
+  Version 0x50" war als Ablehnung notiert, obwohl die Referenz ihn schreibt
+  (gemessen: `write_mhit` liefert das 624-Byte-Profil). Der Fall vergleicht
+  jetzt das vollständige Ergebnis byte-genau; `music_addition_parity` läuft mit
+  253 Fällen.
+- **Fund 2, offen:** Die Datenbank dieses Geräts hat **keine Künstlerliste**
+  (Dataset 8 fehlt); der Autor verlangt sie und bricht deshalb ab. Die Referenz
+  erzeugt in diesem Fall eine leere Liste (`write_mhli_empty`) — unser
+  `rebuild_database_lists` legt ausdrücklich **keine** Datensätze an. Das ist
+  der nächste Kernschritt: leere MHSD-8-Liste synthetisieren (byte-gleich zur
+  Referenz), neue Künstler dort einsortieren, `child_count` und Gesamtlänge
+  fortschreiben — danach ist der Schreibtest wiederholbar.
+
+Noch offen bleibt die Sichtprüfung am Gerät nach einer erfolgreichen
+Übertragung sowie Ein-/Auswerfen.
+
 ## Lizenz
 
 MIT, Michael Förtsch; siehe `../LICENSE`. Die Formatübernahme basiert auf dem

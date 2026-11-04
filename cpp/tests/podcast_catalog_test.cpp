@@ -147,6 +147,7 @@ void checks(const fs::path& base) {
     const auto downloaded = wait_for(catalog);
     require(downloaded && downloaded->task == PodcastTask::done,
             "Downloading did not finish: " + (downloaded ? downloaded->error : std::string("timeout")));
+    PodcastFeed reconciled_feed;
     feeds = catalog.feeds();
     const auto episode = feeds[0].episodes[0];
     require(episode.status == std::string(podcast_status_downloaded), "The episode status was not stored");
@@ -161,6 +162,30 @@ void checks(const fs::path& base) {
             "The stored path does not match the downloaded file");
     require(stored[0].episodes[0].status == std::string(podcast_status_downloaded),
             "The stored status does not match");
+
+    // ── reconciliation with the device ───────────────────────────────────
+    // The device reports the downloaded episode as a podcast track, so the
+    // catalogue has to adopt the link and the playback state.
+    DevicePodcastTrack on_device;
+    on_device.track_id = 42;
+    on_device.media_type = 0x04;
+    on_device.title = "Folge 1";
+    on_device.album = "Sendung";
+    on_device.enclosure_url = base_url.toStdString() + "/ep-1.mp3";
+    on_device.play_count = 2;
+    on_device.last_played = 1700000000;
+    require(catalog.reconcile({on_device}), "The reconciliation reported no change");
+    reconciled_feed = catalog.feeds()[0];
+    require(reconciled_feed.episodes[0].status == std::string(podcast_status_on_ipod),
+            "The reconciled status was not stored");
+    require(reconciled_feed.episodes[0].ipod_db_track_id == 42, "The track link was not stored");
+    require(reconciled_feed.episodes[0].play_count == 2, "The playback was not taken over");
+    const auto linked = load_subscriptions(root);
+    require(linked.size() == 1 && linked[0].episodes.size() == 1, "The device file lost the episode");
+    require(linked[0].episodes[0].status == std::string(podcast_status_on_ipod) &&
+                linked[0].episodes[0].ipod_db_track_id == 42,
+            "The device file does not hold the reconciled state");
+    require(!catalog.reconcile({on_device}), "A second pass must not report a change");
 
     // ── remove ───────────────────────────────────────────────────────────
     catalog.remove(0);

@@ -205,18 +205,35 @@ RecordDocument rebuild_master_library_indices(const RecordDocument& master, std:
         throw std::invalid_argument("Library indices require a master playlist");
     if (tracks.size() != master.entries.size()) throw std::invalid_argument("Track count differs from master playlist entries");
     std::vector<std::optional<Template>> templates;
+    std::vector<std::size_t> dropped;
     std::array<std::array<bool, 2>, 9> present{};
     bool existing = false;
-    for (const auto& object : master.metadata) {
+    for (std::size_t at = 0; at < master.metadata.size(); ++at) {
+        const auto& object = master.metadata[at];
         check_cancelled(stop);
         const auto type = read_le<std::uint32_t>(object, 12);
         if (type != 52 && type != 53) { templates.push_back(std::nullopt); continue; }
+        // A category the retained writer does not know — an iPod mini carries 36
+        // — cannot be re-permuted for a new track count. Its indices are dropped,
+        // which is exactly what the reference rewrite produces: it emits only its
+        // own categories and never preserves a foreign one.
+        const auto chunk = chunk_at(object, 0, object.size());
+        if (chunk.header_length < 24 || chunk.total_length != object.size())
+            throw std::invalid_argument("Invalid library index metadata");
+        const auto category = read_le<std::uint32_t>(object, chunk.header_length);
+        if (std::find(std::begin(sorts), std::end(sorts), static_cast<LibrarySort>(category)) == std::end(sorts)) {
+            dropped.push_back(at);
+            templates.push_back(std::nullopt);
+            continue;
+        }
         const auto info = inspect(object, source_index_track_count.value_or(tracks.size()));
         auto& slot = present[sort_slot(info.sort)][type - 52];
         if (slot) throw std::invalid_argument("Duplicate library index category");
         slot = true; templates.push_back(info); existing = true;
     }
-    for (const auto& pair : present) if (pair[0] != pair[1]) throw std::invalid_argument("Incomplete library index pair");
+    // Older firmware carries the permutation (MHOD 52) without the letter-jump
+    // table (MHOD 53) — an iPod mini has no 53 at all. Only the entries that are
+    // really there are rebuilt; nothing is invented.
     const auto prepared = prepare(tracks, stop);
     std::array<std::array<std::vector<std::uint8_t>, 2>, 9> generated;
     if (existing) {
@@ -224,16 +241,26 @@ RecordDocument rebuild_master_library_indices(const RecordDocument& master, std:
             const auto index = build(prepared, sorts[i], stop); generated[i] = {encode52(index), encode53(index)};
         }
     }
-    auto result = master;
-    if (existing) {
-        for (std::size_t i = 0; i < templates.size(); ++i) if (templates[i]) {
-            const auto& info = *templates[i]; result.metadata[i] = preserve_template(master.metadata[i], info, generated[sort_slot(info.sort)][info.type - 52]);
-        }
-    } else if (!tracks.empty()) {
-        for (const auto sort : categories(options)) {
-            const auto index = build(prepared, sort, stop); result.metadata.push_back(encode52(index)); result.metadata.push_back(encode53(index));
+    std::vector<std::vector<std::uint8_t>> metadata;
+    metadata.reserve(master.metadata.size() + 2 * std::size(categories(options)));
+    for (std::size_t i = 0; i < master.metadata.size(); ++i) {
+        if (std::find(dropped.begin(), dropped.end(), i) != dropped.end()) continue;
+        if (templates[i]) {
+            const auto& info = *templates[i];
+            metadata.push_back(preserve_template(master.metadata[i], info,
+                generated[sort_slot(info.sort)][info.type - 52]));
+        } else {
+            metadata.push_back(master.metadata[i]);
         }
     }
+    if (!existing && !tracks.empty()) {
+        for (const auto sort : categories(options)) {
+            const auto index = build(prepared, sort, stop);
+            metadata.push_back(encode52(index)); metadata.push_back(encode53(index));
+        }
+    }
+    auto result = master;
+    result.metadata = std::move(metadata);
     (void)write_record(result); // Enforce whole-record limits before returning.
     check_cancelled(stop);
     return result;

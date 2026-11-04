@@ -45,17 +45,18 @@ Bytes dataset(std::uint32_t type, const char* magic, const std::vector<Bytes>& r
     for (const auto& record : records) out.insert(out.end(), record.begin(), record.end());
     put(out, 8, out.size()); return out;
 }
-Bytes database(std::uint32_t version = 79) {
+Bytes database(std::uint32_t version = 79, bool with_artists = true) {
     auto root = header("mhbd", 244);
-    put(root, 12, 1); put(root, 16, version); put(root, 20, 7);
+    put(root, 12, 1); put(root, 16, version); put(root, 20, with_artists ? 7 : 6);
     put(root, 24, 2000, 8); put(root, 32, 2, 2); put(root, 36, 3000, 8);
     auto podcast = playlist(200, false, 1);
     std::vector<Bytes> type2{write_record(playlist(100, true)), write_record(podcast)};
     std::vector<Bytes> type3{write_record(playlist(101, true)), write_record(podcast)};
     std::vector<Bytes> type5{write_record(music_category(500, 4)), write_record(music_category(501, 5))};
-    for (const auto& child : {dataset(1, "mhlt", {}), dataset(2, "mhlp", type2), dataset(3, "mhlp", type3),
-        dataset(4, "mhla", {}), dataset(8, "mhli", {}), dataset(5, "mhlp", type5)})
-        root.insert(root.end(), child.begin(), child.end());
+    std::vector<Bytes> children{dataset(1, "mhlt", {}), dataset(2, "mhlp", type2),
+        dataset(3, "mhlp", type3), dataset(4, "mhla", {}), dataset(5, "mhlp", type5)};
+    if (with_artists) children.insert(children.begin() + 4, dataset(8, "mhli", {}));
+    for (const auto& child : children) root.insert(root.end(), child.begin(), child.end());
     auto opaque = header("mhsd", 16); put(opaque, 12, 9);
     opaque.insert(opaque.end(), {1, 2, 3}); put(opaque, 8, opaque.size());
     root.insert(root.end(), opaque.begin(), opaque.end());
@@ -166,6 +167,61 @@ void checks() {
         auto old_source = read_database(database(25)); // 0x19: no extended header
         rejects([&] { prepare_media_batch_addition(old_source, {&linked, 1}, settings); },
             "Artwork link was accepted for a short MHIT header");
+    }
+
+    // ── Database version classes ─────────────────────────────────
+    // The MHIT profile depends only on the version class. A real iPod mini 2G
+    // writes version 115 (0x73) and must get the same 624-byte profile as 0x4f;
+    // anything up to 0x12 has no profile here and is refused.
+    {
+        auto modern = read_database(database(115));
+        auto linked = music;
+        linked.artwork_id = 7;
+        linked.artwork_size = 1024;
+        const auto modern_draft = prepare_media_batch_addition(modern, {&linked, 1}, settings);
+        require(modern_draft.database->tracks.size() == 1, "Version 0x73 was rejected");
+        const auto& modern_row = modern_draft.database->tracks.front();
+        require(modern_row.chunk.header_length == 624, "Version 0x73 did not use the modern profile");
+        require(number(*modern_draft.database, modern_row.chunk, "artwork_id_ref") == 7,
+            "Version 0x73 lost the artwork link");
+        auto classic = read_database(database(79));
+        const auto classic_draft = prepare_media_batch_addition(classic, {&linked, 1}, settings);
+        require(classic_draft.database->tracks.front().chunk.header_length == 624,
+            "Version 0x4f did not use the modern profile");
+        auto ancient = read_database(database(18)); // 0x12: 156-byte profile, not ported
+        rejects([&] { prepare_media_batch_addition(ancient, {&music, 1}, settings); },
+            "Version 0x12 was accepted without a profile");
+    }
+
+    // ── A device without an artist list gets one ─────────────────
+    // An iPod mini carries no artist dataset. The authoring path creates the
+    // container from the retained writer's empty MHSD 8 and puts the first
+    // artist into it instead of refusing the transfer.
+    {
+        auto without = read_database(database(115, false));
+        require(std::none_of(without.index.datasets.begin(), without.index.datasets.end(),
+                    [](const auto& row) { return row.type == 8U; }),
+            "The fixture still carries an artist list");
+        const auto draft = prepare_media_batch_addition(without, {&music, 1}, settings);
+        const auto artists = std::find_if(draft.database->index.datasets.begin(),
+            draft.database->index.datasets.end(), [](const auto& row) { return row.type == 8U; });
+        require(artists != draft.database->index.datasets.end(), "No artist list was created");
+        require(artists->records.size() == 1, "The artist record is missing");
+        const auto bytes = draft.database->bytes(
+            {artists->chunk.offset, artists->chunk.total_length});
+        require(bytes.size() > 188 && std::string_view(reinterpret_cast<const char*>(bytes.data()), 4) == "mhsd",
+            "The created container is not an mhsd chunk");
+        // Reference shape: 96-byte dataset header, then a 92-byte MHLI header.
+        require(bytes[4] == 96, "The dataset header does not follow the reference layout");
+        require(std::string_view(reinterpret_cast<const char*>(bytes.data() + 96), 4) == "mhli",
+            "The created list is not an MHLI chunk");
+        require(bytes[100] == 92, "The list header does not follow the reference layout");
+        // The record count sits in the list header and the artist is counted.
+        require(bytes[104] == 1, "The artist record was not counted in the list");
+        require(bytes.size() > 188, "The container holds no record");
+        require(deintunes::ipod::index_database(draft.database->bytes()).datasets.size() == 7,
+            "The new dataset was not counted in the database header");
+        require(draft.database->tracks.size() == 1, "The track was not added");
     }
 
     // ── Podcast: type, flags, MHOD text, grouped device list ──────────────

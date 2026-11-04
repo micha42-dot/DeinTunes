@@ -828,6 +828,26 @@ void execute(std::istringstream& input) {
             const auto verified = verify_hash58(database, firewire);
             std::cout << "{\"ok\":true,\"verified\":" << (verified ? "true" : "false") << '}';
         }
+    } else if (command == "references") {
+        // Diagnostic for real device databases: what does the reference check
+        // consider inconsistent, and which datasets are not inspected at all?
+        const auto bytes = unhex(value);
+        const auto report = inspect_database_references(read_database(bytes));
+        std::cout << "{\"ok\":true,\"consistent\":" << (report.references_consistent() ? "true" : "false")
+                  << ",\"complete\":" << (report.complete ? "true" : "false") << ",\"issues\":[";
+        for (std::size_t at = 0; at < report.issues.size(); ++at) {
+            const auto& issue = report.issues[at];
+            if (at) std::cout << ',';
+            std::cout << "{\"code\":\"" << reference_issue_name(issue.code) << "\",\"dataset\":"
+                      << issue.dataset_type << ",\"identity\":" << issue.identity
+                      << ",\"related\":" << (issue.related_record_offset ? "true" : "false") << '}';
+        }
+        std::cout << "],\"uninspected\":[";
+        for (std::size_t at = 0; at < report.uninspected_dataset_types.size(); ++at) {
+            if (at) std::cout << ',';
+            std::cout << report.uninspected_dataset_types[at];
+        }
+        std::cout << "]}";
     } else if (command == "time-utc") {
         std::int64_t timestamp; input >> timestamp;
         if (!input) throw std::invalid_argument("Missing timestamp");

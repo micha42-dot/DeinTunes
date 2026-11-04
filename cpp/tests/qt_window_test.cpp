@@ -184,26 +184,42 @@ void checks() {
         PodcastFeed feed;
         feed.feed_url = "https://example.invalid/feed.xml";
         feed.title = "Abgleich Sendung";
-        PodcastEpisode first, second;
+        // The episode really exists on disk, otherwise the reconciliation that
+        // runs after opening the device would turn it back into "not downloaded".
+        const auto local = temporary.path() + "/ep-1.mp3";
+        { QFile out(local); require(out.open(QIODevice::WriteOnly) && out.write("audio", 5) == 5, "Cannot create episode"); }
+        PodcastEpisode first, second, gone;
         first.guid = "ep-1"; first.title = "Folge 1"; first.audio_url = "https://example.invalid/ep-1.mp3";
-        first.status = std::string(podcast_status_downloaded); first.downloaded_path = "C:/cache/ep-1.mp3";
+        first.status = std::string(podcast_status_downloaded);
+        first.downloaded_path = local.toStdString();
         // Only episodes that carry local state reach the device file, so the
         // second episode needs a listening history to be stored.
         second.guid = "ep-2"; second.title = "Folge 2"; second.audio_url = "https://example.invalid/ep-2.mp3";
         second.play_count = 3; second.last_played = 1700000500;
-        feed.episodes = {first, second};
+        // A path whose file disappeared has to be cleaned up by the device pass.
+        gone.guid = "ep-3"; gone.title = "Folge 3"; gone.audio_url = "https://example.invalid/ep-3.mp3";
+        gone.status = std::string(podcast_status_downloaded);
+        gone.downloaded_path = (temporary.path() + "/gone.mp3").toStdString();
+        feed.episodes = {first, second, gone};
         save_subscriptions(fs_path(device), std::vector<PodcastFeed>{feed});
         window.openDatabase(device + "/iPod_Control/iTunes/iTunesDB");
         settle(window);
         require(dock->isVisible(), "The podcast pane did not appear for a device with subscriptions");
         require(feed_table->model()->rowCount() == 1, "The stored subscription is missing from the pane");
-        require(episode_table->model()->rowCount() == 2, "The stored episodes are missing from the pane");
+        require(episode_table->model()->rowCount() == 3, "The stored episodes are missing from the pane");
         // The window is in English here, so the stored state is shown as such.
         require(episode_table->model()->index(0, 3).data().toString() == "downloaded",
                 "The episode status is not shown");
+        // The device pass cleaned up the path whose file is gone.
+        require(episode_table->model()->index(2, 3).data().toString() == "not downloaded",
+                "A missing download was not reconciled with the device");
         require(subscribe->isEnabled(), "Subscribing must be possible on an open device");
-        // The subscription file stays what it was: the pane only reads.
-        require(load_subscriptions(fs_path(device)).size() == 1, "The pane changed the stored subscriptions");
+        // The device pass stored what it cleaned up, and nothing else.
+        const auto after = load_subscriptions(fs_path(device));
+        require(after.size() == 1, "The pane lost the subscription");
+        require(after[0].episodes.size() == 2, "The cleaned-up episode is still stored");
+        require(after[0].episodes[0].downloaded_path == local.toStdString(),
+                "The existing download was not stored");
         QDir(device).removeRecursively();
     }
     window.close();

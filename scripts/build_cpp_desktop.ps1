@@ -37,6 +37,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast feed retrieval compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_download_parity.py') --executable (Join-Path $buildPath 'podcast-download-tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast download compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_sync_parity.py') --executable (Join-Path $buildPath 'podcast-sync-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast reconciliation compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_plan_parity.py') --executable (Join-Path $buildPath 'podcast-plan-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast slot planning compatibility failed' }
     if ($Deploy) {
         $appPath = Join-Path $buildPath 'app'
         $resolvedApp = [IO.Path]::GetFullPath($appPath)

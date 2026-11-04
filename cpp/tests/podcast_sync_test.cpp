@@ -10,8 +10,11 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -243,6 +246,51 @@ deintunes::ipod::DeviceTimeContext ipod_time() {
     return deintunes::ipod::DeviceTimeContext::utc();
 }
 
+void write_bytes(const std::filesystem::path& file, const std::vector<std::uint8_t>& bytes) {
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+// The device clock decides how a Mac timestamp becomes a Unix one. Measured on
+// a real iPod mini: header offset 7200 (UTC+2).
+void device_time_checks(const std::filesystem::path& base) {
+    const auto root = base / "clock-ipod";
+    std::filesystem::create_directories(root / "iPod_Control" / "iTunes");
+    std::filesystem::create_directories(root / "iPod_Control" / "Device");
+    const auto database = root / "iPod_Control" / "iTunes" / "iTunesDB";
+    std::vector<std::uint8_t> header(0x70, 0);
+    std::copy_n("mhbd", 4, header.begin());
+    put(header, 0x6c, 7200);
+    write_bytes(database, header);
+    // A Preferences file whose size the reference does not know: the header wins.
+    write_bytes(root / "iPod_Control" / "Device" / "Preferences", std::vector<std::uint8_t>(2876, 0));
+
+    auto context = read_device_time(root, database);
+    require(context.source() == deintunes::ipod::TimeContextSource::database_header,
+            "The database offset was not used");
+    require(context.offset_at_unix(1702390475) == 7200, "The offset is wrong");
+    // 3785242475 is the Mac timestamp the device recorded for a played episode.
+    require(context.mac_to_unix(3785242475U) == 1702390475,
+            "The device-local timestamp was not converted with the header offset");
+
+    // A known Preferences layout wins over the header.
+    std::vector<std::uint8_t> preferences(2892, 0);
+    preferences[0xB10] = 0x1D; // ((0x1D - 0x19) >> 1) * 3600 + 3600 = 10800
+    write_bytes(root / "iPod_Control" / "Device" / "Preferences", preferences);
+    context = read_device_time(root, database);
+    require(context.source() == deintunes::ipod::TimeContextSource::device_preferences,
+            "A usable Preferences zone was ignored");
+    require(context.offset_at_unix(1702390475) == 10800, "The Preferences offset is wrong");
+
+    // Nothing usable at all: UTC, never a guess.
+    std::error_code ignored;
+    std::filesystem::remove(root / "iPod_Control" / "Device" / "Preferences", ignored);
+    std::filesystem::remove(database, ignored);
+    context = read_device_time(root, database);
+    require(context.source() == deintunes::ipod::TimeContextSource::utc, "A missing device must mean UTC");
+    std::filesystem::remove_all(root, ignored);
+}
+
 void device_read_checks() {
     const auto database = deintunes::ipod::read_database(device_database());
     const auto tracks = read_device_podcast_tracks(database);
@@ -357,6 +405,8 @@ int main(int argc, char** argv) {
         removal_checks();
         listened_checks();
         device_read_checks();
+        device_time_checks(std::filesystem::temp_directory_path() /
+                           ("deintunes-device-time-" + std::to_string(std::random_device{}())));
         std::cout << "Validated podcast reconciliation: matcher rules, playback takeover and "
                      "device columns\n";
         return 0;

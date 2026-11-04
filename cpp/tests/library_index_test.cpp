@@ -111,12 +111,21 @@ void master_checks() {
     const auto broken_bytes = write_record(broken);
     rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Unknown jump padding discarded");
     require(write_record(broken) == broken_bytes, "Rejected rebuild changed source");
+    // A device may carry only one half of a category: an iPod mini has the
+    // permutation (MHOD 52) without any letter-jump table (MHOD 53). The present
+    // half is regenerated and nothing is invented.
     broken = master_for(before); broken.metadata.erase(broken.metadata.begin() + 2);
-    rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Missing category pair accepted");
+    const auto half_pair = rebuild_master_library_indices(broken, after);
+    require(half_pair.metadata.size() == broken.metadata.size(),
+        "A present category half was not preserved");
     broken = master_for(before); broken.metadata.push_back(broken.metadata[1]);
     rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Duplicate category accepted");
+    // A category the retained writer never emits (an iPod mini carries 36) cannot
+    // be re-permuted; it is dropped, which is what the reference rewrite yields.
     broken = master_for(before); put(broken.metadata[1], 24, 999);
-    rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Unknown category discarded");
+    const auto with_unknown = rebuild_master_library_indices(broken, after);
+    require(with_unknown.metadata.size() == broken.metadata.size() - 1,
+        "An unknown category was not dropped");
     broken = master_for(before); broken.header[20] = 0;
     rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Ordinary playlist accepted master indices");
     rejects<std::invalid_argument>([&] { rebuild_master_library_indices(master, {}); }, "Track/master count mismatch accepted");
