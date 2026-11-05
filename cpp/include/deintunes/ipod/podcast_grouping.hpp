@@ -26,6 +26,12 @@ struct PodcastGroupingOptions {
     std::uint32_t first_new_entry_id;
     std::span<const std::uint32_t> reserved_entry_ids;
     std::stop_token stop;
+    // A real device may keep album text variants in one group (Apple groups by
+    // album identity). The reference model requires one album per group, so the
+    // database-level rebuild sets this: such a group's header is dropped and each
+    // album gets its own group, which is what a reference rewrite produces. The
+    // plain materializer keeps the strict model behaviour.
+    bool flatten_album_variants = false;
 };
 struct PodcastPlaylistMaterialization {
     PlaylistMaterialization playlist;

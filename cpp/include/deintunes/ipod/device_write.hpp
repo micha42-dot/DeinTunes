@@ -3,6 +3,7 @@
 #include "database_compression.hpp"
 #include "device_models.hpp"
 #include "media_transfer.hpp"
+#include "playcounts.hpp"
 #include <filesystem>
 #include <string>
 
@@ -84,5 +85,47 @@ struct TransferCommitResult {
 // rejected explicitly: their signatures need the USB device UUID/HASHAB master
 // key, which is not ported yet.
 TransferCommitResult commit_transfer(const DeviceInfo& device, const TransferCommitRequest& request,
+    std::stop_token stop = {});
+
+// Folding the device's own session deltas back into the database.
+struct PlayCountCommitResult {
+    bool committed = false;
+    std::size_t entries = 0, changed_tracks = 0, plays = 0, skips = 0, ratings = 0;
+    std::filesystem::path backup;
+    std::vector<std::string> cleared; // device-generated sync state that was removed
+    std::uint16_t hashing_scheme = 0;
+};
+// Folds the device's Play Counts into iTunesDB and then deletes the
+// device-generated sync state (Play Counts, iTunesStats, PlayCounts.plist,
+// OTGPlaylistInfo) — exactly what the retained reference does after committing
+// the deltas. The file is read here, never passed in, so a stale snapshot can
+// never be folded twice.
+// Order: 1. take the writer lock; 2. read the Play Counts file (absent, broken
+// or without any delta means nothing happens at all); 3. read and parse the
+// database as it is on disk; 4. plan the record replacements; 5. compress and
+// sign; 6. keep one backup, write a temporary file, re-read and compare it, then
+// replace the database; 7. clear the sync state. A failed replacement restores
+// the previous database; the sync state is only touched once it is in place.
+PlayCountCommitResult commit_play_counts(const DeviceInfo& device, const DeviceTimeContext& time,
+    std::stop_token stop = {});
+
+// Removing tracks: the database is replaced first, the payload files follow.
+struct RemovalCommitRequest {
+    std::vector<std::uint8_t> database;         // unsigned draft from the author
+    std::vector<std::string> device_locations;  // ":iPod_Control:Music:F00:NAME.ext"
+};
+struct RemovalCommitResult {
+    std::filesystem::path backup, database;
+    std::size_t files_removed = 0;
+    std::uint16_t hashing_scheme = 0;
+};
+// Order: 1. take the writer lock; 2. validate the request against the device;
+// 3. compress and sign; 4. keep one backup, write a temporary file, re-read and
+// compare it, then replace the database; 5. delete the payload files and any
+// folder that became empty. The database goes first on purpose: a failed
+// deletion leaves an unreferenced file, while the opposite order would leave a
+// database that points at missing media. A failed replacement restores the
+// previous database and deletes nothing.
+RemovalCommitResult commit_removal(const DeviceInfo& device, const RemovalCommitRequest& request,
     std::stop_token stop = {});
 } // namespace deintunes::ipod

@@ -23,7 +23,11 @@ Die startbare Qt/C++-Datenbankansicht liegt unter
 öffnet sie ohne Terminal. Sie kann den gespeicherten PC-Mediathekindex lesen,
 enthält aber noch keine PC-Mediathekverwaltung. Eine
 eingelesene iPod-Datenbank oder deren Sicherung ist eine Geräteansicht und wird
-nicht als lokale PC-Mediathek ausgegeben. Es gibt keine Schreib-/Löschaktionen.
+nicht als lokale PC-Mediathek ausgegeben. Schreibaktionen sind der Dateiimport
+per Ziehen und Ablegen, „Play Counts übernehmen…" und „Titel vom iPod
+entfernen…" und „iPod auswerfen…" im Dateimenü; die erste plant den Entwurf,
+fragt nach und schreibt erst nach der Bestätigung, die zweite prüft Pfad und
+Volume-Wurzel, flusht, sperrt und übergibt das Laufwerk dem Betriebssystem.
 
 Für Geräteansichten zeigt das Fenster das Cover des ausgewählten Titels: die
 MHII-Verknüpfung des Datensatzes wird über `read_artwork_preview` in der
@@ -134,21 +138,168 @@ Video, Nano 3G/4G) vollständig. Offen bleiben:
    4. November 2026 endete zweimal **vor** jedem Schreibzugriff: die
    Datenbankversion 0x73 fehlte im Autor (behoben, versionklassenbasiert wie die
    Referenz) und die Datenbank dieses Geräts hat keine Künstlerliste
-   (Dataset 8), die der Autor verlangt. Letzteres ist der nächste Kernschritt:
-   eine leere MHSD-8-Liste synthetisieren wie `write_mhli_empty`. Danach folgen
-   Schreibtest und Sichtprüfung am Gerät sowie Ein-/Auswerfen. Automatische
-   Tests ersetzen das nicht.
+   (Dataset 8), die der Autor verlangt. Beides ist umgesetzt: der Autor
+   synthetisiert eine leere MHSD-8-Liste wie `write_mhli_empty` (bytegleich aus
+   `generated_authoring.hpp`) und die 0x73-Klasse folgt der Referenz. Der
+   Schreibtest auf dem Gerät ist gelaufen (506 → 507 Tracks, Künstlerliste
+   angelegt), das Entfernen ebenfalls (507 → 506, alle 506 verbliebenen Tracks
+   byte-identisch). Offen bleiben die Sichtprüfung am Gerät und der echte
+   Unmount beim Auswerfen; die Ablehnungspfade sind getestet.
 2. **HASH72/HASHAB** — Nano 5G/6G/7G und Shuffle brauchen die USB-Geräte-UUID
    beziehungsweise den HASHAB-Schlüssel; der Schreibweg weist sie derzeit
    ausdrücklich ab.
-3. **Weitere Funktionen** — Cover-Vorschau, Kapitel-Metadaten und das Schreiben
+3. **Weitere Funktionen** — Cover-Vorschau, Kapitel-Metadaten, das Schreiben
    neuer Cover (Bilddatei → Geräteformate → neue Shards plus ArtworkDB, im Titel
-   über `artwork_id_ref` verknüpft) sind vorhanden. Offen bleiben Video,
-   Wiedergabe, Podcast-Abos und lokale Playlistverwaltung als eigene
-   Arbeitspakete sowie ein Bilddatei-Decoder für JPEG/PNG-Eingaben (der Entwurf
-   erwartet bereits dekodierte RGB-Frames).
+   über `artwork_id_ref` verknüpft, JPEG/PNG über Qt dekodiert), Video-Import in
+   den PC-Index, lokale Wiedergabe samt Journal, Podcast-Abos mit Ablage-Regeln
+   und lokale M3U/PLS/XSPF-Playlistbearbeitung sind vorhanden, ebenso die
+   lesende Geräteprüfung (`check_device_integrity`, Referenz
+   `sync/integrity.py`) und der iTunes-Schutz (`protect_from_itunes`, Referenz
+   `sync/itunes_prefs.py`: manueller Sync, kein Auto-Start, History-Block),
+   dazu die Geräteübersicht (`deviceSummary`: Modell, Identität, Signatur,
+   Datenbank, Speicher, Zähler).
+   Offen bleiben Fotos (eigener Foto-Datenbankpfad), Transkodierung fremder
+   Container, die `iTunesPrefs.plist`-Totals und die Sichtprüfung am Gerät.
+
+**Umgesetzt und am Gerät abgenommen am 5. November 2026:** Der Musikweg schreibt
+jetzt wirklich auf einen iPod mini 2G. Fünf Blocker aus echten Apple-Daten sind
+behoben: fehlende Künstlerliste (Container wird byte-gleich zur Referenz
+angelegt und mit den bereits referenzierten Künstlern gefüllt), zu strenge
+Referenzdiagnose für Geräte ohne Künstlerliste, unbekannte Indexkategorie 36,
+Master ohne MHOD 53 und Podcast-Gruppen mit Album-Textvarianten. Ergebnis nach
+zwei Schreibvorgängen: 507 Tracks, 263 Alben, 234 Künstler, 5 Playlists; die
+Python-Referenz liest alles, `cpp/tests/device_diff_check.py` bestätigt 499
+byte-identische Alt-Tracks und 7 gezielte Reparaturen. Details in `README.md`.
+
+**Ebenfalls am Gerät abgenommen:** die Play Counts wandern zurück in die
+Datenbank (`commit_play_counts`). Die Deltas werden über
+`rewrite_database_records` gefaltet, die alte Datenbank gesichert, die Datei
+atomar ersetzt und danach der Geräte-Sync-State gelöscht (`Play Counts`,
+`iTunesStats`, `PlayCounts.plist`, `OTGPlaylistInfo`) — derselbe Ablauf wie in
+der Referenz. Auf dem Gerät: 3 Tracks geändert, 504 von 507 byte-identisch,
+Datei entfernt, zweiter Aufruf ohne Wirkung. Im Fenster: „Play Counts
+übernehmen…" im Dateimenü.
 
 Die Zahl grüner Formatprüfungen bleibt kein Fertigstellungsgrad der Anwendung.
+
+## 2a. GUI-Vorgaben (verbindlich)
+
+Das Fenster folgt **Layout und Funktionen der beibehaltenen Referenz**, nicht einem
+eigenen Entwurf. Maßgeblich sind:
+
+- `native/src/iopenpod/gui/app.py` — `MainWindow._build_ui` (Zeile ~736) und
+  `self.centralStack` (QStackedWidget): die Referenz hat **Seiten** (Gerät,
+  Bibliothek, Sync, Podcasts, Fotos, Einstellungen) statt einer einzigen Tabelle.
+- `native/src/iopenpod/gui/window_layout.py` — Fenstergrößen, Splits, Ränder.
+- `native/src/iopenpod/gui/styles.py` — Farben, Abstände, Zustände.
+- `syncConfirmation.py`, `syncSummary.py`, `device_warnings.py`, `notifications.py`,
+  `latestTask.py`, `podcastDrag.py` — die zugehörigen Dialoge und Rückmeldungen.
+
+Vorgehen bei jedem UI-Schritt: **erst** die Referenzstelle lesen (Seitenaufbau,
+Beschriftungen, Reihenfolge, Dialogtexte), **dann** im Qt-Fenster nachbilden und
+im Qt-Test die Struktur prüfen (Objektnamen der Seiten/Aktionen, aktivierte
+Zustände, Beschriftungen). Deutsch/Englisch bleibt wie in der Referenz doppelt.
+Abweichungen nur, wenn eine Referenzfunktion im Port noch nicht existiert; dann
+wird der Menüpunkt/die Seite sichtbar deaktiviert statt weggelassen.
+
+**Struktur der Referenz (aus `app.py` abgeleitet, Vorgabe für den Umbau):**
+
+- Links eine **Sidebar** (`self.sidebar`) mit Geräteinfo, Kategorien
+  (Musik, Videos, Podcasts, Fotos) und Zuständen: `selectCategory`,
+  `setEjectAvailable`, `setVideoVisible`/`setPodcastVisible`/`setPhotoVisible`,
+  `setTagFixesAvailable`/`setTagFixCount`, `show_save_indicator`,
+  `updateDeviceInfo`, `clearDeviceInfo`, `resetLibraryCategory`.
+- Rechts ein **`QStackedWidget`** (`self.centralStack`) mit Seiten; Index 0 ist
+  die Startseite, Index 5 die „Datenbank-Speicher"-Seite
+  (`_DATABASE_STORAGE_PAGE_INDEX = 5`). Seitenwechsel über
+  `centralStack.setCurrentIndex(...)`, Standardseite über
+  `_refresh_default_page_state()`.
+- Zustand wird beim Neuaufbau **wiederhergestellt**: aktuelle Seite
+  (`restore_page`, geklemmt auf `count()-1`) und gewählte Kategorie
+  (`restore_category`) werden nach einem Rescan erneut gesetzt.
+- Umsetzung im Port: `sidebar_` (eigenes Widget mit denselben Methoden) +
+  `central_` (`QStackedWidget`) in `window.cpp`; die Objektnamen der Seiten und
+  Sidebar-Einträge werden im Qt-Test geprüft.
+- **Bewährte Bauform für die Sidebar** (aus zwei verworfenen Anläufen):
+  *kein* `Q_OBJECT`/eigenes Signal (Callback `std::function<void(int)>` statt
+  moc), Kategorien als checkable `QPushButton` mit Objektnamen
+  `sidebarCategory0…4` (keine `QListWidget::item()`-Nullzugriffe), Status als
+  `QLabel` `sidebarEject`/`sidebarTagFixes`/`sidebarSave`, Geräteblock
+  `sidebarDeviceName`/`sidebarDeviceDetail`; Zustand (Auswerfen verfügbar,
+  Tag-Fix-Zähler) über dynamische Properties (`available`, `count`), damit
+  `retranslate(bool)` die Texte ohne zusätzliche Member rekonstruieren kann.
+  Datei zuerst in `deintunes_qt_view` eintragen und bauen, **bevor** `window.cpp`
+  sie benutzt.
+
+### Umgesetzt am 5. November 2026
+
+`cpp/desktop/sidebar.{hpp,cpp}` trägt die Sidebar mit den oben genannten Methoden:
+Kategorien Gerät, Musik, Videos, Podcasts, Fotos als `QPushButton`
+`sidebarCategory0…4`, Auswurf, Tag-Fixes und Speicherzustand als `QLabel`
+`sidebarEject`/`sidebarTagFixes`/`sidebarSave`, Geräteblock als
+`sidebarDeviceName`/`sidebarDeviceDetail`/`sidebarDeviceSummary`. Der Callback
+`std::function<void(int)> category_changed` ersetzt das pyqtSignal; `available`
+und `count` liegen als dynamische Properties vor.
+
+`window.cpp` setzt links die Sidebar und rechts `QStackedWidget` `centralStack`
+mit sechs Seiten: `pageDevice` (Gerät; Tabelle, Suchfilter, beide Quellenbäume,
+Covervorschau und Podcast-Dock), `pageLibrary`, `pagePodcasts` sowie
+`pageSync`/`pagePhotos`/`pageSettings` als sichtbar deaktivierte Seiten
+(`available=false`). Der Seitenwechsel läuft über die Sidebar-Kategorie
+(`showCategory`; Musik und Videos committen zusätzlich ihre Medienart), `setPage`
+klemmt wie `app.py:1216`, und `applyPageState` stellt Seite und Kategorie nach
+Sprachwechsel oder erneutem Einlesen wieder her. Der Geräteblock wird aus dem
+geladenen Datenstand gefüllt (`app.py:1456-1487`) und beim Schließen geleert; die
+Kategorie „Fotos“ bleibt sichtbar, aber deaktiviert, weil der Foto-Schreibweg
+fehlt.
+
+Tests: `sidebar-tests` (`sidebar-structure-and-state`) und die erweiterten
+`qt-window-tests` (Seitenreihenfolge, Umschaltung, Klemmung,
+Deaktiviert-Zustände, Zustandserhalt).
+
+**iTunesPrefs.plist-Totals (5. November 2026, erledigt):** `prefs_plist.{hpp,cpp}`
+liest und schreibt `EstimatedDeviceTotals` bytegleich zu `plistlib`;
+`protect_from_itunes` schreibt die Plist jetzt mit (eingebettetes `iPodPrefs`,
+neu berechnete Totals, sechzehn Standard-Arrays, fremde Schlüssel bleiben), und
+die Geräteübersicht zeigt die vom Gerät gemeldeten Totals.
+
+**Foto-Writer (5. November 2026, Entwurf):** `build_photo_database` schreibt
+`mhfd`/`mhsd`/`mhli`/`mhii`/`mhla`/`mhba`/`mhlf`/`mhif` bytegleich zum
+Referenz-Serializer (`photos.py:1222-1414`), samt Pfad- und Basenamensregeln.
+Die `.ithmb`-Kacheln fehlen noch (kein Bilddecoder im Kern), deshalb schreibt
+der Port die Datenbank nicht auf ein Gerät und `pagePhotos` bleibt sichtbar
+deaktiviert. Beim Bau wurde der Leser korrigiert (MHOD-Text ab `+12` wie
+`_parse_mhod_string`).
+
+**Sync-Plan light (5. November 2026, erledigt):** `desktop/sync_plan.{hpp,cpp}`
+baut die Vorschau aus `plan_podcast_slots`, den Gerätegrößen, den
+heruntergeladenen Dateien und dem freien Platz (Reihenfolge Entfernungen →
+Übertragungen → fehlende Downloads, Bytes je Richtung, `fits` mit zuerst
+freigegebenem Platz, DE/EN). `pageSync` ist damit eine echte Seite:
+**Datei → Sync-Plan…** (`syncPlan`) zeigt Zusammenfassung und Zeilen in
+`syncPlanText`, der Hinweis nennt „Ablage anwenden…“ als Schreibweg und den
+fehlenden vollständigen Sync-Schreiber. `sync-plan-preview` und der Qt-Test
+decken Plan, Texte, Aktion und Seitenwechsel ab.
+
+**Foto-Seite (5. November 2026):** `pagePhotos` übernimmt `_build_ui` aus
+`gui/widgets/photoBrowser.py`: Kopf mit „Neues Album…“, Drei-Spalten-Splitter
+240/760/340 (Alben `photoAlbums`, Raster `photoGrid`, Betrachter
+`photoViewerTitle`/`photoViewerPreview`/`photoViewerSummary`), Thumbnail-Verweise
+im Leser (`PhotoEntry::thumbs`) und Kacheldekodierung in `photo_image`; die
+Sidebar-Kategorie „Fotos“ ist nur bei gültiger `Photo Database` bedienbar.
+
+**Foto-Export (5. November 2026, erledigt):** „Exportieren…“ folgt
+`photoBrowser.py:1787-1810` (Speichern-Dialog mit den Referenzfiltern, Vorschlag
+aus `_default_export_filename`, Vollbilddatei aus dem MHOD(5)-Block, sonst größte
+Kachel) und ist nur bei ausgewähltem Foto aktiv.
+
+**GUI-Stufe 1 (5. November 2026, erledigt):** Shell nach `window_layout.py`/
+`podsyncHeader.py`/`podsyncShell.py`: 48-px-Kopf `podsyncHeader` mit Marke
+`headerBrand`, links `podsyncLibrary` (Abschnitte „AUF DIESEM PC“/„AUF DIESEM
+IPOD“, Kategorien `libraryCategory0…4`), Mitte `contentPane` mit `locationBar` +
+`centralStack`, rechts die Sidebar. Kategorieklick setzt Seite und Ortzeile; der
+Qt-Test prüft Struktur und Wechsel. Nächste Stufe: `musicBrowser`-Kategorien mit
+`MBListView`-Spalten/Sortierung und die Detailspalte (`browserTrack`).
 
 ## 3. Vollständiger Ersatz
 
@@ -166,8 +317,20 @@ Desktopfenster und lesende PC-Indexanbindung sind vorhanden. Der native
 Ordnerimport ist umgesetzt: `import_media_folder` schreibt den PC-Index
 Python-kompatibel (Sammlungsschlüssel und `PCTrack`-Zeilen), und
 **Datei → Ordner importieren…** führt ihn im Hintergrund aus, meldet den
-Fortschritt, bricht mit `Esc` ab und öffnet die neue Sammlung. Offen sind
-Video/Fotos/Playlists im Import sowie Löschungen. Danach folgen der
+Fortschritt, bricht mit `Esc` ab und öffnet die neue Sammlung. MP4/M4V sind
+inzwischen mit dabei: Die Dauer kommt aus dem Movie-Header, die Art aus dem
+`stik`-Tag, und die Kategorie folgt der Referenz (`movies`, `tv_shows`,
+`videos`). Fotos bleiben dem separaten Foto-Datenbankpfad vorbehalten
+(`photos.py`), nicht dem PC-Index. Die Wartung des PC-Index (`set_index_checked`,
+`invalidate_index_entries`, `record_index_play`, `remove_index_entries` samt
+„Aus dem PC-Index entfernen…") und das Bearbeiten lokaler
+M3U-Playlists steht bereits (`edit_m3u`, bytegleich gegen die Referenz geprüft,
+mit `playlist_file_parity.py`) und ist als „Zu Playlist hinzufügen…"/„Aus
+Playlist entfernen…" im Bearbeiten-Menü angebunden. Das lokale
+Wiedergabe-Journal (`PlaybackStore`/`PlaybackJournal`, WAL-SQLite, gegen
+`playback_store.py` geprüft) und die Wiedergabe im Fenster (Windows-MCI-Player,
+Menü „Wiedergabe", Doppelklick, Fortschritt im Journal) stehen ebenfalls. Danach
+folgen der
 Podcastkatalog und seine Aktualisierungs-/Downloaddienste. Feed-Leser
 (`parse_podcast_feed`, RSS/Atom, gegen feedparser geprüft) und Abo-Speicher
 (`subscriptions.json` auf dem Gerät, beidseitig gegen `PodcastFeed` geprüft)
@@ -182,9 +345,264 @@ Track-Nummer und Wiedergabe zurück ins Abo (`podcast_sync.cpp`, gegen
 (`plan_podcast_slots` nach `build_podcast_managed_plan`, 17 Fälle gegen die
 Referenz geprüft) stehen. Die Play-Counts-Datei wird gelesen und in den
 Abgleich eingerechnet (`playcounts.cpp`, 14 Fälle gegen die Referenz geprüft),
-aber noch nicht in die Datenbank zurückgeschrieben. Offen sind das *Anwenden*
-der Ablage-Regeln (Titel aus der Gerätedatenbank entfernen), das Zurückschreiben
-der Wiedergabezähler und das Bearbeiten der Einstellungen im Fenster.
+und inzwischen auch über „Play Counts übernehmen…" in die Datenbank
+zurückgeschrieben (`commit_play_counts`, auf dem Gerät belegt). Ein einzelner
+Gerätetitel lässt sich über „Titel vom iPod entfernen…" löschen
+(`prepare_media_removal`/`commit_removal`, ebenfalls auf dem Gerät belegt).
+Auch das Bearbeiten der Ablage-Einstellungen im Fenster
+(`PodcastCatalog::update_settings`: Folgenzahl, Füllmodus, Altersgrenze,
+Entfernungs-Methode) und das Anwenden der Regeln (`plan_podcast_slots` →
+`commit_removal`, danach Transfer der bereits geladenen Folgen) sind umgesetzt.
 Lokale Playlistdefinitionen und Wiedergabe
-werden gesondert angebunden. Der sichere manuelle Geräteworkflow
-bleibt parallel dazu der nächste große Kernmeilenstein.
+werden gesondert angebunden. Der sichere manuelle Geräteworkflow bleibt parallel dazu der nächste große Kernmeilenstein.
+
+## 5. November 2026: Gestaltungsschicht und Menüs der Vorlage
+
+Die Qt-Shell hat jetzt eine Token-Schicht (`desktop/design.hpp`) mit den Maßen
+aus `gui/styles.py` (Metrics/Design) und den Farben aus
+`themes/podsync-dark.json`. Fensteraufbau und Stylesheet lesen nur diese Tokens:
+Kopf 48 px, Bibliotheksspalte 248 px mit Rand 12 und Abstand 8, Ortszeile
+(16, 4, 16, 4) mit 28 px Mindesthöhe, Kategoriezeilen Radius 3 / Padding
+`0 12px` / 32 px hoch / 10 pt, Abschnittsköpfe 9 pt DemiBold, Rahmen überall
+`border.subtle`.
+
+Die Menüs folgen in Reihenfolge und Verschachtelung `podsyncHeader.py:36-117`
+(Datei mit Neu ▸ und Podcasts ▸, Bearbeiten mit Playlist ▸ und
+Podcast-Reiheneinstellungen, Ansicht mit „Auf diesem PC“/„Auf diesem iPod“ und
+je sieben Kategorien, Steuerung, iPod mit Verwaltung ▸, Hilfe). Die
+Gerätebefehle liegen unter Verwaltung, nicht mehr im Dateimenü. Nicht portierte
+Einträge sind sichtbar deaktiviert; jedes Menü setzt seine Zustände beim Öffnen
+neu. Die Menüleiste sitzt als eigenes `QMenuBar`-Widget im Kopf (kein nativer
+Menüweg) mit der Verbindungsanzeige rechts. `QMainWindow::menuBar()` wird nicht
+mehr verwendet — der frühere Versuch, die Fenster-Menüleiste umzuhängen, stürzte
+in `show()` ab.
+
+Die Podcast-Seite zeigt die Abo- und Folgenliste (dieselben Modelle wie der
+Gerätebereich), und „Alle Feeds aktualisieren“ (F5) arbeitet die Abos
+nacheinander ab, ohne die Kette bei einem Fehler abzubrechen. Die Sidebar liegt
+in der scrollbaren Gerätespalte `podsyncDevicePane` (Breite Sidebar + 18 = 306,
+transparenter 2-px-Rahmen, Akzentrahmen während eines Ziehvorgangs).
+
+Abnahme: Kernsuite 31/31, Qt-Suite 47/47. Der Widget-Wächter vergleicht jetzt
+die Widgetzahl vor und nach 4.096 Titeln (281/281) und beweist damit direkt,
+dass Zeilen keine Widgets erzeugen.
+
+Offen bleiben Foto löschen, Foto-Import mit zweitem Shard, Cover und
+bearbeitbare Tag-Felder, Alben-/Künstleransichten, Playlist-Editor,
+Einstellungsseite und der vollständige Sync-Schreiber; alle sind im Fenster
+sichtbar deaktiviert.
+
+## Foto löschen
+
+Die Fotoansicht kann jetzt löschen. `remove_photo` (`photo_database`) nimmt den
+Bilddatensatz und alle Album-Mitgliedschaften aus dem Modell, das Fenster fragt
+mit den Referenztexten nach, löscht die vollauflösende Datei über den im
+Datensatz gespeicherten relativen Pfad (fehlende Datei ist kein Fehler) und
+schreibt die Photo Database über den geschützten Weg mit Sicherung, Temp-Datei
+und Rename. Thumbnail-Shards bleiben unverändert, wie in der Referenz. Ohne
+Auswahl ist die Aktion gesperrt (`_update_action_states`).
+
+Abnahme: Kernsuite 31/31, Qt-Suite 47/47, Foto-Parität 19 Prüfungen. Offen
+bleiben Foto-Import mit zweitem Shard, Cover und Tag-Felder, Alben-/
+Künstleransichten, Playlist-Editor, Einstellungsseite und Sync-Schreiber.
+
+
+## Fotos importieren
+
+`import_photo_to_device` schreibt die vollauflösende Kopie als JPEG (Qualität 92,
+atomar ersetzt) und je Geräteformat einen Thumbnail-Rahmen. Die Formate kommen
+aus der Fotodatenbank (Dataset 3); ein Gerät ohne Formate wird abgelehnt statt zu
+raten. Rahmen landen im Shard, den die Datenbank für das Format nennt — ein
+vorhandenes zweites Shard (`F<id>_2.ithmb`) wächst so weiter, ohne erfundene
+Namen; nur ein Format ganz ohne Shard bekommt `F<id>_1.ithmb`. `add_photo` nimmt
+den Datensatz auf, trägt ihn in die Master-Alben ein und lehnt doppelte IDs ab;
+das Fenster vergibt die nächste freie ID und legt die Datenbank über den
+geschützten Weg neu ab. Knopf „Fotos hinzufügen“ neben „Neues Album…“.
+
+Abnahme: Kernsuite 31/31, Qt-Suite 47/47, Foto-Parität 19 Prüfungen; der neue
+`photo_image_test`-Fall prüft Pfad, JPEG-Größe, zwei Rahmen, Offset 0, das
+Anhängen an ein bestehendes Shard und die Ablehnung formatloser Geräte sowie
+unlesbarer Bilder. Offen: Shard-Größen-Vorprüfung (`require_file_size_supported`)
+und der vollständige PC-Foto-Sync mit Bild-Hash-Abgleich.
+
+
+## Auswahl löschen, Neu einlesen, manueller Transfer
+
+Drei Menüeinträge sind jetzt verdrahtet: „Auswahl löschen…“ folgt der offenen
+Ansicht (Gerätetitel → bestätigtes Entfernen, PC-Titel → Verlassen des Index,
+Dateien bleiben), „Neu einlesen“ liest die geöffnete Bibliothek aus ihrer
+Quelldatei neu (Gerätedatenbank bzw. PC-Index mit derselben Sammlungskennung, ohne
+Schreibzugriff) und „Medien manuell auswählen und übertragen…“ startet für
+ausgewählte Dateien und das gewählte Ziel den bestehenden, bestätigten und
+abbrechbaren Übertragungsweg. Alle drei hängen an der Referenz
+(`podsyncHeader.py:96-104`, `:296-311`) und sind ohne passenden Zustand gesperrt.
+
+Abnahme: Qt-Suite 47/47, Kernsuite 31/31 mit neuen Zustandsprüfungen. Bewusst
+offen: die Playlistverwaltung (SQLite-Regel-Playlists mit eigenem Auswerter) und
+die Einstellungsseite (der Port hat noch keine persistierten Einstellungen);
+beide bleiben sichtbar deaktiviert.
+
+
+## Einstellungsdatei und Einstellungsseite
+
+`desktop/settings_store` liest und schreibt `settings.json` am Referenzort
+(`PODSYNC_NATIVE_DATA_DIR/settings`, sonst `%APPDATA%\iOpenPod`), folgt der
+`settings_dir`-Umleitung, schreibt atomar und behält alle Schlüssel, die der Port
+nicht auswertet. Interpretiert werden `ui_language`, `theme_mode` (mit `auto` als
+Rückfall und `theme` als Migrationsquelle) und `log_dir`. Die Seite ersetzt den
+letzten Platzhalter: Sprache, Erscheinungsbild, Protokollordner, Dateipfad; jede
+Änderung wird sofort gespeichert und wirkt direkt. Der Start übernimmt Sprache und
+Farbschema aus der Datei, `--language` gewinnt weiterhin; „Protokollordner öffnen“
+nutzt `log_dir`.
+
+Abnahme: Kernsuite 31/31, Qt-Suite **48/48** mit neuem
+`settings-file-roundtrip` (Standardwerte, Umleitung, unbekannte Felder,
+atomares Speichern, unlesbare Datei unangetastet) und Seitenprüfungen im
+Fenstertest.
+
+
+## Lokale Playlists
+
+`desktop/playlist_store` arbeitet auf `<Bibliotheksordner>/playlists.sqlite3` mit
+dem Referenzschema (`playlists (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)`,
+`application/local_playlists.py:29-52`) und der ID-Regel
+`secrets.randbits(61) | (1 << 61)`; der Payload bleibt Text, unbekannte Schlüssel
+gehen unverändert durch. „Neu ▸ Playlist…“ legt eine reguläre Playlist an,
+„Playlist löschen…“ entfernt eine gespeicherte nach Rückfrage und ist nur frei,
+solange der Store mindestens eine enthält. Regel-Editor und Auswertung bleiben
+offen (Regeln bearbeiten…, Intelligente Playlist…).
+
+Abnahme: Kernsuite 31/31, Qt-Suite **49/49** mit `playlist-store-tests` und der
+zweiseitigen Parität gegen `LocalPlaylistStore` (Port schreibt → Python liest,
+Python schreibt → Port liest).
+
+
+## Musikordner festlegen
+
+„Datei ▸ Musikordner festlegen…“ hängt den gewählten Ordner als
+`{directory, recurse, media_types}` an `media_folders` in `settings.json`
+(`settings_schema.py:214-215`, `infrastructure/media_folders.py`) — ohne
+Doppelaufnahme — und startet danach den bestehenden Ordnerimport in den PC-Index.
+Ein altes `media_folder`-Feld (String) wird als ein Eintrag mit den vier
+Standard-Medientypen gelesen, ohne die Datei umzuschreiben. „Dateien zur
+Mediathek hinzufügen…“ bleibt aus: der Port importiert Ordner, nicht einzelne
+Dateien.
+
+Abnahme: Qt-Suite 49/49, Kernsuite 31/31 mit Eintrag-Rundlauf, Legacy-Migration
+und Menüzustand.
+
+
+## Detailspalte der Bibliothek
+
+Die Detailspalte zeigt Cover, Titel, Künstler, Album, Genre, Jahr, Dauer und die
+Datei- bzw. Cover-Kennung; leere Werte werden ausgeblendet, die Dauer steht im
+Listenformat (`m:ss`/`h:mm:ss`), das Jahr kommt aus dem Gerätezeitstempel. Das
+Cover nutzt dieselbe `read_artwork_preview`-Auflösung und denselben
+Zwischenspeicher wie die Geräteseite; ohne Artwork bleibt es aus (keine
+Ersatzgrafik). Die Felder sind Anzeige — die Referenz bearbeitet Datei-Tags über
+ihren Track-Editor, einen ID3-/MP4-Tag-Writer hat der Port nicht.
+
+Abnahme: Qt-Suite 49/49, Kernsuite 31/31 mit Prüfungen auf Modellgleichheit,
+Auswahlfolge und ausgeblendete Leerwerte.
+
+
+## Alben- und Künstleransicht der Bibliothek
+
+Ein dritter Schalter in der Filterzeile (`libraryGroup`: Titel / Alben /
+Künstler) blendet links eine Gruppenliste (`libraryGroups` in
+`libraryGroupPane`) mit Namen und Titelzahl ein; ein Eintrag filtert die Tabelle
+über einen `QSortFilterProxyModel` auf dem virtuellen `TrackModel`. Die
+Detailspalte bildet die Zeile über `mapToSource` zurück, ein neuer
+Bibliotheksstand baut die Liste neu auf und hebt den Filter auf. Eigene
+Alben-/Künstlerkategorien in der Seitenleiste (mit Covern und Drilldown) bleiben
+offen.
+
+Abnahme: Qt-Suite 49/49, Kernsuite 31/31 mit Proxy-, Gruppen- und Filterprüfungen.
+
+
+## Shard-Größen-Vorprüfung beim Foto-Import
+
+Vor dem ersten Schreibzugriff prüft der Import, ob jeder Thumbnail-Rahmen in
+seinen Shard passt: Die MHNI speichert Offset und Größe 32-bittig, also bricht
+`photo_shard_fits` den Import ab, statt einen nicht adressierbaren Shard zu
+erzeugen. Die Referenz prüft ebenfalls vorab (`photos.py:2118-2177`), aber gegen
+die Dateisystemgrenze des Geräteprofils; der Port kennt kein Profil und nutzt
+deshalb die Grenze seines eigenen Datensatzformats.
+
+Abnahme: Qt-Suite 49/49 mit Grenzwertprüfungen im `photo_image_test`.
+
+
+## Wiedergabe-Warteschlange
+
+Ein Start nimmt die sichtbare Liste als Warteschlange (Bibliotheksseite über den
+Album-/Künstlerfilter zurückgerechnet, sonst die Gerätezeilen) und die gewählte
+Zeile als Einstieg. „Voriger/Nächster Titel“ gehen einen Schritt innerhalb der
+Warteschlange; am Ende eines Titels startet der nächste, der letzte beendet sie.
+Ein neuer Bibliotheksstand verwirft die Warteschlange, solange nichts spielt.
+
+Einschränkung: nur die Sperre ohne Wiedergabe ist automatisiert getestet; das
+Durchschreiten mit echter Audiodatei bleibt ein manueller Prüfschritt (der Test
+startet kein Audio).
+
+Abnahme: Qt-Suite 49/49, Kernsuite 31/31.
+
+
+## Nur ungespielte Folgen
+
+„Podcastdarstellung ▸ Nur ungespielte Folgen“ filtert beide Folgentabellen über
+einen `QSortFilterProxyModel` ohne `Q_OBJECT` (`PodcastEpisodeFilter`). Kriterium
+wie in der Referenz: `listened_override` gewinnt, sonst `play_count > 0` oder
+`last_played > 0`. Das Modell beantwortet dafür `ListenedRole`; „Folge
+herunterladen…“ rechnet die sichtbare Zeile mit `mapToSource` zurück. Freigabe nur
+bei geöffnetem Podcast-Bereich. Nebenbefund: `invalidateRowsFilter()` ist in
+Qt 6.11 veraltet und scheiterte an `-Werror` — jetzt
+`beginFilterChange()`/`endFilterChange(Direction::Rows)`.
+
+Abnahme: Qt-Suite 49/49, Kernsuite 31/31; der Fenstertest prüft 3 → 2 → 3 Zeilen
+beim Umschalten mit einer gespielten Folge.
+
+
+## Zähler bei Podcastreihen
+
+Die Abo-Tabelle hat eine Zählerspalte mit den beiden Modi der Referenz
+(`podsyncHeader.py:208-214`): „Ungehört“ zählt nach
+`podcast_episode_is_listened` (Markierung, sonst `play_count`/`last_played`),
+„Noch nicht auf diesem iPod“ zählt Folgen ohne `ipod_db_track_id`. Die Wahl liegt
+als `podsync_podcast_badge` in `settings.json` (Default „unplayed“) und wird beim
+Start angewandt; ein Moduswechsel setzt das Modell zurück, damit Kopf und Spalte
+sofort stimmen.
+
+Abnahme: Qt-Suite 49/49, Kernsuite 31/31; der Fenstertest prüft „2 unplayed
+episodes“ → „3 not on this iPod“ → zurück, samt gespeichertem Wert.
+## Podcastdarstellung, Gerätescan, Speicher und Backups (Abschluss Paket 5)
+
+Vier Einträge des Menüs sind jetzt echte Funktionen statt Platzhalter:
+
+- **Podcastdarstellung**: „Podcastreihen“ hebt die Sortierung auf (`sort(-1)`),
+  „Neueste Podcasts“ sortiert die Folgenliste nach Datum absteigend
+  (`sort(1, DescendingOrder)`) — die Datumsspalte trägt ISO-Text, das Quellmodell
+  bleibt unberührt (`podsyncHeader.py:201-202`).
+- **iPod auswählen…** (`podsyncHeader.py:96`): `desktop/device_scan.hpp/.cpp`
+  sucht Einhängepunkte mit `iPod_Control/iTunes/iTunesDB` (Windows: alle
+  Laufwerke, sonst `/media`, `/run/media`, `/Volumes`, `/mnt`); die Auswahl geht
+  durch `openDatabase`, ohne Fund erscheint ein Hinweis.
+- **Speicherverwaltung…** (`podsyncHeader.py:107`): `desktop/storage_report.*`
+  meldet Komponente/Größe/Grenze/Details wie `databaseStorageBrowser.py:112-156`
+  — klassische Datei, sechs `.itdb` bei SQLite-Geräten, Artwork- und Foto-Shards,
+  freier Platz. Nur lesend; die Chunk-Aufteilung der Referenz ist nicht portiert
+  und steht als Hinweis dabei.
+- **Geräte-Backups…** (`podsyncHeader.py:105`): `desktop/backup_store.*` kopiert
+  `iTunesDB`/`iTunesCDB`/`ArtworkDB`/`Photo Database` nach
+  `<Einstellungen>/backups/<Gerät>/<Zeitstempel>/` samt atomarem `snapshot.json`.
+  Kein content-addressable Speicher, kein Wiederherstellen, kein Löschen.
+
+Bewusst offen bleiben „Schnell-Buttons in Zeilen“ (Delegate), „Tags
+normalisieren…“ (ohne Tag-Schreiber nur Attrappe), der vollständige
+Sync-Schreiber (nächstes Paket) sowie ein Gruppenbaum für Podcastreihen und eine
+aboübergreifende „Neueste Podcasts“-Liste (zweites Podcastmodell).
+
+Abnahme: Qt-Suite 52/52 (`device-discovery`, `storage-report`, `backup-store`
+neu), Kernsuite 31/31; der Fenstertest prüft die Sortierumschaltung, die
+Aktivierung aller drei Geräteeinträge und den gespeicherten Zählermodus.
+
+

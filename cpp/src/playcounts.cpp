@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // The iPod "Play Counts" file. Reference: itunesdb_parser/playcounts.py.
 #include "deintunes/ipod/playcounts.hpp"
+#include "deintunes/ipod/record_codec.hpp"
 #include "binary.hpp"
 #include <algorithm>
 #include <fstream>
+#include <limits>
 #include <string_view>
 
 namespace deintunes::ipod {
@@ -117,6 +119,84 @@ PlayCountMerge merge_play_counts(std::span<const PlayCountEntry> entries,
         tracks[at].recent_skip_count = 0;
     }
     return result;
+}
+
+PlayCountCommitPlan plan_play_count_commit(const DatabaseContent& database,
+                                           std::span<const PlayCountEntry> entries,
+                                           const DeviceTimeContext& time, std::stop_token stop) {
+    PlayCountCommitPlan plan;
+    plan.entries = entries.size();
+    for (const auto& entry : entries) plan.has_data |= entry.has_data();
+    if (!plan.has_data) return plan;
+    const auto count = std::min(database.tracks.size(), entries.size());
+    std::vector<PlaybackCounters> counters(count);
+    const auto unsigned_field = [&](const RecordIndex& record, std::string_view name) {
+        const auto value = database.field(record, name);
+        return value && std::holds_alternative<std::uint64_t>(*value)
+            ? std::optional<std::uint64_t>(std::get<std::uint64_t>(*value))
+            : std::nullopt;
+    };
+    for (std::size_t at = 0; at < count; ++at) {
+        if (stop.stop_requested()) throw DatabaseError(DatabaseErrorCode::cancelled, 0, "Play Count commit cancelled");
+        const auto& record = database.tracks[at].chunk;
+        auto& counter = counters[at];
+        counter.play_count = static_cast<std::uint32_t>(unsigned_field(record, "play_count_1").value_or(0));
+        counter.play_count_2 = static_cast<std::uint32_t>(unsigned_field(record, "play_count_2").value_or(0));
+        counter.skip_count = static_cast<std::uint32_t>(unsigned_field(record, "skip_count").value_or(0));
+        counter.bookmark_time = static_cast<std::uint32_t>(unsigned_field(record, "bookmark_time").value_or(0));
+        counter.rating = static_cast<std::int32_t>(unsigned_field(record, "rating").value_or(0));
+        // The database stores device Mac time; the counters work in unix seconds.
+        const auto played = unsigned_field(record, "last_played").value_or(0);
+        const auto skipped = unsigned_field(record, "last_skipped").value_or(0);
+        counter.last_played = played ? std::max<std::int64_t>(0, time.mac_to_unix(static_cast<std::uint32_t>(played))) : 0;
+        counter.last_skipped = skipped ? std::max<std::int64_t>(0, time.mac_to_unix(static_cast<std::uint32_t>(skipped))) : 0;
+    }
+    // The counters before the merge: only what the merge really changed may be
+    // written, so an untouched timestamp never takes a conversion round trip.
+    const auto before = counters;
+    plan.merge = merge_play_counts(entries, counters, time);
+    plan.replacements.reserve(count);
+    for (std::size_t at = 0; at < count; ++at) {
+        if (stop.stop_requested()) throw DatabaseError(DatabaseErrorCode::cancelled, 0, "Play Count commit cancelled");
+        const auto& row = database.tracks[at];
+        const auto& counter = counters[at];
+        const auto original = database.bytes({row.chunk.offset, row.chunk.total_length});
+        auto record = read_record(original);
+        // Only values the merge actually changed are written, so an untouched row
+        // keeps every byte. A counter the record cannot hold is left alone: older
+        // MHIT profiles have no skip/bookmark fields at all.
+        const auto write = [&](std::string_view name, std::uint64_t value) {
+            const auto current = unsigned_field(row.chunk, name);
+            if (!current || *current == value) return;
+            set_record_unsigned(record, name, value);
+        };
+        write("play_count_1", counter.play_count);
+        write("play_count_2", counter.play_count_2);
+        write("skip_count", counter.skip_count);
+        write("bookmark_time", counter.bookmark_time);
+        if (counter.rating >= 0 && counter.rating <= 100)
+            write("rating", static_cast<std::uint64_t>(counter.rating));
+        if (counter.app_rating && *counter.app_rating >= 0 && *counter.app_rating <= 100)
+            write("app_rating", static_cast<std::uint64_t>(*counter.app_rating));
+        // Unix seconds go back to device Mac time; a value outside the 32-bit
+        // field is refused instead of being truncated silently.
+        if (counter.last_played != before[at].last_played && counter.last_played > 0) {
+            const auto mac = time.unix_to_mac(counter.last_played);
+            if (mac > std::numeric_limits<std::uint32_t>::max())
+                throw std::out_of_range("Played timestamp exceeds the device field");
+            write("last_played", mac);
+        }
+        if (counter.last_skipped != before[at].last_skipped && counter.last_skipped > 0) {
+            const auto mac = time.unix_to_mac(counter.last_skipped);
+            if (mac > std::numeric_limits<std::uint32_t>::max())
+                throw std::out_of_range("Skipped timestamp exceeds the device field");
+            write("last_skipped", mac);
+        }
+        auto bytes = write_record(record);
+        if (!std::equal(original.begin(), original.end(), bytes.begin(), bytes.end()))
+            plan.replacements.push_back(RecordReplacement{row.chunk.offset, std::move(bytes)});
+    }
+    return plan;
 }
 
 } // namespace deintunes::ipod

@@ -480,6 +480,10 @@ void apply_mp4(MediaFileTags& tags, const std::string& type, std::uint32_t kind,
         if (size >= 1) {
             tags.is_audiobook = data[0] == 2;
             tags.is_podcast = data[0] == 21;
+            // 6 = music video, 9 = movie, 10 = TV show.
+            if (data[0] == 6) tags.video_kind = "music_video";
+            else if (data[0] == 9) tags.video_kind = "movie";
+            else if (data[0] == 10) tags.video_kind = "tv_show";
         }
         return;
     }
@@ -575,7 +579,8 @@ MediaFileTags read_media_tags(const std::filesystem::path& file, std::uintmax_t 
     for (const auto ch : file.extension().string())
         lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
     if (lower == ".mp3") return read_id3(reader);
-    if (lower == ".m4a" || lower == ".m4b") return read_mp4_tags(reader);
-    throw std::runtime_error("Unsupported media format for tags (expected MP3, M4A or M4B)");
+    if (lower == ".m4a" || lower == ".m4b" || lower == ".m4v" || lower == ".mp4") return read_mp4_tags(reader);
+    throw std::runtime_error(
+        "Unsupported media format for tags (expected MP3, M4A, M4B, MP4 or M4V)");
 }
 } // namespace deintunes::ipod

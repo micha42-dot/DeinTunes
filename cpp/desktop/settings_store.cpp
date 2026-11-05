@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+#include "settings_store.hpp"
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QSaveFile>
+
+namespace deintunes::desktop::qt {
+namespace {
+
+constexpr auto kFileName = "settings.json";
+
+QString string_value(const QJsonObject& document, const char* key) {
+    const auto value = document.value(QLatin1String(key));
+    return value.isString() ? value.toString() : QString{};
+}
+
+// settings_schema.py:29-31 and :201-204: the three modes, unknown ids fall back
+// to the automatic choice; the legacy "theme" field carried the palette.
+QString theme_mode_of(const QJsonObject& document) {
+    const auto value = string_value(document, "theme_mode");
+    if (value == QLatin1String("light") || value == QLatin1String("dark") ||
+        value == QLatin1String("auto"))
+        return value;
+    const auto legacy = string_value(document, "theme");
+    if (legacy == QLatin1String("light") || legacy == QLatin1String("dark")) return legacy;
+    return QStringLiteral("auto");
+}
+
+} // namespace
+
+QString default_settings_directory() {
+    // settings_paths.py:54-70.
+    const auto portable = qEnvironmentVariable("PODSYNC_NATIVE_DATA_DIR");
+    if (!portable.isEmpty()) return QDir(portable).filePath(QStringLiteral("settings"));
+    const auto appdata = qEnvironmentVariable("APPDATA");
+    const auto base = appdata.isEmpty() ? QDir::homePath() : appdata;
+    return QDir(base).filePath(QStringLiteral("iOpenPod"));
+}
+
+void SettingsStore::load() {
+    document_ = QJsonObject{};
+    load_error_.clear();
+    loaded_ = false;
+    const auto standard = default_settings_directory();
+    directory_ = standard;
+    path_ = QDir(directory_).filePath(QLatin1String(kFileName));
+    // settings_paths.py:73-95: a redirect at the default location names the real
+    // directory, but only when it exists.
+    {
+        QFile redirect(path_);
+        if (redirect.exists() && redirect.open(QIODevice::ReadOnly)) {
+            const auto data = redirect.readAll();
+            redirect.close();
+            QJsonParseError parse{};
+            const auto parsed = QJsonDocument::fromJson(data, &parse);
+            if (parse.error == QJsonParseError::NoError && parsed.isObject()) {
+                const auto custom = parsed.object().value(QLatin1String("settings_dir")).toString();
+                if (!custom.isEmpty() && custom != standard && QDir(custom).exists()) {
+                    directory_ = custom;
+                    path_ = QDir(directory_).filePath(QLatin1String(kFileName));
+                }
+            }
+        }
+    }
+    QFile file(path_);
+    loaded_ = true; // a missing file is the default state, not an error
+    if (!file.exists()) return;
+    if (!file.open(QIODevice::ReadOnly)) {
+        load_error_ = file.errorString();
+        return;
+    }
+    const auto data = file.readAll();
+    file.close();
+    QJsonParseError parse{};
+    const auto parsed = QJsonDocument::fromJson(data, &parse);
+    if (parse.error != QJsonParseError::NoError) {
+        // settings_persistence.py:144 keeps the defaults and leaves the file alone.
+        load_error_ = parse.errorString();
+        return;
+    }
+    if (!parsed.isObject()) {
+        load_error_ = QStringLiteral("settings file is not an object");
+        return;
+    }
+    document_ = parsed.object();
+}
+
+bool SettingsStore::save(QString& error) {
+    error.clear();
+    if (directory_.isEmpty()) load();
+    if (!QDir().mkpath(directory_)) {
+        error = QStringLiteral("cannot create ") + directory_;
+        return false;
+    }
+    // settings_persistence.py:53-66 writes indent 2 and UTF-8 atomically; QSaveFile
+    // replaces the target the same way (temp file + rename, no visible half file).
+    QSaveFile file(path_);
+    if (!file.open(QIODevice::WriteOnly)) {
+        error = file.errorString();
+        return false;
+    }
+    file.write(QJsonDocument(document_).toJson(QJsonDocument::Indented));
+    if (!file.commit()) {
+        error = file.errorString();
+        return false;
+    }
+    // settings_persistence.py:48-50, :68-77: a custom directory keeps a minimal
+    // redirect at the default location.
+    const auto standard = default_settings_directory();
+    if (directory_ != standard) {
+        QDir().mkpath(standard);
+        QSaveFile redirect(QDir(standard).filePath(QLatin1String(kFileName)));
+        if (redirect.open(QIODevice::WriteOnly)) {
+            QJsonObject only;
+            only.insert(QStringLiteral("settings_dir"), directory_);
+            redirect.write(QJsonDocument(only).toJson(QJsonDocument::Indented));
+            redirect.commit();
+        }
+    }
+    return true;
+}
+
+QString SettingsStore::language() const {
+    // settings_schema.py:210 defaults to German.
+    return string_value(document_, "ui_language") == QLatin1String("en") ? QStringLiteral("en")
+                                                                         : QStringLiteral("de");
+}
+
+void SettingsStore::setLanguage(const QString& value) {
+    document_.insert(QStringLiteral("ui_language"),
+                     value == QLatin1String("en") ? QStringLiteral("en") : QStringLiteral("de"));
+}
+
+QString SettingsStore::themeMode() const { return theme_mode_of(document_); }
+
+void SettingsStore::setThemeMode(const QString& value) {
+    document_.insert(QStringLiteral("theme_mode"),
+                     value == QLatin1String("light") ? QStringLiteral("light")
+                     : value == QLatin1String("dark") ? QStringLiteral("dark")
+                                                      : QStringLiteral("auto"));
+    // The legacy "theme" field stays untouched: the reference only migrates it
+    // while loading (settings_persistence.py:129-132).
+}
+
+QString SettingsStore::logDirectory() const { return string_value(document_, "log_dir"); }
+
+void SettingsStore::setLogDirectory(const QString& value) {
+    document_.insert(QStringLiteral("log_dir"), value);
+}
+
+QString SettingsStore::podcastBadge() const {
+    // settings_schema.py:262 defaults to "unplayed"; an unknown value falls back.
+    return string_value(document_, "podsync_podcast_badge") == QLatin1String("not_transferred")
+               ? QStringLiteral("not_transferred")
+               : QStringLiteral("unplayed");
+}
+
+void SettingsStore::setPodcastBadge(const QString& value) {
+    document_.insert(QStringLiteral("podsync_podcast_badge"),
+                     value == QLatin1String("not_transferred") ? QStringLiteral("not_transferred")
+                                                               : QStringLiteral("unplayed"));
+}
+
+QJsonArray SettingsStore::mediaFolders() const {
+    // infrastructure/media_folders.py keeps a list of entry objects; a file
+    // written before that change only had the single "media_folder" string.
+    const auto value = document_.value(QStringLiteral("media_folders"));
+    if (value.isArray()) return value.toArray();
+    const auto legacy = string_value(document_, "media_folder");
+    if (legacy.isEmpty()) return QJsonArray{};
+    QJsonObject entry;
+    entry.insert(QStringLiteral("directory"), legacy);
+    entry.insert(QStringLiteral("recurse"), true);
+    entry.insert(QStringLiteral("media_types"),
+                 QJsonArray{QStringLiteral("music"), QStringLiteral("video"),
+                            QStringLiteral("photo"), QStringLiteral("playlists")});
+    return QJsonArray{entry};
+}
+
+void SettingsStore::setMediaFolders(const QJsonArray& entries) {
+    document_.insert(QStringLiteral("media_folders"), entries);
+}
+
+} // namespace deintunes::desktop::qt

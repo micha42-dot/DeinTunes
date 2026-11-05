@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "deintunes/ipod/device_write.hpp"
 #include "deintunes/ipod/database_compression.hpp"
+#include "deintunes/ipod/eject.hpp"
 #include "deintunes/ipod/hash58.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include <algorithm>
@@ -28,9 +29,10 @@ Bytes header(const char* magic, std::size_t size) {
     put(bytes, 4, size);
     return bytes;
 }
-Bytes fixture_database(std::uint16_t scheme = 1) {
+Bytes fixture_database(std::uint16_t scheme = 1, std::uint8_t rating = 0) {
     auto track = header("mhit", 212);
     put(track, 16, 1);
+    put(track, 31, rating);
     put(track, 208, 1);
     auto record = track;
     const auto title = write_mhod_text(1, "Existing");
@@ -289,13 +291,152 @@ void checks() {
             "Rejected artwork request created the folder");
     }
 }
+void removal_checks() {
+    Temporary temp;
+    const auto device = make_device(temp.path, fixture_database(0));
+    const auto info = inspect_device(device.root);
+    const auto folder = info.ipod_control / "Music" / "F00";
+    std::filesystem::create_directories(folder);
+    const Bytes payload{1, 2, 3, 4};
+    write_bytes(folder / "OLD.mp3", payload);
+    RemovalCommitRequest request;
+    request.database = read_file(info.database_path);
+    request.device_locations = {":iPod_Control:Music:F00:OLD.mp3"};
+    const auto result = commit_removal(info, request, {});
+    require(result.files_removed == 1, "The removed file survived the commit");
+    require(!std::filesystem::exists(folder / "OLD.mp3"), "The removed file survived the commit");
+    require(std::filesystem::is_regular_file(result.backup), "No database backup was kept");
+    require(std::filesystem::is_regular_file(info.database_path), "The database is missing after removal");
+    require(std::filesystem::exists(info.ipod_control), "iPod_Control was removed with the folder");
+    // Unsafe and duplicate targets are refused before anything is written.
+    request.device_locations = {":iPod_Control:Music:F00:A.mp3", ":iPod_Control:Music:F00:A.mp3"};
+    rejects([&] { commit_removal(info, request, {}); }, "A duplicate removal target was accepted");
+    request.device_locations = {":iPod_Control:Music:F00:../bad.mp3"};
+    rejects([&] { commit_removal(info, request, {}); }, "An unsafe removal target was accepted");
+    request.device_locations = {};
+    rejects([&] { commit_removal(info, request, {}); }, "An empty removal was accepted");
+}
+void eject_checks() {
+    Temporary temp;
+    // Nothing is guessed: an empty or missing path is refused outright.
+    const auto empty = eject_device({});
+    require(empty.refused && !empty.ejected, "An empty eject path was accepted");
+    const auto missing = eject_device(temp.path / "missing");
+    require(missing.refused && !missing.ejected, "A missing eject path was accepted");
+    // A folder without iPod_Control is not an iPod.
+    std::filesystem::create_directories(temp.path / "plain");
+    const auto plain = eject_device(temp.path / "plain");
+    require(plain.refused && !plain.ejected, "A folder without iPod_Control was accepted");
+    // A virtual iPod lives inside the host volume; handing it to an eject API
+    // could detach the system disk, so it must be closed without one.
+    const auto virtual_ipod = temp.path / "virtual";
+    std::filesystem::create_directories(virtual_ipod / "iPod_Control");
+    write_text(virtual_ipod / "iPodInfo.json", "{}");
+    const auto virtual_result = eject_device(virtual_ipod);
+    require(virtual_result.ejected && !virtual_result.refused,
+        "A virtual iPod needed an operating-system eject");
+    // A real device tree inside the host volume is refused before any drive
+    // letter is opened.
+    const auto nested = temp.path / "nested";
+    std::filesystem::create_directories(nested / "iPod_Control");
+    const auto nested_result = eject_device(nested);
+    require(!nested_result.ejected, "A nested device tree was ejected");
+    require(nested_result.refused, "A nested device tree was not refused");
+#if defined(_WIN32)
+    require(nested_result.message.find("root") != std::string::npos,
+        "The nested refusal does not explain the volume-root check");
+#endif
+}
 } // namespace
 
+Bytes play_counts_file(const std::vector<std::array<std::uint32_t, 6>>& rows) {
+    Bytes bytes = header("mhdp", 16);
+    put(bytes, 4, 16);
+    put(bytes, 8, 28);
+    put(bytes, 12, rows.size());
+    for (const auto& row : rows) {
+        Bytes entry(28);
+        put(entry, 0, row[0]);
+        put(entry, 4, row[1]);
+        put(entry, 8, row[2]);
+        put(entry, 12, row[3]);
+        put(entry, 20, row[4]);
+        put(entry, 24, row[5]);
+        bytes.insert(bytes.end(), entry.begin(), entry.end());
+    }
+    return bytes;
+}
+
+void play_count_checks() {
+    Temporary temp;
+    const auto device = make_device(temp.path, fixture_database(0));
+    const auto info = inspect_device(device.root);
+    require(info.hashing_scheme == 0 && info.has_database, "Play Counts fixture device differs");
+    const auto time = DeviceTimeContext::fixed_offset(7200);
+    // One entry played twice and skipped once, with a new rating and bookmark.
+    write_bytes(info.itunes_dir / "Play Counts", play_counts_file({{2, 3'000'000'000u, 5000, 60, 1, 0}}));
+    write_text(info.itunes_dir / "iTunesStats", "stale");
+    const auto entries = read_play_counts(device.root);
+    require(entries && entries->size() == 1, "The fixture Play Counts file was not read");
+    const auto result = commit_play_counts(info, time, {});
+    require(result.committed && result.changed_tracks == 1, "Play Counts were not committed");
+    require(result.plays == 1 && result.skips == 1 && result.ratings == 1, "Merge statistics differ");
+    require(!std::filesystem::exists(info.itunes_dir / "Play Counts"), "Play Counts survived the commit");
+    require(!std::filesystem::exists(info.itunes_dir / "iTunesStats"), "iTunesStats survived the commit");
+    require(std::filesystem::is_regular_file(result.backup), "No database backup was kept");
+    require(std::filesystem::is_regular_file(info.database_path), "The device database is missing");
+    // The folded counters are on disk, the record keeps its profile and the file
+    // is still one readable database.
+    const auto updated = read_database_file(info.database_path);
+    require(updated.tracks.size() == 1 && updated.tracks[0].chunk.header_length == 212,
+        "The committed database changed shape");
+    const auto value = [&](std::string_view name) {
+        const auto field = updated.field(updated.tracks[0].chunk, name);
+        return field && std::holds_alternative<std::uint64_t>(*field) ? std::get<std::uint64_t>(*field) : 0ULL;
+    };
+    require(value("play_count_1") == 2 && value("play_count_2") == 2, "The play count was not folded");
+    require(value("bookmark_time") == 5000, "The bookmark was not folded");
+    require(value("rating") == 60, "The rating was not folded");
+    require(value("last_played") == 3'000'000'000u, "The played timestamp lost its device time");
+    require(value("skip_count") == 1, "The skip count was not folded");
+    // With the file cleared the same commit has nothing to do and writes nothing.
+    require(!read_play_counts(device.root), "The cleared Play Counts file is still readable");
+    const auto again = commit_play_counts(info, time, {});
+    require(!again.committed, "A second commit wrote without a Play Counts file");
+    // A file whose entries carry no delta is left in place, as in the reference.
+    write_bytes(info.itunes_dir / "Play Counts", play_counts_file({{0, 0, 0, 0, 0, 0}}));
+    const auto idle = read_play_counts(device.root);
+    require(idle && idle->size() == 1, "The idle Play Counts file was not read");
+    const auto empty = commit_play_counts(info, time, {});
+    require(!empty.committed, "An idle Play Counts file was committed");
+    require(std::filesystem::is_regular_file(info.itunes_dir / "Play Counts"),
+        "An idle Play Counts file was deleted");
+
+    // A rating the user changed on the device keeps the replaced value as
+    // app_rating — the libgpod convention the reference writer follows.
+    Temporary rated;
+    const auto rated_device = make_device(rated.path, fixture_database(0, 20));
+    const auto rated_info = inspect_device(rated_device.root);
+    write_bytes(rated_info.itunes_dir / "Play Counts", play_counts_file({{0, 0, 0, 60, 0, 0}}));
+    const auto rated_result = commit_play_counts(rated_info, DeviceTimeContext::fixed_offset(7200), {});
+    require(rated_result.committed && rated_result.ratings == 1, "A device rating was not folded");
+    const auto rated_db = read_database_file(rated_info.database_path);
+    const auto rated_value = [&](std::string_view name) {
+        const auto field = rated_db.field(rated_db.tracks.at(0).chunk, name);
+        return field && std::holds_alternative<std::uint64_t>(*field) ? std::get<std::uint64_t>(*field) : 0ULL;
+    };
+    require(rated_value("rating") == 60, "The device rating was not taken over");
+    require(rated_value("app_rating") == 20, "The replaced rating was not kept as app_rating");
+}
 int main() {
     try {
         checks();
+        play_count_checks();
+        removal_checks();
+        eject_checks();
         std::cout << "Validated device inspection, exclusive lock, HASH58 signing, atomic database "
-                     "replacement, backup and rejection paths\n";
+                     "replacement, Play Counts folding/clearing, removal, safe eject refusals, backup and "
+                     "rejection paths\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

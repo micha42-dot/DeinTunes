@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "deintunes/desktop/library.hpp"
+#include "deintunes/ipod/photo_database.hpp"
+#include "deintunes/ipod/prefs_plist.hpp"
 #include "podcast_catalog.hpp"
 #include "podcast_model.hpp"
+#include "settings_store.hpp"
+#include "sidebar.hpp"
 #include "transfer.hpp"
 #include <QAbstractTableModel>
 #include <QMainWindow>
@@ -18,15 +22,38 @@
 #include <utility>
 
 class QLineEdit;
+class QComboBox;
 class QTableView;
 class QTreeView;
 class QProgressBar;
 class QAction;
+class QActionGroup;
 class QLabel;
 class QDockWidget;
 class QPushButton;
+class QStackedWidget;
+class QMenu;
+class QMenuBar;
+class QScrollArea;
+class QListWidget;
+class QSortFilterProxyModel;
 
 namespace deintunes::desktop::qt {
+// Pages of the right-hand stack (DESKTOP-PLAN.md §2a). The reference keeps
+// index 0 as its start page (app.py:553/745); the port's start page is the
+// device view, the library and podcast pages exist, and the three pages whose
+// feature is not ported yet stay visible but disabled.
+inline constexpr int kPageDevice = 0;
+inline constexpr int kPageLibrary = 1;
+inline constexpr int kPagePodcasts = 2;
+inline constexpr int kPageSync = 3;
+inline constexpr int kPagePhotos = 4;
+inline constexpr int kPageSettings = 5;
+// The seven media categories of both source trees (podsyncShell.py:71-73).
+inline constexpr int kMediaCategoryCount = 7;
+class LocalPlayer;
+class PlaybackJournal;
+class PlaybackStore;
 class TrackModel final : public QAbstractTableModel {
 public:
     explicit TrackModel(QObject* parent = nullptr);
@@ -76,7 +103,17 @@ public:
     bool importing() const { return import_running_; }
     bool busy() const { return busy_; }
     QString lastError() const { return last_error_; }
+    // Multi-line device dashboard (model, identity, checksum scheme, database,
+    // storage and library counts) built from read-only inspection.
+    QString deviceSummary() const;
     TrackModel* trackModel() const { return tracks_; }
+    // ── pages and sidebar (DESKTOP-PLAN.md §2a) ───────────────────────────
+    // Page of the right-hand stack; setPage clamps like the reference
+    // (app.py:1216) instead of failing on a shrinking stack.
+    int currentPage() const;
+    void setPage(int page);
+    int pageCount() const;
+    Sidebar* sidebar() const { return sidebar_; }
     void setEnglish(bool english);
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -100,6 +137,17 @@ private:
     void copySelection();
     void retranslate();
     void updateHeading();
+    // Sidebar/pages: a sidebar category selects its page (app.py:1126-1134
+    // _open_device_category/_select_library_category), the music and video
+    // categories also commit their media type to the open library.
+    void showCategory(int category);
+    void applyCategoryFilter(MediaCategory category);
+    // Re-applies the current page (clamped) and the selected category after a
+    // rebuild (app.py:1216-1217).
+    void applyPageState();
+    // Fills the device card of the sidebar from the loaded library
+    // (app.py:1456-1487 onDataReady).
+    void updateSidebarInfo();
     // ── Podcast catalogue of the open device ─────────────────────────────
     // Loads the subscriptions of the current device (or closes them for a PC
     // index), fills both tables and enables the actions that need a selection.
@@ -108,17 +156,163 @@ private:
     void pollPodcasts();
     void subscribePodcast();
     void refreshPodcast();
+    // "Alle Feeds aktualisieren" (podsyncHeader.py:176): one worker at a time,
+    // the next subscription starts when the previous run finished.
+    void refreshAllPodcasts();
     void downloadPodcast();
     void removePodcast();
+    // Edits the storage rules of the selected subscription (slots, fill mode,
+    // clearing) and saves them on the device.
+    void editPodcastSettings();
+    // Applies those rules: removes the tracks the plan drops and transfers the
+    // already downloaded episodes it wants, after a confirmation.
+    void applyPodcastSlots();
     // Sends the downloaded episode to the open device as a podcast track.
     void sendPodcastToDevice();
     // Takes over the state the device reports for the stored subscriptions.
     void reconcilePodcasts();
+    // Folds the device's Play Counts into its database and clears the file.
+    void commitPlayCounts();
+    // Removes the selected device track: plans the draft, asks for consent and
+    // commits database plus payload file. Disabled without a device or selection.
+    void removeSelectedTrack();
+    // "Auswahl löschen…" (podsyncHeader.py:296-311 delete_selection): the open
+    // view decides — a device track is removed from the iPod, a PC track leaves
+    // the library index. The files themselves stay.
+    void deleteSelection();
+    void updateDeviceActions();
+    // Every menu re-derives its enablement when it opens
+    // (podsyncHeader.py:125-126 refresh_menu_actions).
+    void refreshMenuActions();
+    // "● VERBUNDEN" / "● GETRENNT" of the header (podsyncHeader.py:313-317).
+    void updateConnectionLabel();
+    // "Auf diesem iPod" opens a device category through the source tree of the
+    // device page (podsyncHeader.py:71 window._open_device_category).
+    void openDeviceCategory(int category);
+    // "Auf diesem PC" does the same for the saved PC index
+    // (podsyncHeader.py:70 navigate(category) on the local library).
+    void openLibraryCategory(int category);
+    // "Protokollordner öffnen" (podsyncHeader.py:205-213): the log folder below
+    // the reference data directory, or the configured one.
+    void openLogFolder();
+    // Writes the settings document and reports the outcome on the page.
+    void commitSettings();
+    // Local playlists of the reference store (application/local_playlists.py):
+    // "Neu ▸ Playlist…" creates a regular playlist, "Playlist löschen…" removes
+    // one after asking; the rule editor is not ported.
+    void createPlaylist();
+    void deletePlaylist();
+    // "Zähler bei Podcastreihen" (podsyncHeader.py:208-214): sets the counter of
+    // the subscription rows; the caller stores the choice.
+    void applyPodcastBadge(const QString& mode);
+    // "iPod auswählen…" (podsyncHeader.py:96 window.selectDevice): looks for a
+    // mounted iPod and opens its database; nothing is written.
+    void chooseDevice();
+    // "Speicherverwaltung…" (podsyncHeader.py:100): read-only report of the
+    // database files (databaseStorageBrowser.py).
+    void showStorageManagement();
+    // "Geräte-Backups…" (podsyncHeader.py:105): snapshot list with "Backup Now"
+    // (backupBrowser.py, backup_store.hpp).
+    void showDeviceBackups();
+    // Number of stored playlists; 0 when the store cannot be read.
+    int localPlaylistCount();
+    // "Musikordner festlegen…" (settings_schema.py:214-215,
+    // infrastructure/media_folders.py): adds the chosen folder to the settings
+    // file and imports it into the PC index.
+    void chooseMusicFolders();
+    // Local M3U playlists of the PC index: the selected files are added to or
+    // removed from an .m3u/.m3u8 file through the parity-checked editor.
+    void addToPlaylist();
+    void removeFromPlaylist();
+    // Removes the selected rows from the PC index (the files stay untouched).
+    void removeFromIndex();
+    void updatePlaylistActions();
+    // Local playback of the selected PC file: the journal stores the position,
+    // pause and completion; nothing is written to the device.
+    void playSelected();
+    // Playback queue of the last request (app.py:769-782, :853-860): the rows of
+    // the visible list and the index inside it. Previous/next step through it,
+    // and the end of a title continues with the next one (app.py:1015-1018).
+    void playAtIndex(int index);
+    void playPrevious();
+    void playNext();
+    // Rows of the list the user is looking at, for a new queue.
+    std::vector<int> playbackRows();
+    // Row of that list mapped into the model; -1 when nothing is selected.
+    int visibleRow() const;
+    void togglePlaybackPause();
+    void stopPlayback();
+    void pollPlayback();
+    void finishPlayback();
+    void updatePlaybackActions();
+    // Ejects the volume behind the open device after confirmation; the view is
+    // closed afterwards because the source path is gone.
+    void ejectDevice();
+    // Read-only consistency check of the open device: iTunesDB -> files,
+    // iOpenPod.json -> iTunesDB and Music/F** -> iTunesDB orphans.
+    void checkDeviceIntegrity();
+    void pollIntegrity();
+    // Writes the protective iTunesPrefs flags (manual sync, no auto-open, disk
+    // use, sync-history block) so iTunes cannot overwrite the database, and
+    // refreshes iTunesPrefs.plist with the library totals.
+    void protectITunes();
+    // Totals the protective path writes: per-category counts and playtime of
+    // the loaded library (database_commit.py:215-237).
+    ipod::DeviceTotalsInput deviceTotals() const;
+    // Shows the read-only device dashboard.
+    void showDeviceInfo();
+    // Fills the sync page with the preview of what the storage rules would
+    // change; read-only, nothing is written.
+    void refreshSyncPlan();
+    // Fills the photo page (albums, tiles) and the inspector, following
+    // gui/widgets/photoBrowser.py. Read-only.
+    void refreshPhotoPage();
+    void resetPhotoSelection();
+    void updatePhotoSelection();
+    // Writes the selected device picture to a host file (photoBrowser.py:1787).
+    void exportPhoto();
+    // Album actions of the photo page (photoBrowser.py:1836-1892): dialog, model
+    // edit, guarded write, reload.
+    void createPhotoAlbum();
+    void addPhotoToAlbum();
+    void removePhotoFromAlbum();
+    // "Foto löschen" (photoBrowser.py:1894-1905 with :287-303): asks, drops the
+    // record and its memberships, unlinks the full-resolution copy and commits
+    // the database.
+    void deletePhoto();
+    // "Fotos hinzufügen" (translations.json): imports pictures into the device —
+    // full-resolution copy plus one thumbnail per device format — and commits
+    // the Photo Database through the guarded path.
+    void addPhotos();
+    // "Neu einlesen" (podsyncHeader.py:98 window.resyncDevice): reloads the open
+    // library from its source file and re-applies the committed filter.
+    void rescanDevice();
+    // "Medien manuell auswählen und übertragen…" (podsyncHeader.py:100
+    // window.startPCSync): pick media files and start the confirmed transfer.
+    void chooseManualTransfer();
+    // Applies one edit to the device model and commits it.
+    void changePhotoModel(const QString& title,
+                          const std::function<bool(ipod::PhotoDatabaseModel&)>& edit);
+    struct IntegrityOutcome {
+        bool ok = false;
+        std::string summary;
+        std::vector<std::string> details;
+        std::string error;
+    };
     // Where downloaded episodes land on the PC; created on first use.
     std::optional<std::filesystem::path> podcastDirectory();
     // Decodes the selected track's ArtworkDB image on demand and caches the
     // last (device, image) pair; a missing or unreadable cover is not an error.
     void updateCover(int row);
+    // Fills the detail column of the library page (title, artist, album, genre,
+    // year, duration, file/artwork) from the loaded library; row -1 is the empty
+    // state.
+    void updateLibraryDetail(int row);
+    // Group list of the library page: albums or artists of the open collection
+    // (libraryChrome.py:30-33 names Albums/Artists as library categories). The
+    // list filters the track table through a proxy; "Titles" hides it.
+    void refreshLibraryGroups();
+    void applyLibraryGroup();
     LibraryReader reader_;
     std::shared_ptr<const LibrarySnapshot> snapshot_, candidate_;
     std::shared_ptr<const LibrarySnapshot> host_snapshot_, device_snapshot_;
@@ -127,6 +321,14 @@ private:
     std::uint64_t ticket_ = 0;
     bool english_, busy_ = false, opening_ = false;
     QString last_error_;
+    // Shell of DESKTOP-PLAN.md §2a: sidebar on the left, pages on the right.
+    Sidebar* sidebar_ = nullptr;
+    QStackedWidget* central_ = nullptr;
+    // Page and category the window returns to after a rebuild (app.py:1172-1217).
+    int restore_page_ = kPageDevice;
+    int restore_category_ = kSidebarDeviceCategory;
+    // The device card is only re-counted when another library was published.
+    const LibrarySnapshot* sidebar_snapshot_ = nullptr;
     TrackModel* tracks_;
     SourceModel* sources_;
     SourceModel* pc_sources_;
@@ -143,8 +345,53 @@ private:
     // small, but the title updates on every language/theme change.
     QString device_label_;
     std::filesystem::path device_label_root_;
-    QAction *open_, *open_pc_, *import_, *close_, *exit_, *copy_, *cancel_, *about_;
-    QTimer poll_, debounce_, transfer_poll_, import_poll_;
+    QAction *open_, *open_pc_, *import_, *commit_counts_, *remove_track_, *eject_, *integrity_,
+        *protect_itunes_, *device_info_, *sync_plan_, *playlist_add_, *playlist_remove_, *index_remove_,
+        *playback_play_, *playback_pause_, *playback_stop_, *close_, *exit_, *copy_, *cancel_,
+        *about_;
+    // ── menus (podsyncHeader.py:36-133) ────────────────────────────────────
+    QMenu *file_menu_ = nullptr, *edit_menu_ = nullptr, *view_menu_ = nullptr, *playback_menu_ = nullptr,
+        *device_menu_ = nullptr, *device_tools_menu_ = nullptr, *view_local_menu_ = nullptr,
+        *view_device_menu_ = nullptr, *new_menu_ = nullptr, *podcast_view_menu_ = nullptr,
+        *playlist_menu_ = nullptr, *marked_menu_ = nullptr, *help_menu_ = nullptr,
+        *theme_menu_ = nullptr, *language_menu_ = nullptr, *podcast_menu_ = nullptr;
+    // The bar lives in the header, not in QMainWindow's menu area
+    // (podsyncHeader.py:31-33, window_layout.py:16).
+    QMenuBar* header_menus_ = nullptr;
+    // Reference entries whose feature is not ported: visible, never enabled.
+    QAction *new_playlist_ = nullptr, *new_smart_playlist_ = nullptr, *add_files_ = nullptr,
+        *music_folders_ = nullptr, *library_maintenance_ = nullptr, *delete_selection_ = nullptr,
+        *playlist_rules_ = nullptr, *playlist_delete_ = nullptr, *podcast_row_settings_ = nullptr,
+        *marked_check_ = nullptr, *marked_uncheck_ = nullptr, *settings_ = nullptr,
+        *overview_ = nullptr, *podcast_series_ = nullptr, *podcast_latest_ = nullptr,
+        *podcast_unplayed_ = nullptr, *quick_actions_ = nullptr, *previous_track_ = nullptr,
+        *next_track_ = nullptr, *select_device_ = nullptr, *rescan_device_ = nullptr,
+        *manual_transfer_ = nullptr, *playlist_transfer_ = nullptr, *backups_ = nullptr,
+        *storage_manage_ = nullptr, *tag_normalize_ = nullptr, *photos_ = nullptr,
+        *open_logs_ = nullptr;
+    std::array<QAction*, kMediaCategoryCount> view_local_actions_{}, view_device_actions_{};
+    // "Podcastreihen"/"Neueste Podcasts": one presentation at a time
+    // (podsyncHeader.py:201-202).
+    QActionGroup* podcast_presentation_group_ = nullptr;
+    // "Zähler bei Podcastreihen": two exclusive counter modes
+    // (podsyncHeader.py:208-214).
+    QMenu* podcast_badge_menu_ = nullptr;
+    QAction* podcast_badge_unplayed_ = nullptr, *podcast_badge_not_transferred_ = nullptr;
+    QLabel* header_connection_ = nullptr;
+    // Settings file of the port (settings_store.hpp) and the page's controls.
+    SettingsStore settings_store_;
+    QComboBox* settings_language_ = nullptr, *settings_theme_ = nullptr;
+    QLineEdit* settings_log_ = nullptr;
+    // Library page: album/artist grouping (libraryChrome.py:30-33).
+    QComboBox* library_group_ = nullptr;
+    QListWidget* library_groups_ = nullptr;
+    QSortFilterProxyModel* library_proxy_ = nullptr;
+    // "Nur ungespielte Folgen" (localPodcastBrowser.py:53-55) filters both
+    // episode tables without touching the catalogue.
+    PodcastEpisodeFilter* podcast_episode_filter_ = nullptr;
+    // Scrollable device pane around the sidebar (window_layout.py:72-84).
+    QScrollArea* device_pane_ = nullptr;
+    QTimer poll_, debounce_, transfer_poll_, import_poll_, integrity_poll_;
     // One background import at a time. The worker never touches widgets; it
     // publishes an outcome under the mutex and flips the atomic flag.
     bool import_running_ = false;
@@ -153,6 +400,13 @@ private:
     std::shared_ptr<ImportOutcome> import_outcome_;
     std::shared_ptr<std::stop_source> import_stop_;
     std::mutex import_mutex_;
+    // Same pattern for the read-only device check; it never touches widgets.
+    bool integrity_running_ = false;
+    std::thread integrity_thread_;
+    std::shared_ptr<std::atomic<bool>> integrity_done_;
+    std::shared_ptr<IntegrityOutcome> integrity_outcome_;
+    std::shared_ptr<std::stop_source> integrity_stop_;
+    std::mutex integrity_mutex_;
     QTranslator translation_;
     std::unique_ptr<TransferController> transfer_;
     QString transfer_database_path_;
@@ -167,10 +421,24 @@ private:
     QLabel* podcast_status_ = nullptr;
     QPushButton *podcast_subscribe_button_ = nullptr, *podcast_refresh_button_ = nullptr,
                 *podcast_download_button_ = nullptr, *podcast_send_button_ = nullptr,
-                *podcast_remove_button_ = nullptr;
+                *podcast_remove_button_ = nullptr, *podcast_settings_button_ = nullptr,
+                *podcast_apply_button_ = nullptr;
     QAction *podcast_show_ = nullptr, *podcast_subscribe_ = nullptr, *podcast_refresh_ = nullptr,
-            *podcast_download_ = nullptr, *podcast_send_ = nullptr, *podcast_remove_ = nullptr;
+            *podcast_download_ = nullptr, *podcast_send_ = nullptr, *podcast_remove_ = nullptr,
+            *podcast_settings_ = nullptr, *podcast_apply_ = nullptr;
     QTimer podcast_poll_;
     std::filesystem::path podcast_root_;
+    // Index of the next subscription of a running "refresh all" chain; -1 when
+    // no chain is queued.
+    int podcast_refresh_next_ = -1;
+    // Local playback: one file at a time, tracked by the host-owned journal.
+    std::unique_ptr<LocalPlayer> player_;
+    std::unique_ptr<PlaybackStore> playback_store_;
+    std::unique_ptr<PlaybackJournal> playback_journal_;
+    QTimer playback_poll_;
+    bool playback_paused_ = false;
+    // The queue of the last playback request and the position inside it.
+    std::vector<int> playback_queue_;
+    int playback_index_ = -1;
 };
 } // namespace deintunes::desktop::qt

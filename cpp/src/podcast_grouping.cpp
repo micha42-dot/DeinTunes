@@ -119,7 +119,7 @@ PodcastPlaylistMaterialization materialize_podcast_playlist(const RecordDocument
     validate_playlist(source); const auto by_id = identities(tracks, options.stop);
     Allocator ids(options.first_new_entry_id);
     for (const auto id : options.reserved_entry_ids) ids.reserve(id);
-    struct OldGroup { const RecordDocument* record; std::optional<std::string_view> album; };
+    struct OldGroup { const RecordDocument* record; std::optional<std::string_view> album; bool dropped = false; };
     std::vector<OldGroup> old_groups; std::unordered_map<std::string_view, const RecordDocument*> groups_by_album;
     std::unordered_map<std::uint32_t, const RecordDocument*> old_tracks; std::unordered_set<std::uint32_t> entry_ids;
     std::vector<std::uint32_t> previous;
@@ -160,8 +160,19 @@ PodcastPlaylistMaterialization materialize_podcast_playlist(const RecordDocument
         if (grouped) {
             if (!current || !id || record_unsigned(entry.header, "group_id_ref") != record_unsigned(current->record->header, "group_id"))
                 throw std::invalid_argument("Dangling, mixed or misplaced podcast group reference");
-            if (current->album && *current->album != track->album) throw std::invalid_argument("Existing podcast group contains different album identities");
-            current->album = track->album;
+            // Every member must carry the same album as the group's first member.
+            // Members with album text variants are handled one level up: the
+            // database-level rebuild sets `flatten_album_variants` and this header
+            // is then dropped so each album gets its own group — the shape a
+            // reference full rewrite produces.
+            if (current->album && *current->album != track->album) {
+                if (!options.flatten_album_variants)
+                    throw std::invalid_argument("Existing podcast group contains different album identities");
+                current->album.reset();
+                current->dropped = true;
+            } else {
+                current->album = track->album;
+            }
         } else {
             if (record_unsigned(entry.header, "group_id_ref")) throw std::invalid_argument("Flat source has dangling podcast parent");
         }
@@ -172,7 +183,7 @@ PodcastPlaylistMaterialization materialize_podcast_playlist(const RecordDocument
         }
         previous.push_back(track_id);
     }
-    for (const auto& group : old_groups) if (group.album && !groups_by_album.emplace(*group.album, group.record).second)
+    for (const auto& group : old_groups) if (!group.dropped && group.album && !groups_by_album.emplace(*group.album, group.record).second)
         throw std::invalid_argument("Multiple podcast groups have the same album identity");
     std::vector<PodcastTrack> selected_tracks; selected_tracks.reserve(selection.size()); std::unordered_set<std::uint32_t> selected;
     for (const auto value : selection) {
@@ -297,6 +308,9 @@ PodcastPlaylistDatabaseDraft rebuild_podcast_playlist(const DatabaseContent& db,
         PlaylistMaterialization updated;
         if (copy->dataset_type == 3) {
             PodcastGroupingOptions options{context.next}; options.reserved_entry_ids = context.reserved; options.stop = stop;
+            // A device may keep album text variants in one group; the database-level
+            // rebuild accepts that and rebuilds the group per album text.
+            options.flatten_album_variants = true;
             auto grouped = materialize_podcast_playlist(source, tracks, selection, options);
             detail::advance_podcast_entry_context(context, grouped);
             result.added_group_ids = std::move(grouped.added_group_ids); result.removed_group_ids = std::move(grouped.removed_group_ids);

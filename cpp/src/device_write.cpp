@@ -432,4 +432,171 @@ TransferCommitResult commit_transfer(const DeviceInfo& device, const TransferCom
     return {backup, database_path, created.size(), artwork_files_written, device.compressed,
             device.hashing_scheme};
 }
+
+PlayCountCommitResult commit_play_counts(const DeviceInfo& device,
+                                         const DeviceTimeContext& time, std::stop_token stop) {
+    if (!device.has_database)
+        throw std::invalid_argument("This device has no database to commit Play Counts into");
+    if (device.hashing_scheme == 2 || device.hashing_scheme == 3)
+        throw std::runtime_error("This device needs HASH72/HASHAB signing, which still requires the host USB "
+                                 "identity; Play Counts cannot be committed");
+    constexpr std::uintmax_t limit = 512ULL * 1024 * 1024;
+    PlayCountCommitResult result;
+    result.hashing_scheme = device.hashing_scheme;
+    // The deltas come from this device's own file: a caller snapshot cannot be
+    // folded twice, because a cleared file leaves nothing to read.
+    const auto entries = read_play_counts(device.root, 16ULL * 1024 * 1024);
+    if (!entries) return result;
+    result.entries = entries->size();
+    bool has_data = false;
+    for (const auto& entry : *entries) has_data |= entry.has_data();
+    if (!has_data) return result;
+    DeviceLock lock(device.ipod_control);
+    // The database exactly as it is on disk, decoded when it is an iTunesCDB.
+    auto stored = read_bytes(device.database_path, limit);
+    if (device.compressed) stored = decode_itunes_database(stored, limit, stop).bytes;
+    const auto database = read_database(std::move(stored), stop);
+    auto plan = plan_play_count_commit(database, *entries, time, stop);
+    result.plays = plan.merge.plays;
+    result.skips = plan.merge.skips;
+    result.ratings = plan.merge.ratings;
+    // No delta and no changed row mean no write at all: a device that has nothing
+    // to report must not be touched.
+    if (!plan.has_data || plan.replacements.empty()) return result;
+    auto rewritten = rewrite_database_records(database.bytes(), plan.replacements, limit);
+    if (!rewritten.content_changed) return result;
+    auto bytes = std::move(rewritten.bytes);
+    if (device.compressed) bytes = encode_itunescdb(bytes, 1, limit, stop);
+    if (device.hashing_scheme == 1) {
+        sign_hash58(bytes, device.identity.firewire_id);
+        if (!verify_hash58(bytes, device.identity.firewire_id))
+            throw std::logic_error("HASH58 signature verification failed");
+    }
+    if (device.compressed) {
+        auto decoded = decode_itunes_database(bytes, limit, stop);
+        (void)read_database(std::move(decoded.bytes), stop);
+    }
+    check(stop);
+    const auto database_path = device.database_path;
+    const auto suffix = database_path.filename().string();
+    const auto temporary = database_path.parent_path() / (suffix + ".deintunes-tmp");
+    const auto backup = database_path.parent_path() / (suffix + ".deintunes-backup");
+    std::error_code error;
+    std::filesystem::remove(backup, error);
+    error.clear();
+    std::filesystem::copy_file(database_path, backup, std::filesystem::copy_options::overwrite_existing, error);
+    if (error) throw std::runtime_error("Cannot back up the device database: " + error.message());
+    try {
+        std::filesystem::remove(temporary, error);
+        error.clear();
+        write_file(temporary, bytes);
+        if (read_bytes(temporary, limit) != bytes)
+            throw std::runtime_error("Temporary database differs from the prepared bytes");
+        replace_file(temporary, database_path);
+    } catch (...) {
+        error.clear();
+        std::filesystem::remove(temporary, error);
+        error.clear();
+        std::filesystem::copy_file(backup, database_path, std::filesystem::copy_options::overwrite_existing, error);
+        throw;
+    }
+    result.backup = backup;
+    result.changed_tracks = plan.replacements.size();
+    result.committed = true;
+    // Clear the device-generated sync state, exactly like a reference commit. The
+    // database is already in place; a failure here is reported, never rolled back.
+    for (const auto* name : {"Play Counts", "iTunesStats", "PlayCounts.plist", "OTGPlaylistInfo"}) {
+        check(stop);
+        error.clear();
+        const auto removed = std::filesystem::remove(device.itunes_dir / name, error);
+        if (error)
+            throw std::runtime_error(std::string("The database was committed, but its device-generated sync "
+                                                 "state could not be cleared (") + name + "): " + error.message());
+        if (removed) result.cleared.emplace_back(name);
+    }
+    return result;
+}
+RemovalCommitResult commit_removal(const DeviceInfo& device, const RemovalCommitRequest& request,
+                                    std::stop_token stop) {
+    if (!device.has_database) throw std::invalid_argument("This device has no database to update");
+    if (device.hashing_scheme == 2 || device.hashing_scheme == 3)
+        throw std::runtime_error("This device needs HASH72/HASHAB signing, which still requires the host USB "
+                                 "identity; tracks cannot be removed");
+    if (request.device_locations.empty()) throw std::invalid_argument("Removal needs at least one device file");
+    if (request.database.empty()) throw std::invalid_argument("Removal needs a database draft");
+    DeviceLock lock(device.ipod_control);
+    // Every location is validated before anything is touched.
+    std::vector<std::filesystem::path> targets;
+    targets.reserve(request.device_locations.size());
+    std::set<std::filesystem::path> seen;
+    for (const auto& location : request.device_locations) {
+        const auto relative = device_relative(location);
+        if (!seen.insert(relative).second) throw std::invalid_argument("Duplicate removal target: " + location);
+        targets.push_back(device.root / relative);
+    }
+    {
+        // The draft must be a readable database; a corrupted draft never reaches disk.
+        auto draft = request.database;
+        (void)read_database(std::move(draft), stop);
+    }
+    constexpr std::uintmax_t limit = 512ULL * 1024 * 1024;
+    Bytes database = request.database;
+    if (device.compressed) database = encode_itunescdb(database, 1, limit, stop);
+    if (device.hashing_scheme == 1) {
+        sign_hash58(database, device.identity.firewire_id);
+        if (!verify_hash58(database, device.identity.firewire_id))
+            throw std::logic_error("HASH58 signature verification failed");
+    }
+    if (device.compressed) {
+        auto decoded = decode_itunes_database(database, limit, stop);
+        (void)read_database(std::move(decoded.bytes), stop);
+    }
+    check(stop);
+    const auto database_path = device.database_path;
+    const auto suffix = database_path.filename().string();
+    const auto temporary = database_path.parent_path() / (suffix + ".deintunes-tmp");
+    const auto backup = database_path.parent_path() / (suffix + ".deintunes-backup");
+    std::error_code error;
+    std::filesystem::remove(backup, error);
+    error.clear();
+    std::filesystem::copy_file(database_path, backup, std::filesystem::copy_options::overwrite_existing, error);
+    if (error) throw std::runtime_error("Cannot back up the device database: " + error.message());
+    try {
+        std::filesystem::remove(temporary, error);
+        error.clear();
+        write_file(temporary, database);
+        if (read_bytes(temporary, limit) != database)
+            throw std::runtime_error("Temporary database differs from the prepared bytes");
+        replace_file(temporary, database_path);
+    } catch (...) {
+        error.clear();
+        std::filesystem::remove(temporary, error);
+        error.clear();
+        std::filesystem::copy_file(backup, database_path, std::filesystem::copy_options::overwrite_existing, error);
+        throw;
+    }
+    RemovalCommitResult result;
+    result.backup = backup;
+    result.database = database_path;
+    result.hashing_scheme = device.hashing_scheme;
+    // The database no longer references these files: only now are they removed.
+    for (std::size_t at = 0; at < targets.size(); ++at) {
+        check(stop);
+        error.clear();
+        const auto removed = std::filesystem::remove(targets[at], error);
+        if (error)
+            throw std::runtime_error("The database was updated, but this file could not be removed (" +
+                request.device_locations[at] + "): " + error.message());
+        if (removed) ++result.files_removed;
+        // A folder that just became empty goes too, but never above iPod_Control.
+        auto folder = targets[at].parent_path();
+        error.clear();
+        if (folder.string().size() > device.ipod_control.string().size() &&
+            std::filesystem::is_empty(folder, error) && !error) {
+            error.clear();
+            std::filesystem::remove(folder, error);
+        }
+    }
+    return result;
+}
 } // namespace deintunes::ipod

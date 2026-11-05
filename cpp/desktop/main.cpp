@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStyleHints>
 #include <QTimer>
 #include <cstdio>
 #include <exception>
@@ -40,10 +41,23 @@ int main(int argc, char** argv) {
     parser.addOption({"pc-index", "Read an existing PC media-index.sqlite3 file", "path"});
     parser.addOption({"fetch-feed", "Fetch a podcast feed and print the summary as JSON", "url"});
     parser.process(application);
-    if (parser.value("language") != "de" && parser.value("language") != "en") parser.showHelp(2);
+    // The settings file supplies the language and the appearance when the
+    // command line does not (settings_persistence.py:80-146).
+    deintunes::desktop::qt::SettingsStore settings;
+    settings.load();
+    const auto language = parser.isSet("language") ? parser.value("language") : settings.language();
+    if (language != "de" && language != "en") parser.showHelp(2);
     if (parser.isSet("pc-index") && !parser.positionalArguments().isEmpty()) parser.showHelp(2);
     if (parser.isSet("fetch-feed")) return fetch_feed_probe(parser.value("fetch-feed"));
-    deintunes::desktop::qt::Window window(parser.value("language") == "en"); window.show();
+    {
+        // settings_schema.py:29-31: auto leaves the scheme to the operating system.
+        const auto mode = settings.themeMode();
+        QGuiApplication::styleHints()->setColorScheme(
+            mode == QLatin1String("light") ? Qt::ColorScheme::Light
+            : mode == QLatin1String("dark") ? Qt::ColorScheme::Dark
+                                            : Qt::ColorScheme::Unknown);
+    }
+    deintunes::desktop::qt::Window window(language == "en"); window.show();
     if (!parser.positionalArguments().isEmpty()) QTimer::singleShot(0, &window, [&] { window.openDatabase(parser.positionalArguments().first()); });
     else if (parser.isSet("pc-index")) QTimer::singleShot(0, &window, [&] { window.openHostIndex(parser.value("pc-index")); });
     return application.exec();

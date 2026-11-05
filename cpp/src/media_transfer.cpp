@@ -309,6 +309,44 @@ MediaFileFacts probe_mp4(Reader& reader, bool audiobook_extension, const MediaPr
     facts.vbr = false;
     return facts;
 }
+// Video containers have no audio sample table to measure; the movie header's
+// presentation duration is what iTunesDB stores. Only the header is read.
+MediaFileFacts probe_mp4_video(Reader& reader, bool m4v_extension, const MediaProbeLimits& limits) {
+    if (reader.size() > limits.max_bytes) throw std::runtime_error("MP4 file exceeds the byte budget");
+    std::optional<Box> moov;
+    for (std::uint64_t offset = 0; offset + 8 <= reader.size();) {
+        const auto box = read_box(reader, offset, reader.size());
+        if (!box) throw std::runtime_error("Invalid MP4 box structure");
+        if (box->type == "moov") {
+            moov = box;
+            break;
+        }
+        offset += box->size;
+    }
+    if (!moov) throw std::runtime_error("MP4 file has no moov box");
+    const auto mvhd = child(reader, *moov, "mvhd");
+    if (!mvhd) throw std::runtime_error("MP4 file has no movie header");
+    const auto bytes = reader.read_bytes(mvhd->offset + mvhd->header, 32);
+    if (bytes.size() < 20) throw std::runtime_error("Truncated MP4 movie header");
+    std::uint32_t timescale = 0;
+    std::uint64_t duration = 0;
+    if (bytes[0] == 1) {
+        if (bytes.size() < 32) throw std::runtime_error("Truncated MP4 movie header");
+        timescale = be32(bytes.data() + 20);
+        duration = be64(bytes.data() + 24);
+    } else {
+        timescale = be32(bytes.data() + 12);
+        duration = be32(bytes.data() + 16);
+    }
+    if (!timescale) throw std::runtime_error("MP4 movie header has no timescale");
+    const auto duration_ms = duration * 1000 / timescale;
+    if (!duration_ms) throw std::runtime_error("MP4 video duration is zero");
+    MediaFileFacts facts;
+    facts.filetype = m4v_extension ? "m4v" : "mp4";
+    facts.size_bytes = static_cast<std::uint32_t>(reader.size());
+    facts.duration_ms = static_cast<std::uint32_t>(duration_ms);
+    return facts;
+}
 std::string device_stem(std::uint64_t value) {
     static constexpr char digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     std::string stem(4, '0');
@@ -370,7 +408,10 @@ MediaFileFacts probe_media_file(const std::filesystem::path& file, MediaProbeLim
     if (extension == U".mp3") facts = probe_mp3(reader, file, limits, stop);
     else if (extension == U".m4a" || extension == U".m4b")
         facts = probe_mp4(reader, extension == U".m4b", limits, stop);
-    else throw std::runtime_error("Unsupported media format (expected MP3, M4A or M4B)");
+    else if (extension == U".m4v" || extension == U".mp4")
+        facts = probe_mp4_video(reader, extension == U".m4v", limits);
+    else
+        throw std::runtime_error("Unsupported media format (expected MP3, M4A, M4B, MP4 or M4V)");
     facts.size_bytes = static_cast<std::uint32_t>(size);
     check(stop);
     return facts;

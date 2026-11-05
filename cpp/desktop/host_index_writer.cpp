@@ -14,6 +14,7 @@
 #include <QSqlQuery>
 #include <QUuid>
 #include <algorithm>
+#include <ctime>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -100,16 +101,24 @@ std::string file_stamp(const std::filesystem::path& path) {
     return "v1:" + std::to_string(nanoseconds) + ":" + std::to_string(file.size());
 }
 
-std::string configuration_key(const std::filesystem::path& folder, bool recurse) {
+std::string configuration_key(const std::filesystem::path& folder, bool recurse,
+                              const std::vector<std::string>& media_types) {
     // json.dumps([...], sort_keys=True): keys are directory, media_types, recurse.
     // The reference keeps the folder string verbatim (it only normcases the
     // dedupe key), so a normcased path would produce a different collection.
-    // Only audio is imported, so the collection declares the music media type.
+    // Video support adds "video" (and "photo" when the photo database lands) to
+    // the same list the retained application writes.
     std::error_code error;
     auto absolute = std::filesystem::absolute(folder, error);
     if (error) absolute = folder;
+    std::string types;
+    for (const auto& type : media_types) {
+        if (!types.empty()) types += ", ";
+        types += python_json_string(type);
+    }
+    if (types.empty()) types = "\"music\"";
     const auto text = "[{\"directory\": " + python_json_string(utf8(absolute)) +
-                      ", \"media_types\": [\"music\"], \"recurse\": " + (recurse ? "true" : "false") + "}]";
+                      ", \"media_types\": [" + types + "], \"recurse\": " + (recurse ? "true" : "false") + "}]";
     return QCryptographicHash::hash(QByteArray::fromStdString(text), QCryptographicHash::Sha256)
         .toHex().toStdString();
 }
@@ -126,6 +135,10 @@ void exec(QSqlQuery& query, const QString& statement) {
 bool audio_extension(const QString& suffix) {
     const auto lower = suffix.toLower();
     return lower == ".mp3" || lower == ".m4a" || lower == ".m4b";
+}
+bool video_extension(const QString& suffix) {
+    const auto lower = suffix.toLower();
+    return lower == ".m4v" || lower == ".mp4";
 }
 QJsonValue nullable(const std::string& value) {
     return value.empty() ? QJsonValue(QJsonValue::Null) : QJsonValue(QString::fromStdString(value));
@@ -148,6 +161,10 @@ std::optional<int> rating_from_popm(const ipod::MediaFileTags& tags) {
 QByteArray metadata_json(const std::filesystem::path& file, const std::filesystem::path& root,
                          const ipod::MediaFileFacts& facts, const ipod::MediaFileTags& tags) {
     const QFileInfo info(QString::fromStdString(utf8(file)));
+    const auto suffix = info.suffix().toLower();
+    // Videos carry no extracted artwork hash in the reference index.
+    // QFileInfo::suffix() drops the leading dot, so compare without it.
+    const bool is_video = suffix == "m4v" || suffix == "mp4";
     std::error_code error;
     const auto relative = std::filesystem::relative(file, root, error);
     std::string title = tags.title;
@@ -194,14 +211,15 @@ QByteArray metadata_json(const std::filesystem::path& file, const std::filesyste
     row.insert("explicit_flag", 0);
     row.insert("has_lyrics", false);
     row.insert("art_hash",
-        tags.cover_art.empty()
+        tags.cover_art.empty() || is_video
             ? QJsonValue(QJsonValue::Null)
             : QJsonValue(QString::fromStdString(
                   QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(tags.cover_art.data()),
                                                       static_cast<qsizetype>(tags.cover_art.size())),
                                            QCryptographicHash::Md5).toHex().toStdString())));
-    row.insert("is_video", false);
-    row.insert("video_kind", QString());
+    row.insert("is_video", is_video);
+    row.insert("video_kind", is_video ? QString::fromStdString(tags.video_kind.empty() ? "movie" : tags.video_kind)
+                                       : QString());
     row.insert("show_name", nullable(tags.show_name));
     row.insert("season_number", nullable(tags.tv_season, tags.tv_season != 0));
     row.insert("episode_number", QJsonValue(QJsonValue::Null));
@@ -210,7 +228,7 @@ QByteArray metadata_json(const std::filesystem::path& file, const std::filesyste
     row.insert("network_name", nullable(tags.network_name));
     row.insert("sort_show", nullable(tags.sort_show));
     row.insert("is_podcast", tags.is_podcast);
-    row.insert("is_audiobook", tags.is_audiobook || info.suffix().toLower() == ".m4b");
+    row.insert("is_audiobook", tags.is_audiobook || suffix == "m4b");
     row.insert("category", nullable(tags.category));
     row.insert("podcast_url", nullable(tags.podcast_rss_url));
     row.insert("podcast_enclosure_url", nullable(tags.podcast_enclosure_url));
@@ -227,15 +245,19 @@ QByteArray metadata_json(const std::filesystem::path& file, const std::filesyste
 } // namespace
 
 HostImportResult import_media_folder(const std::filesystem::path& index, const std::filesystem::path& folder,
-                                     bool recurse, std::stop_token stop) {
+                                     bool recurse, std::stop_token stop,
+                                     const std::vector<std::string>& media_types) {
     std::error_code error;
     if (!std::filesystem::is_directory(folder, error) || error)
         fail("Import folder is missing or not a directory: " + utf8(folder));
+    const auto wants_audio = std::find(media_types.begin(), media_types.end(), "music") != media_types.end();
+    const auto wants_video = std::find(media_types.begin(), media_types.end(), "video") != media_types.end();
     std::vector<std::filesystem::path> files;
     const auto collect = [&](const std::filesystem::directory_entry& entry) {
         if (!entry.is_regular_file(error) || error) { error.clear(); return; }
-        if (!audio_extension(QString::fromStdString(utf8(entry.path().extension())))) return;
-        files.push_back(entry.path());
+        const auto suffix = QString::fromStdString(utf8(entry.path().extension()));
+        if (wants_audio && audio_extension(suffix)) { files.push_back(entry.path()); return; }
+        if (wants_video && video_extension(suffix)) files.push_back(entry.path());
     };
     const auto options = std::filesystem::directory_options::skip_permission_denied;
     if (recurse) {
@@ -258,7 +280,7 @@ HostImportResult import_media_folder(const std::filesystem::path& index, const s
     std::sort(files.begin(), files.end());
     HostImportResult result;
     result.candidates = files.size();
-    result.configuration = configuration_key(folder, recurse);
+    result.configuration = configuration_key(folder, recurse, media_types);
 
     Connection connection;
     connection.database.setDatabaseName(QString::fromStdString(utf8(index)));
@@ -318,6 +340,149 @@ HostImportResult import_media_folder(const std::filesystem::path& index, const s
         throw;
     }
     return result;
+}
+
+namespace {
+
+// Opens the index for maintenance and guarantees the columns older indexes lack.
+template <class Work>
+void with_index(const std::filesystem::path& index, Work work) {
+    Connection connection;
+    connection.database.setDatabaseName(QString::fromStdString(utf8(index)));
+    if (!connection.database.open())
+        fail("Cannot open the PC index: " + connection.database.lastError().text().toStdString());
+    QSqlQuery query(connection.database);
+    exec(query, "PRAGMA journal_mode=WAL");
+    exec(query, "CREATE TABLE IF NOT EXISTS tracks (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, "
+                "stamp TEXT NOT NULL, metadata TEXT NOT NULL, added REAL NOT NULL, "
+                "plays INTEGER NOT NULL DEFAULT 0)");
+    exec(query, "PRAGMA table_info(tracks)");
+    std::set<QString> columns;
+    while (query.next()) columns.insert(query.value(1).toString());
+    for (const auto& name : {QStringLiteral("last_played"), QStringLiteral("unchecked")})
+        if (!columns.contains(name))
+            exec(query, "ALTER TABLE tracks ADD COLUMN " + name + " INTEGER NOT NULL DEFAULT 0");
+    work(connection.database);
+}
+
+QString index_key(const std::filesystem::path& path) {
+    return QString::fromStdString(index_path_key(path));
+}
+
+} // namespace
+
+void set_index_checked(const std::filesystem::path& index,
+                       std::span<const std::filesystem::path> paths, bool checked) {
+    with_index(index, [&](QSqlDatabase& database) {
+        if (!database.transaction()) fail("Cannot start the PC index transaction");
+        try {
+            for (const auto& path : paths) {
+                QSqlQuery query(database);
+                if (!query.prepare("UPDATE tracks SET unchecked=? WHERE path=?"))
+                    fail("Cannot prepare the checked statement");
+                query.addBindValue(checked ? 0 : 1);
+                query.addBindValue(index_key(path));
+                if (!query.exec())
+                    fail("Cannot update the checked flag: " + query.lastError().text().toStdString());
+            }
+            if (!database.commit()) fail("Cannot commit the checked flag");
+        } catch (...) {
+            database.rollback();
+            throw;
+        }
+    });
+}
+
+void invalidate_index_entries(const std::filesystem::path& index,
+                              std::span<const std::filesystem::path> paths) {
+    with_index(index, [&](QSqlDatabase& database) {
+        if (!database.transaction()) fail("Cannot start the PC index transaction");
+        try {
+            for (const auto& path : paths) {
+                QSqlQuery query(database);
+                if (!query.prepare("UPDATE tracks SET stamp='' WHERE path=?"))
+                    fail("Cannot prepare the invalidate statement");
+                query.addBindValue(index_key(path));
+                if (!query.exec())
+                    fail("Cannot invalidate the PC entry: " + query.lastError().text().toStdString());
+            }
+            if (!database.commit()) fail("Cannot commit the invalidation");
+        } catch (...) {
+            database.rollback();
+            throw;
+        }
+    });
+}
+
+void record_index_play(const std::filesystem::path& index, const std::filesystem::path& path) {
+    with_index(index, [&](QSqlDatabase& database) {
+        QSqlQuery query(database);
+        if (!query.prepare("UPDATE tracks SET plays=plays+1,last_played=? WHERE path=?"))
+            fail("Cannot prepare the play statement");
+        query.addBindValue(static_cast<qlonglong>(std::time(nullptr)));
+        query.addBindValue(index_key(path));
+        if (!query.exec()) fail("Cannot count the play: " + query.lastError().text().toStdString());
+    });
+}
+
+std::size_t remove_index_entries(const std::filesystem::path& index,
+                                 std::span<const std::filesystem::path> paths) {
+    std::size_t removed = 0;
+    with_index(index, [&](QSqlDatabase& database) {
+        if (!database.transaction()) fail("Cannot start the PC index transaction");
+        try {
+            std::set<QString> removed_keys;
+            for (const auto& path : paths) {
+                QSqlQuery query(database);
+                if (!query.prepare("DELETE FROM tracks WHERE path=?"))
+                    fail("Cannot prepare the removal statement");
+                query.addBindValue(index_key(path));
+                if (!query.exec()) fail("Cannot remove the PC entry: " + query.lastError().text().toStdString());
+                if (query.numRowsAffected() > 0) {
+                    removed += static_cast<std::size_t>(query.numRowsAffected());
+                    removed_keys.insert(index_key(path));
+                }
+            }
+            // Snapshots must not keep pointing at rows that no longer exist.
+            if (!removed_keys.empty()) {
+                QSqlQuery snapshots(database);
+                if (!snapshots.exec("SELECT configuration, paths FROM snapshots"))
+                    fail("Cannot read the PC snapshots");
+                std::vector<std::pair<QString, QString>> updates;
+                while (snapshots.next()) {
+                    const auto document = QJsonDocument::fromJson(snapshots.value(1).toString().toUtf8());
+                    if (!document.isArray()) continue;
+                    QJsonArray kept;
+                    bool changed = false;
+                    for (const auto& value : document.array()) {
+                        if (removed_keys.contains(value.toString())) {
+                            changed = true;
+                            continue;
+                        }
+                        kept.append(value);
+                    }
+                    if (changed)
+                        updates.emplace_back(snapshots.value(0).toString(),
+                                             QString::fromUtf8(QJsonDocument(kept).toJson(QJsonDocument::Compact)));
+                }
+                snapshots.finish();
+                for (const auto& [configuration, paths_json] : updates) {
+                    QSqlQuery statement(database);
+                    if (!statement.prepare("UPDATE snapshots SET paths=? WHERE configuration=?"))
+                        fail("Cannot prepare the snapshot update");
+                    statement.addBindValue(paths_json);
+                    statement.addBindValue(configuration);
+                    if (!statement.exec())
+                        fail("Cannot update the PC snapshot: " + statement.lastError().text().toStdString());
+                }
+            }
+            if (!database.commit()) fail("Cannot commit the PC index removal");
+        } catch (...) {
+            database.rollback();
+            throw;
+        }
+    });
+    return removed;
 }
 
 } // namespace deintunes::desktop::qt

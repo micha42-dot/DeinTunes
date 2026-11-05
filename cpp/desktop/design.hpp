@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Token layer of the desktop shell.
+//
+// Every measurement and colour the port draws with comes from one place here
+// instead of a literal at the call site: gui/styles.py owns ``Metrics`` and
+// ``Design``, the palette comes from themes/podsync-dark.json. Nothing in this
+// header invents a value; each constant keeps the reference location it was
+// taken from so a later reference change can be traced.
+#include <QChar>
+#include <QLatin1String>
+#include <QString>
+#include <utility>
+
+namespace deintunes::desktop::qt::style {
+
+// ── type and control scale (native/src/iopenpod/gui/styles.py:376-442) ──────
+namespace metrics {
+// Text roles use points consistently (styles.py:420-434).
+inline constexpr int FONT_XS = 9;
+inline constexpr int FONT_SM = 9;
+inline constexpr int FONT_MD = 10;
+inline constexpr int FONT_LG = 11;
+inline constexpr int FONT_XL = 11;
+inline constexpr int FONT_XXL = 12;
+inline constexpr int FONT_TITLE = 13;
+inline constexpr int FONT_PAGE_TITLE = 14;
+inline constexpr int FONT_SIDEBAR = 10;
+inline constexpr int FONT_SIDEBAR_SECTION = 9;
+inline constexpr int FONT_BROWSER_TITLE = 12;
+inline constexpr int SIDEBAR_WIDTH = 288;   // styles.py:419
+inline constexpr int SCROLLBAR_W = 8;       // styles.py:420
+inline constexpr int SCROLLBAR_MIN_H = 36;  // styles.py:421
+inline constexpr int BTN_PADDING_V = 8;     // styles.py:423
+inline constexpr int BTN_PADDING_H = 16;    // styles.py:424
+} // namespace metrics
+
+// ── design primitives (styles.py:498-533) ───────────────────────────────────
+namespace design {
+inline constexpr int GRID = 4;                // styles.py:505
+inline constexpr int PAGE_MARGIN = 16;        // styles.py:506
+inline constexpr int CONTENT_GAP = 12;        // styles.py:507
+inline constexpr int CONTROL_GAP = 8;         // styles.py:508
+inline constexpr int CONTROL_RADIUS = 6;      // styles.py:510
+inline constexpr int PANEL_RADIUS = 8;        // styles.py:511
+inline constexpr int CONTROL_HEIGHT_SM = 32;  // styles.py:514
+inline constexpr int CONTROL_HEIGHT_MD = 32;  // styles.py:515
+inline constexpr int CONTROL_HEIGHT_LG = 36;  // styles.py:516
+inline constexpr int ICON_BUTTON_SIZE = 32;   // styles.py:517
+inline constexpr int FIELD_PADDING_V = 4;     // styles.py:519
+inline constexpr int FIELD_PADDING_H = 12;    // styles.py:520
+inline constexpr int BUTTON_WEIGHT = 500;         // styles.py:524
+inline constexpr int BUTTON_WEIGHT_STRONG = 600;  // styles.py:525
+inline constexpr int SIDEBAR_ROW_HEIGHT = 32;     // styles.py:528
+inline constexpr int SIDEBAR_ICON_SIZE = 18;      // styles.py:529
+inline constexpr int SIDEBAR_OUTER_MARGIN = 12;   // styles.py:530
+inline constexpr int SIDEBAR_ROW_RADIUS = 3;      // styles.py:531
+inline constexpr int SIDEBAR_ROW_PADDING = 12;    // styles.py:532
+inline constexpr int SIDEBAR_SECTION_GAP = 8;     // styles.py:533
+// Shell geometry the reference fixes at the widget instead of in styles.py.
+inline constexpr int HEADER_HEIGHT = 48;         // podsyncHeader.py:19
+inline constexpr int HEADER_MARGIN_H = 16;       // podsyncHeader.py:22
+inline constexpr int HEADER_MARGIN_V = 6;        // podsyncHeader.py:22
+inline constexpr int HEADER_SPACING = 12;        // podsyncHeader.py:23
+inline constexpr int LIBRARY_PANE_WIDTH = 248;   // podsyncShell.py:15
+inline constexpr int LOCATION_BAR_HEIGHT = 28;   // libraryChrome.py:27
+inline constexpr int LOCATION_BAR_MARGIN_V = 4;  // libraryChrome.py:16
+inline constexpr int CONNECTION_PADDING_V = 5;   // podsyncHeader.py:317
+inline constexpr int CONNECTION_PADDING_H = 10;  // podsyncHeader.py:317
+} // namespace design
+
+// ── palette (native/src/iopenpod/themes/podsync-dark.json) ──────────────────
+// The paint name after the arrow is what the reference asks for
+// (styles.py paint_css("surface.default") and friends).
+inline constexpr auto canvas = "#1C1D20";          // background      → canvas.default
+inline constexpr auto background_alt = "#222428";  // background_alt  → surface.inset
+inline constexpr auto surface = "#292C31";         // surface         → surface.default
+inline constexpr auto surface_raised = "#33373D";  // surface_raised  → surface.raised
+inline constexpr auto surface_hover = "#454C57";   //                 → surface.hover
+inline constexpr auto border_default = "#454C57";  // border          → border.default
+inline constexpr auto border_subtle = "#33373D";   //                 → border.subtle
+inline constexpr auto text_primary = "#F1F2F4";    // text_primary    → text.primary
+inline constexpr auto text_secondary = "#C3C8D0";  // text_secondary  → text.secondary
+inline constexpr auto text_tertiary = "#A0A8B4";   // text_tertiary   → text.tertiary
+inline constexpr auto text_disabled = "#7D8794";   // text_disabled   → text.disabled
+inline constexpr auto accent = "#73ADFF";          // accent          → control.primary.fill
+inline constexpr auto accent_light = "#9AC3FF";    // accent_light    → control.primary.hover_fill
+inline constexpr auto danger = "#FF8993";          // danger
+inline constexpr auto success = "#65D49A";         // success         → status.success.text
+inline constexpr auto warning = "#EFBC69";         // warning
+
+// One table for the {token} placeholders of the sheet below: colours keep the
+// literal from the theme file, measurements their constant, so the sheet cannot
+// drift away from the two lists above.
+inline QString expand_tokens(QString css) {
+    const std::pair<const char*, QString> tokens[] = {
+        {"canvas", QLatin1String(canvas)},
+        {"background_alt", QLatin1String(background_alt)},
+        {"surface", QLatin1String(surface)},
+        {"surface_raised", QLatin1String(surface_raised)},
+        {"surface_hover", QLatin1String(surface_hover)},
+        {"border_default", QLatin1String(border_default)},
+        {"border_subtle", QLatin1String(border_subtle)},
+        {"text_primary", QLatin1String(text_primary)},
+        {"text_secondary", QLatin1String(text_secondary)},
+        {"text_tertiary", QLatin1String(text_tertiary)},
+        {"text_disabled", QLatin1String(text_disabled)},
+        {"accent", QLatin1String(accent)},
+        {"accent_light", QLatin1String(accent_light)},
+        {"danger", QLatin1String(danger)},
+        {"success", QLatin1String(success)},
+        {"warning", QLatin1String(warning)},
+        {"font_xs", QString::number(metrics::FONT_XS)},
+        {"font_sm", QString::number(metrics::FONT_SM)},
+        {"font_md", QString::number(metrics::FONT_MD)},
+        {"font_lg", QString::number(metrics::FONT_LG)},
+        {"font_xl", QString::number(metrics::FONT_XL)},
+        {"font_xxl", QString::number(metrics::FONT_XXL)},
+        {"font_title", QString::number(metrics::FONT_TITLE)},
+        {"font_sidebar", QString::number(metrics::FONT_SIDEBAR)},
+        {"font_sidebar_section", QString::number(metrics::FONT_SIDEBAR_SECTION)},
+        {"font_browser_title", QString::number(metrics::FONT_BROWSER_TITLE)},
+        {"control_radius", QString::number(design::CONTROL_RADIUS)},
+        {"panel_radius", QString::number(design::PANEL_RADIUS)},
+        {"sidebar_row_radius", QString::number(design::SIDEBAR_ROW_RADIUS)},
+        {"sidebar_row_padding", QString::number(design::SIDEBAR_ROW_PADDING)},
+        {"sidebar_row_height", QString::number(design::SIDEBAR_ROW_HEIGHT)},
+        {"control_gap", QString::number(design::CONTROL_GAP)},
+        {"page_margin", QString::number(design::PAGE_MARGIN)},
+        {"scrollbar_w", QString::number(metrics::SCROLLBAR_W)},
+        {"scrollbar_min_h", QString::number(metrics::SCROLLBAR_MIN_H)},
+        {"field_padding_v", QString::number(design::FIELD_PADDING_V)},
+        {"field_padding_h", QString::number(design::FIELD_PADDING_H)},
+    };
+    for (const auto& token : tokens)
+        css.replace(QLatin1Char('{') + QLatin1String(token.first) + QLatin1Char('}'), token.second);
+    return css;
+}
+
+
+
+// The application sheet. Only standard widgets are styled; nothing paints
+// itself in this port.
+inline QString style_sheet() {
+    return expand_tokens(QStringLiteral(R"qss(
+QMainWindow, QDialog { background: {canvas}; }
+QWidget { color: {text_primary}; }
+#podsyncHeader { background: {canvas}; border-bottom: 1px solid {border_subtle}; }
+#headerBrand { color: {text_primary}; font-size: {font_xl}pt; font-weight: 700; }
+#headerConnection { color: {text_tertiary}; font-size: {font_xs}pt; font-weight: 600; padding: 5px 10px; }
+#podsyncLibrary { background: {background_alt}; border: none; border-right: 1px solid {border_subtle}; }
+#librarySectionLocal, #librarySectionDevice { color: {text_secondary}; font-size: {font_sidebar_section}pt; font-weight: 600; background: transparent; border: none; padding: 0 4px 2px 4px; }
+#podsyncLibrary QPushButton { text-align: left; padding: 0px {sidebar_row_padding}px; min-height: {sidebar_row_height}px; border: none; border-radius: {sidebar_row_radius}px; background: transparent; color: {text_primary}; font-size: {font_sidebar}pt; font-weight: 400; }
+#podsyncLibrary QPushButton:hover { background: {surface_hover}; }
+#podsyncLibrary QPushButton:pressed { background: {surface}; }
+#podsyncLibrary QPushButton:checked { background: {surface_raised}; color: {text_primary}; font-weight: 600; }
+#podsyncLibrary QPushButton:disabled { color: {text_disabled}; background: transparent; }
+#sidebar { background: {canvas}; border: none; border-left: 1px solid {border_subtle}; }
+/* device pane: transparent frame that turns accent while a drop is over it
+   (window_layout.py:72-81 podsyncDropActive) */
+QScrollArea#podsyncDevicePane { background: {canvas}; border: 2px solid transparent; }
+QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {accent}; }
+#sidebar QPushButton { text-align: left; padding: 0px {sidebar_row_padding}px; min-height: {sidebar_row_height}px; border: none; border-radius: {sidebar_row_radius}px; background: transparent; color: {text_primary}; font-size: {font_sidebar}pt; font-weight: 400; }
+#sidebar QPushButton:hover { background: {surface_hover}; }
+#sidebar QPushButton:checked { background: {surface_raised}; color: {text_primary}; font-weight: 600; }
+#sidebar QPushButton:disabled { color: {text_disabled}; background: transparent; }
+#sidebar QLabel { background: transparent; border: none; }
+#locationBar { color: {text_primary}; font-size: {font_sm}pt; font-weight: 600; background: {canvas}; border: none; border-bottom: 1px solid {border_subtle}; }
+QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px 8px; color: {text_primary}; selection-background-color: {accent}; selection-color: {canvas}; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 1px solid {accent}; }
+QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_subtle}; selection-background-color: {accent}; selection-color: {canvas}; }
+QPushButton { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 5px 12px; color: {text_primary}; }
+QPushButton:hover { background: {surface_raised}; }
+QPushButton:pressed { background: {surface_hover}; }
+QPushButton:disabled { color: {text_disabled}; border-color: {border_subtle}; }
+QTableView, QTreeView, QListView, QListWidget { background: {canvas}; alternate-background-color: {background_alt}; border: none; color: {text_primary}; selection-background-color: {surface_raised}; selection-color: #FFFFFF; }
+QHeaderView::section { background: {background_alt}; color: {text_tertiary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 5px 8px; font-weight: 600; }
+QTableCornerButton::section { background: {background_alt}; border: none; }
+QMenuBar { background: transparent; color: {text_secondary}; }
+QMenuBar::item { background: transparent; padding: 8px 12px; border-radius: {control_radius}px; }
+QMenuBar::item:selected { background: {surface_hover}; color: {text_primary}; }
+QMenu { background: {surface}; border: 1px solid {border_subtle}; padding: 4px; }
+QMenu::item { padding: 5px 24px 5px 12px; border-radius: 4px; }
+QMenu::item:selected { background: {accent}; color: {canvas}; }
+QMenu::separator { height: 1px; background: {border_subtle}; margin: 4px 8px; }
+QSplitter::handle { background: {background_alt}; }
+#browserTrack { background: {background_alt}; border-left: 1px solid {border_subtle}; }
+#browserTrack QLabel { color: {text_secondary}; }
+QStatusBar { background: {background_alt}; color: {text_tertiary}; }
+QStatusBar::item { border: none; }
+QScrollBar:vertical { background: transparent; width: {scrollbar_w}px; margin: 0; }
+QScrollBar::handle:vertical { background: {surface_raised}; border-radius: 4px; min-height: {scrollbar_min_h}px; }
+QScrollBar::handle:vertical:hover { background: {surface_hover}; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar:horizontal { background: transparent; height: {scrollbar_w}px; margin: 0; }
+QScrollBar::handle:horizontal { background: {surface_raised}; border-radius: 4px; min-width: {scrollbar_min_h}px; }
+QScrollBar::handle:horizontal:hover { background: {surface_hover}; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QTabBar::tab { background: {background_alt}; color: {text_tertiary}; padding: 6px 12px; border: none; }
+QTabBar::tab:selected { background: {surface}; color: {text_primary}; }
+)qss"));
+}
+
+// Style of the "● VERBUNDEN" / "● GETRENNT" indicator of the header
+// (podsyncHeader.py:313-317).
+inline QString connection_style(bool connected) {
+    return QStringLiteral("font-size: %1pt; font-weight: 600; color: %2; padding: %3px %4px;")
+        .arg(metrics::FONT_XS)
+        .arg(QLatin1String(connected ? success : text_tertiary))
+        .arg(design::CONNECTION_PADDING_V)
+        .arg(design::CONNECTION_PADDING_H);
+}
+
+} // namespace deintunes::desktop::qt::style
+

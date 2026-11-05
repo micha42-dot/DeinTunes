@@ -32,6 +32,12 @@ try {
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_feed_parity.py') --executable (Join-Path $buildPath 'podcast-feed-tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast feed compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_store_parity.py') --executable (Join-Path $buildPath 'podcast-store-tests.exe')
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\playlist_file_parity.py') --executable (Join-Path $buildPath 'playlist-file-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ playlist file compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\playback_store_parity.py') --executable (Join-Path $buildPath 'playback-store-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ playback journal compatibility failed' }
+
+
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast subscription compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_fetch_parity.py') --executable (Join-Path $buildPath 'podcast-fetch-tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast feed retrieval compatibility failed' }
@@ -41,6 +47,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast reconciliation compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_plan_parity.py') --executable (Join-Path $buildPath 'podcast-plan-tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast slot planning compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\device_prefs_parity.py') --executable (Join-Path $buildPath 'device-prefs-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ iTunes preference compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\photo_database_parity.py') --executable (Join-Path $buildPath 'photo-database-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ photo database compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\photo_thumbs_parity.py') --executable (Join-Path $buildPath 'photo-thumbs-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ photo thumbnail compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\playlist_store_parity.py') --executable (Join-Path $buildPath 'playlist-store-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ local playlist store compatibility failed' }
     if ($Deploy) {
         $appPath = Join-Path $buildPath 'app'
         $resolvedApp = [IO.Path]::GetFullPath($appPath)

@@ -30,6 +30,9 @@ struct MediaFileTags {
     std::string sort_show, show_locale, podcast_enclosure_url, podcast_rss_url;
     std::uint32_t year = 0, track_number = 0, total_tracks = 0, disc_number = 0, total_discs = 0;
     bool is_podcast = false, is_audiobook = false;
+    // MP4 "stik" content kind: "movie", "tv_show" or "music_video"; empty for
+    // audio files and unknown kinds. The category of the PC index follows it.
+    std::string video_kind;
     // Embedded chapter markers: Nero "chpl" in MP4 containers and ID3v2 CHAP
     // frames in MP3 files. Already normalized (ordered, bounded, nonempty
     // titles) or empty when the file exposes no usable timeline.

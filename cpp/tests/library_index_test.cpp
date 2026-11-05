@@ -111,20 +111,39 @@ void master_checks() {
     const auto broken_bytes = write_record(broken);
     rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Unknown jump padding discarded");
     require(write_record(broken) == broken_bytes, "Rejected rebuild changed source");
-    // A device may carry only one half of a category: an iPod mini has the
-    // permutation (MHOD 52) without any letter-jump table (MHOD 53). The present
-    // half is regenerated and nothing is invented.
     broken = master_for(before); broken.metadata.erase(broken.metadata.begin() + 2);
-    const auto half_pair = rebuild_master_library_indices(broken, after);
-    require(half_pair.metadata.size() == broken.metadata.size(),
-        "A present category half was not preserved");
+    rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Missing category pair accepted");
+    // An older device carries the permutations with no letter-jump table at all
+    // (an iPod mini has no MHOD 53 anywhere); that whole shape is accepted and
+    // nothing is invented on top of it.
+    broken = master_for(before);
+    broken.metadata.erase(std::remove_if(broken.metadata.begin(), broken.metadata.end(),
+        [](const auto& object) { return object.size() > 12 && object[12] == 53; }), broken.metadata.end());
+    require(!broken.metadata.empty(), "The fixture lost every index");
+    const auto permutations_only = rebuild_master_library_indices(broken, after);
+    require(permutations_only.metadata.size() == broken.metadata.size(),
+        "A permutation-only master was changed");
     broken = master_for(before); broken.metadata.push_back(broken.metadata[1]);
     rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Duplicate category accepted");
     // A category the retained writer never emits (an iPod mini carries 36) cannot
-    // be re-permuted; it is dropped, which is what the reference rewrite yields.
-    broken = master_for(before); put(broken.metadata[1], 24, 999);
+    // be re-permuted; both of its entries are dropped, which is what the
+    // reference rewrite yields. Exactly one pair is rewritten here.
+    broken = master_for(before);
+    const auto category_of = [](const Bytes& object) {
+        return static_cast<std::uint32_t>(object[24]) | (static_cast<std::uint32_t>(object[25]) << 8) |
+               (static_cast<std::uint32_t>(object[26]) << 16) | (static_cast<std::uint32_t>(object[27]) << 24);
+    };
+    const auto stranger = category_of(broken.metadata[1]);
+    std::size_t patched = 0;
+    for (auto& object : broken.metadata)
+        if (object.size() > 28 && (object[12] == 52 || object[12] == 53) && category_of(object) == stranger) {
+            put(object, 24, 999);
+            ++patched;
+        }
+    require(patched == 2, "The fixture did not expose one index pair");
+    broken = read_record(write_record(broken));
     const auto with_unknown = rebuild_master_library_indices(broken, after);
-    require(with_unknown.metadata.size() == broken.metadata.size() - 1,
+    require(with_unknown.metadata.size() == broken.metadata.size() - 2,
         "An unknown category was not dropped");
     broken = master_for(before); broken.header[20] = 0;
     rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Ordinary playlist accepted master indices");

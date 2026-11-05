@@ -34,13 +34,43 @@ QString podcast_duration_label(std::uint32_t seconds) {
     return QStringLiteral("%1:%2").arg(minutes).arg(rest, 2, 10, QLatin1Char('0'));
 }
 
+bool podcast_episode_is_listened(const PodcastEpisode& episode) {
+    // podcastBrowser.py:_episode_is_listened: the explicit mark wins, then a play
+    // count or a last-played stamp.
+    if (episode.listened_override) return *episode.listened_override;
+    return episode.play_count > 0 || episode.last_played > 0;
+}
+
+int podcast_feed_badge_count(const PodcastFeed& feed, PodcastBadge mode) {
+    // localPodcastBrowser.py:581-585: unheard episodes, or episodes without a
+    // device track id.
+    int count = 0;
+    for (const auto& episode : feed.episodes) {
+        if (mode == PodcastBadge::notTransferred) {
+            if (episode.ipod_db_track_id == 0) ++count;
+        } else if (!podcast_episode_is_listened(episode)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+QString podcast_feed_badge_label(const PodcastFeed& feed, PodcastBadge mode, bool english) {
+    const auto count = podcast_feed_badge_count(feed, mode);
+    if (mode == PodcastBadge::notTransferred)
+        return english ? QStringLiteral("%1 not on this iPod").arg(count)
+                       : QStringLiteral("%1 noch nicht auf diesem iPod").arg(count);
+    return english ? QStringLiteral("%1 unplayed episodes").arg(count)
+                   : QStringLiteral("%1 ungehörte Folgen").arg(count);
+}
+
 PodcastFeedModel::PodcastFeedModel(QObject* parent) : QAbstractTableModel(parent) {}
 
 int PodcastFeedModel::rowCount(const QModelIndex& parent) const {
     return !parent.isValid() ? static_cast<int>(feeds_.size()) : 0;
 }
 
-int PodcastFeedModel::columnCount(const QModelIndex& parent) const { return parent.isValid() ? 0 : 4; }
+int PodcastFeedModel::columnCount(const QModelIndex& parent) const { return parent.isValid() ? 0 : 5; }
 
 QVariant PodcastFeedModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(feeds_.size())) return {};
@@ -56,6 +86,7 @@ QVariant PodcastFeedModel::data(const QModelIndex& index, int role) const {
             if (feed.clear_when_listened) summary += QStringLiteral(" · ") + (english_ ? QStringLiteral("after listening") : QStringLiteral("nach Hören"));
             return summary;
         }
+        case 4: return podcast_feed_badge_label(feed, badge_, english_);
         default: return {};
         }
     }
@@ -69,10 +100,24 @@ QVariant PodcastFeedModel::data(const QModelIndex& index, int role) const {
 
 QVariant PodcastFeedModel::headerData(int section, Qt::Orientation orientation, int role) const {
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole) return {};
-    const QStringList german{QStringLiteral("Sendung"), QStringLiteral("Autor"), QStringLiteral("Folgen"), QStringLiteral("Ablage")};
-    const QStringList english{QStringLiteral("Show"), QStringLiteral("Author"), QStringLiteral("Episodes"), QStringLiteral("Sync")};
+    // The last column names whatever the badge counts (localPodcastBrowser.py:576-589).
+    const auto badge_de = badge_ == PodcastBadge::notTransferred ? QStringLiteral("Auf dem iPod")
+                                                                 : QStringLiteral("Ungehört");
+    const auto badge_en = badge_ == PodcastBadge::notTransferred ? QStringLiteral("On this iPod")
+                                                                 : QStringLiteral("Unplayed");
+    const QStringList german{QStringLiteral("Sendung"), QStringLiteral("Autor"), QStringLiteral("Folgen"),
+                             QStringLiteral("Ablage"), badge_de};
+    const QStringList english{QStringLiteral("Show"), QStringLiteral("Author"), QStringLiteral("Episodes"),
+                              QStringLiteral("Sync"), badge_en};
     const auto& labels = english_ ? english : german;
     return section >= 0 && section < labels.size() ? labels.at(section) : QVariant{};
+}
+
+void PodcastFeedModel::badgeMode(PodcastBadge mode) {
+    if (badge_ == mode) return;
+    beginResetModel();
+    badge_ = mode;
+    endResetModel();
 }
 
 void PodcastFeedModel::replace(std::vector<PodcastFeed> feeds) {
@@ -112,6 +157,7 @@ QVariant PodcastEpisodeModel::data(const QModelIndex& index, int role) const {
         default: return {};
         }
     }
+    if (role == PodcastEpisodeModel::ListenedRole) return podcast_episode_is_listened(episode);
     if (role == Qt::ToolTipRole) {
         auto tip = text_of(episode.audio_url);
         if (!episode.downloaded_path.empty()) tip += QLatin1Char('\n') + text_of(episode.downloaded_path);
@@ -143,6 +189,27 @@ void PodcastEpisodeModel::language(bool english) {
 const PodcastEpisode* PodcastEpisodeModel::episode(int row) const {
     if (row < 0 || row >= static_cast<int>(episodes_.size())) return nullptr;
     return &episodes_[static_cast<std::size_t>(row)];
+}
+
+PodcastEpisodeFilter::PodcastEpisodeFilter(QObject* parent) : QSortFilterProxyModel(parent) {}
+
+void PodcastEpisodeFilter::unplayedOnly(bool only) {
+    if (unplayed_only_ == only) return;
+    // Rows appear and disappear without the source model changing
+    // (QSortFilterProxyModel::beginFilterChange/endFilterChange, Qt 6.9+).
+    beginFilterChange();
+    unplayed_only_ = only;
+    endFilterChange(Direction::Rows);
+}
+
+bool PodcastEpisodeFilter::filterAcceptsRow(int source_row, const QModelIndex& source_parent) const {
+    if (!unplayed_only_) return true;
+    if (source_parent.isValid() || !sourceModel()) return true;
+    const auto index = sourceModel()->index(source_row, 0, source_parent);
+    // The model answers ListenedRole; anything else (a broken source) stays visible
+    // instead of hiding rows silently.
+    const auto value = sourceModel()->data(index, PodcastEpisodeModel::ListenedRole);
+    return !value.isValid() || !value.toBool();
 }
 
 } // namespace deintunes::desktop::qt

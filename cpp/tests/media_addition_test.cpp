@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "deintunes/ipod/media_addition.hpp"
+#include "deintunes/ipod/media_removal.hpp"
 #include "deintunes/ipod/music_addition.hpp"
 #include "deintunes/ipod/database_rebuild.hpp"
 #include "deintunes/ipod/hash58.hpp"
@@ -45,15 +46,25 @@ Bytes dataset(std::uint32_t type, const char* magic, const std::vector<Bytes>& r
     for (const auto& record : records) out.insert(out.end(), record.begin(), record.end());
     put(out, 8, out.size()); return out;
 }
-Bytes database(std::uint32_t version = 79, bool with_artists = true) {
+Bytes database(std::uint32_t version = 79, bool with_artists = true, const std::vector<Bytes>& tracks = {}) {
     auto root = header("mhbd", 244);
     put(root, 12, 1); put(root, 16, version); put(root, 20, with_artists ? 7 : 6);
     put(root, 24, 2000, 8); put(root, 32, 2, 2); put(root, 36, 3000, 8);
     auto podcast = playlist(200, false, 1);
-    std::vector<Bytes> type2{write_record(playlist(100, true)), write_record(podcast)};
-    std::vector<Bytes> type3{write_record(playlist(101, true)), write_record(podcast)};
+    const auto with_entries = [&](RecordDocument master) {
+        for (const auto& raw : tracks) {
+            PlaylistEntryValues entry;
+            entry.track_id = static_cast<std::uint32_t>(raw[16]) | (static_cast<std::uint32_t>(raw[17]) << 8) |
+                (static_cast<std::uint32_t>(raw[18]) << 16) | (static_cast<std::uint32_t>(raw[19]) << 24);
+            entry.position = static_cast<std::uint32_t>(master.entries.size());
+            master.entries.push_back(read_record(write_playlist_entry(entry)));
+        }
+        return write_record(master);
+    };
+    std::vector<Bytes> type2{with_entries(playlist(100, true)), write_record(podcast)};
+    std::vector<Bytes> type3{with_entries(playlist(101, true)), write_record(podcast)};
     std::vector<Bytes> type5{write_record(music_category(500, 4)), write_record(music_category(501, 5))};
-    std::vector<Bytes> children{dataset(1, "mhlt", {}), dataset(2, "mhlp", type2),
+    std::vector<Bytes> children{dataset(1, "mhlt", tracks), dataset(2, "mhlp", type2),
         dataset(3, "mhlp", type3), dataset(4, "mhla", {}), dataset(5, "mhlp", type5)};
     if (with_artists) children.insert(children.begin() + 4, dataset(8, "mhli", {}));
     for (const auto& child : children) root.insert(root.end(), child.begin(), child.end());
@@ -224,6 +235,41 @@ void checks() {
         require(draft.database->tracks.size() == 1, "The track was not added");
     }
 
+    // ── A created artist list holds one entry per name ────────────
+    // Two tracks name the same artist under different ids and a third names no
+    // artist at all. The list gets one entry per name, the duplicate id is folded
+    // onto the first and the nameless reference is cleared — the shape a
+    // reference rewrite produces.
+    {
+        const auto track = [](std::uint32_t id, std::uint32_t artist, const char* name) {
+            RecordDocument row; row.header = header("mhit", 624);
+            set_record_unsigned(row, "track_id", id);
+            set_record_unsigned(row, "db_track_id", 0x9000 + id);
+            set_record_unsigned(row, "artist_id_ref", artist);
+            row.metadata.push_back(write_mhod_text(1, "Titel"));
+            row.metadata.push_back(write_mhod_text(2, ":iPod_Control:Music:F00:" + std::to_string(id) + ".mp3"));
+            if (*name) row.metadata.push_back(write_mhod_text(4, name));
+            return write_record(row);
+        };
+        const std::vector<Bytes> rows{track(900, 700, "Lenka"), track(901, 701, "Lenka"), track(902, 702, "")};
+        auto source = read_database(database(115, false, rows));
+        const auto draft = prepare_media_batch_addition(source, {&music, 1}, settings);
+        const auto artists = std::find_if(draft.database->index.datasets.begin(),
+            draft.database->index.datasets.end(), [](const auto& row) { return row.type == 8U; });
+        require(artists != draft.database->index.datasets.end() && artists->records.size() == 2,
+            "The created list does not hold one entry per artist name");
+        const auto artist_ref = [&](std::size_t index) {
+            const auto row = draft.database->tracks.at(index).chunk;
+            const auto raw = draft.database->bytes({row.offset, row.total_length});
+            std::uint32_t value = 0;
+            for (unsigned i = 0; i < 4; ++i) value |= static_cast<std::uint32_t>(raw[480 + i]) << (8 * i);
+            return value;
+        };
+        require(artist_ref(0) == 700, "The canonical artist id was not kept");
+        require(artist_ref(1) == 700, "A duplicate artist id was not folded onto the first");
+        require(artist_ref(2) == 0, "A nameless artist reference was not cleared");
+    }
+
     // ── Podcast: type, flags, MHOD text, grouped device list ──────────────
     auto episode = track(MediaKind::podcast, ":iPod_Control:Music:F00:EP1.mp3", "Episode 1");
     episode.album = "Daily Show"; episode.artist = "Host";
@@ -375,11 +421,63 @@ void checks() {
     rejects([&] { prepare_media_batch_addition(source, {&episode, 1}, cancelled_settings); },
         "Cancelled media batch was not rejected");
 }
+void removal_checks() {
+    // Two authored tracks, then one of them leaves again: the removal has to
+    // unpick every structure the authoring path created.
+    auto empty = read_database(database(115, false));
+    const auto settings = options();
+    auto first = track(MediaKind::music, ":iPod_Control:Music:F00:EINS.mp3", "Erster");
+    first.artist = "Band";
+    first.album = "Werk";
+    auto second = track(MediaKind::music, ":iPod_Control:Music:F00:ZWEI.mp3", "Zweiter");
+    second.artist = "Andere";
+    second.album = "Anderes Werk";
+    const std::array<NewMediaTrack, 2> inputs{first, second};
+    const auto additions = prepare_media_batch_addition(empty, inputs, settings);
+    require(additions.tracks.size() == 2 && additions.database->tracks.size() == 2,
+        "The removal fixture was not authored");
+    const auto survivor_before = additions.database->bytes(
+        {additions.database->tracks[1].chunk.offset, additions.database->tracks[1].chunk.total_length});
+    const std::uint32_t victim = additions.tracks[0].track_id;
+    MediaRemovalOptions removal(settings.now_unix);
+    removal.device_time = settings.device_time;
+    const auto draft = prepare_media_removal(*additions.database, std::span<const std::uint32_t>(&victim, 1), removal);
+    require(draft.removed.size() == 1 && draft.removed[0].track_id == victim &&
+            draft.removed[0].device_location == first.device_location,
+        "The removed track lost its identity or device location");
+    require(draft.database->tracks.size() == 1, "The track row survived the removal");
+    require(draft.removed_albums == 1 && draft.removed_artists == 1,
+        "Orphaned album/artist rows survived the removal");
+    require(draft.references.references_consistent(), "The removal draft is inconsistent");
+    const auto survivor = draft.database->bytes(
+        {draft.database->tracks[0].chunk.offset, draft.database->tracks[0].chunk.total_length});
+    require(std::equal(survivor_before.begin(), survivor_before.end(), survivor.begin(), survivor.end()),
+        "The surviving track changed");
+    for (const auto& row : draft.database->playlists) {
+        if (row.dataset_type != 2 && row.dataset_type != 3) continue;
+        if (!number(*draft.database, row.record.chunk, "master_flag")) continue;
+        require(entry_track_ids(*draft.database, row).size() == 1, "A master entry survived the removal");
+    }
+    // The built-in music category lost the removed member as well.
+    for (const auto& row : draft.database->playlists) {
+        if (row.dataset_type != 5 || number(*draft.database, row.record.chunk, "mhsd5_type") != 4) continue;
+        require(entry_track_ids(*draft.database, row).size() == 1, "The music category kept the removed member");
+    }
+    // Unknown, repeated and empty requests are refused before any work is done.
+    const std::uint32_t stranger = 999;
+    rejects([&] { prepare_media_removal(*additions.database, std::span<const std::uint32_t>(&stranger, 1), removal); },
+        "An unknown track identity was accepted");
+    const std::uint32_t twice[2]{victim, victim};
+    rejects([&] { prepare_media_removal(*additions.database, std::span<const std::uint32_t>(twice, 2), removal); },
+        "A repeated track identity was accepted");
+    rejects([&] { prepare_media_removal(*additions.database, {}, removal); }, "An empty removal was accepted");
+}
 } // namespace
 
 int main() {
     try {
         checks();
+        removal_checks();
         std::cout << "Validated music, podcast and audiobook authoring, chapter timelines, device categories, "
                      "grouped podcast lists, format flags and rejection paths\n";
         return 0;

@@ -57,6 +57,13 @@ public:
     // Downloads one episode of a feed into `directory` and stores the new state.
     void download(int feed_index, int episode_index, const std::filesystem::path& directory);
 
+    // Applies the per-feed storage rules (slot count, fill mode, clearing) and
+    // saves them on the device. Unknown values are ignored, unknown indexes are
+    // refused; nothing else in the feed changes.
+    bool update_settings(int index, std::uint32_t episode_slots, const std::string& fill_mode,
+                         bool clear_when_listened, const std::string& clear_older_than,
+                         const std::string& clear_method);
+
     // Reconciles every stored feed with the podcast tracks the device holds and
     // saves the result. Returns true when something changed. Local file
     // existence is checked on disk, so this never invents a state.

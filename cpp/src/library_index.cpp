@@ -208,6 +208,7 @@ RecordDocument rebuild_master_library_indices(const RecordDocument& master, std:
     std::vector<std::size_t> dropped;
     std::array<std::array<bool, 2>, 9> present{};
     bool existing = false;
+    std::size_t permutations = 0, jumps = 0;
     for (std::size_t at = 0; at < master.metadata.size(); ++at) {
         const auto& object = master.metadata[at];
         check_cancelled(stop);
@@ -230,10 +231,14 @@ RecordDocument rebuild_master_library_indices(const RecordDocument& master, std:
         auto& slot = present[sort_slot(info.sort)][type - 52];
         if (slot) throw std::invalid_argument("Duplicate library index category");
         slot = true; templates.push_back(info); existing = true;
+        if (type == 52) ++permutations; else ++jumps;
     }
-    // Older firmware carries the permutation (MHOD 52) without the letter-jump
-    // table (MHOD 53) — an iPod mini has no 53 at all. Only the entries that are
-    // really there are rebuilt; nothing is invented.
+    // Older firmware carries the permutations (MHOD 52) and no letter-jump table
+    // at all — an iPod mini has no 53 anywhere. Only that whole shape is allowed
+    // to have halves; a master that mixes halves of one category is inconsistent.
+    if (!(permutations > 0 && jumps == 0))
+        for (const auto& pair : present)
+            if (pair[0] != pair[1]) throw std::invalid_argument("Incomplete library index pair");
     const auto prepared = prepare(tracks, stop);
     std::array<std::array<std::vector<std::uint8_t>, 2>, 9> generated;
     if (existing) {

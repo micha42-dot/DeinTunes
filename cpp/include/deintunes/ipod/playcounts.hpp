@@ -11,6 +11,8 @@
 // track ID. After folding the deltas into the database the file has to be
 // deleted so the iPod writes a fresh one.
 #pragma once
+#include "database_rewrite.hpp"
+#include "metadata.hpp"
 #include "device_time.hpp"
 #include <cstdint>
 #include <filesystem>
@@ -62,5 +64,21 @@ struct PlayCountMerge {
 PlayCountMerge merge_play_counts(std::span<const PlayCountEntry> entries,
                                  std::span<PlaybackCounters> tracks,
                                  const DeviceTimeContext& time);
+
+// The in-memory commit plan for one Play Counts file: the mhlt rows whose bytes
+// change, plus what the merge did. Only rows the file mentions can change; a
+// row keeps its cumulative counters when the file is shorter than the library.
+struct PlayCountCommitPlan {
+    std::vector<RecordReplacement> replacements; // one per changed mhlt row
+    PlayCountMerge merge;
+    std::size_t entries = 0;  // entries in the file
+    bool has_data = false;    // at least one entry carries a delta
+};
+// Reads every counter from the database, folds the deltas and returns the record
+// replacements. last_played/last_skipped are stored back as device Mac time.
+// Nothing is written and no dataset is added or removed.
+PlayCountCommitPlan plan_play_count_commit(const DatabaseContent& database,
+    std::span<const PlayCountEntry> entries, const DeviceTimeContext& time,
+    std::stop_token stop = {});
 
 } // namespace deintunes::ipod

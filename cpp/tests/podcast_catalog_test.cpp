@@ -211,6 +211,35 @@ void checks(const fs::path& base) {
 
 } // namespace
 
+void settings_checks(const fs::path& base) {
+    const auto root = base / "settings-ipod";
+    fs::create_directories(root / "iPod_Control");
+    PodcastFeed feed;
+    feed.feed_url = "https://example.invalid/feed.xml";
+    feed.title = "Sendung";
+    save_subscriptions(root, std::vector<PodcastFeed>{feed});
+    PodcastCatalog catalog;
+    std::string error;
+    require(catalog.open(root, error), "Opening the saved subscriptions failed: " + error);
+    require(catalog.update_settings(0, 12, "next", true, "1_week", "replace"),
+            "Valid storage settings were refused");
+    const auto saved = load_subscriptions(root);
+    require(saved.size() == 1 && saved[0].episode_slots == 12 && saved[0].fill_mode == "next" &&
+                saved[0].clear_when_listened && saved[0].clear_older_than == "1_week" &&
+                saved[0].clear_method == "replace",
+            "The storage settings were not stored");
+    require(!catalog.update_settings(5, 3, "newest", false, "never", "remove"),
+            "An unknown feed index was accepted");
+    // A hand-edited file must not smuggle in a mode the model does not define.
+    require(catalog.update_settings(0, 3, "bogus", false, "sometimes", "bogus"),
+            "Unknown values must be ignored instead of refusing the update");
+    const auto after = load_subscriptions(root);
+    require(after[0].episode_slots == 3 && after[0].fill_mode == "next" &&
+                after[0].clear_older_than == "1_week" && after[0].clear_method == "replace" &&
+                !after[0].clear_when_listened,
+            "Invalid values overwrote the stored rules");
+}
+
 int main(int argc, char** argv) {
     QCoreApplication application(argc, argv);
     try {
@@ -218,9 +247,11 @@ int main(int argc, char** argv) {
                           ("deintunes-podcast-catalog-" + QUuid::createUuid().toString().toStdString());
         fs::create_directories(base);
         checks(base);
+        settings_checks(base);
         std::error_code ignored;
         fs::remove_all(base, ignored);
-        std::cout << "Validated the podcast catalogue: subscribe, refresh, download, remove and refusal\n";
+        std::cout << "Validated the podcast catalogue: subscribe, refresh, download, remove, storage "
+                     "settings and refusal\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

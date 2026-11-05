@@ -15,6 +15,8 @@
 #include <map>
 #include <set>
 
+#include "deintunes/ipod/media_removal.hpp"
+
 namespace deintunes::ipod {
 namespace {
 using Bytes = std::vector<std::uint8_t>;
@@ -286,7 +288,57 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
             found->second = static_cast<std::uint32_t>(number(source, row.chunk, "artist_id"));
         }
     }
+    // The existing tracks reference artist ids although the device has no artist
+    // list at all. A list that is created now has to hold them, or those tracks
+    // would point at nothing: every referenced id is named after its first
+    // referencing track, and a matching incoming artist reuses that id.
+    std::map<std::size_t, Bytes> replacements;
+    std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t, std::string>> track_artists;
+    if (!additions.empty()) for (const auto& row : source.tracks) {
+        check(options.stop);
+        const auto id = static_cast<std::uint32_t>(number(source, row.chunk, "artist_id_ref"));
+        if (!id) continue;
+        auto name = text(row, 4);
+        if (name.empty()) {
+            // The track points at an artist it never names. An entry for it cannot
+            // be named, so the reference is cleared — exactly what a reference
+            // rewrite produces, which writes no artist for a track without one.
+            auto track = read_record(source.bytes().subspan(row.chunk.offset, row.chunk.total_length));
+            set_record_unsigned(track, "artist_id_ref", 0);
+            replacements.emplace(row.chunk.offset, write_record(track));
+            continue;
+        }
+        // One artist per name, as in the retained writer: the first id seen owns
+        // the name and later ids are folded onto it below.
+        const auto found = artists.find(name);
+        if (found == artists.end()) artists.emplace(name, id);
+        else if (!found->second) found->second = id;
+        track_artists.emplace_back(row.chunk.offset, row.chunk.total_length, id, std::move(name));
+    }
     DeviceIdentityAllocator identities(source, options.identity_source, options.stop);
+    if (!additions.empty()) {
+        for (const auto& [offset, length, id, name] : track_artists) {
+            check(options.stop);
+            const auto canonical = artists.at(name);
+            if (canonical == id) continue;
+            // Two ids for one artist name: the track is folded onto the canonical
+            // id, so the created list holds one entry per name — which is what the
+            // retained writer produces and what the device browses by.
+            auto track = read_record(source.bytes().subspan(offset, length));
+            set_record_unsigned(track, "artist_id_ref", canonical);
+            replacements[offset] = write_record(track);
+        }
+        std::set<std::uint32_t> written;
+        for (const auto& [name, id] : artists) {
+            if (!id || !written.insert(id).second) continue;
+            auto artist = fresh(detail::fresh_artist);
+            set_record_unsigned(artist, "artist_id", id);
+            set_record_unsigned(artist, "sql_id", identities.next_persistent_id());
+            add_text(artist, 300, name);
+            const auto bytes = write_record(artist);
+            additions.front().records.emplace_back(bytes.begin(), bytes.end());
+        }
+    }
     std::map<std::uint32_t, std::vector<Bytes>> appended;
     std::vector<AddedMediaTrack> added;
     added.reserve(inputs.size());
@@ -364,7 +416,6 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
         }
         added.push_back({track_id, album_id, artist_id, persistent, input.kind});
     }
-    std::map<std::size_t, Bytes> replacements;
     std::set<std::uint64_t> track_ids;
     for (const auto& row : source.tracks) { check(options.stop); track_ids.insert(number(source, row.chunk, "track_id")); }
     for (const auto& row : source.playlists) {
@@ -450,11 +501,230 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
     auto smart = refresh_all_primary_smart_playlists(current, refresh);
     auto result = std::make_shared<const DatabaseContent>(read_database(std::move(smart.database.bytes), options.stop));
     auto references = inspect_database_references(*result, {}, options.stop);
-    if (!references.references_consistent()) throw std::logic_error("Media authoring produced inconsistent references");
+    if (!references.references_consistent()) {
+        // Name the first issues: an authoring draft that fails this check is a
+        // bug report, and "inconsistent references" alone is not actionable.
+        std::string message = "Media authoring produced inconsistent references";
+        for (const auto& issue : references.issues) {
+            if (message.size() > 200) break;
+            message += std::string(" ") + std::string(reference_issue_name(issue.code)) + "(dataset " +
+                std::to_string(issue.dataset_type) + ", id " + std::to_string(issue.identity) + ")";
+        }
+        throw std::logic_error(message);
+    }
     check(options.stop);
     return {std::move(result), std::move(added), playlist_id, std::move(smart.playlists), std::move(finalized),
         std::move(podcast.playlists), podcast.added_groups, podcast.removed_groups, std::move(references)};
 }
+} // namespace
+
+MediaRemovalDraft prepare_media_removal(const DatabaseContent& source,
+                                        std::span<const std::uint32_t> track_ids,
+                                        const MediaRemovalOptions& options) {
+    check(options.stop);
+    if (track_ids.empty() || track_ids.size() > 100000)
+        throw std::invalid_argument("Media removal needs 1..100000 track identities");
+    std::set<std::uint32_t> removed_ids;
+    for (const auto id : track_ids) {
+        check(options.stop);
+        if (!id || !removed_ids.insert(id).second)
+            throw std::invalid_argument("Missing or repeated track identity");
+    }
+    std::map<std::uint32_t, const MediaRecord*> by_id;
+    for (const auto& row : source.tracks)
+        by_id.emplace(static_cast<std::uint32_t>(number(source, row.chunk, "track_id")), &row);
+    MediaRemovalDraft result;
+    for (const auto id : removed_ids) {
+        check(options.stop);
+        const auto found = by_id.find(id);
+        if (found == by_id.end()) throw std::invalid_argument("Media removal names a missing track");
+        auto location = text(*found->second, 2);
+        if (location.empty()) throw std::invalid_argument("A removed track has no device location");
+        result.removed.push_back({id, std::move(location)});
+    }
+    // The remaining library order, album and artist identities follow the tracks
+    // that stay: the master indices and the orphaned rows are built from them.
+    auto library_tracks = library_tracks_from_database(source, options.stop);
+    std::vector<LibraryIndexTrack> kept;
+    kept.reserve(source.tracks.size() - removed_ids.size());
+    std::set<std::uint64_t> album_ids, artist_ids;
+    for (std::size_t at = 0; at < source.tracks.size(); ++at) {
+        check(options.stop);
+        const auto& row = source.tracks[at];
+        if (removed_ids.contains(static_cast<std::uint32_t>(number(source, row.chunk, "track_id")))) continue;
+        kept.push_back(std::move(library_tracks.at(at)));
+        if (const auto album = number(source, row.chunk, "album_id")) album_ids.insert(album);
+        if (const auto artist = number(source, row.chunk, "artist_id_ref")) artist_ids.insert(artist);
+    }
+    const auto identities = smart_tracks_from_database(source, options.device_time, options.stop);
+    std::map<std::size_t, Bytes> replacements;
+    // Masters lose the entries of the removed tracks and their library indices are
+    // rebuilt for the shortened library.
+    for (const auto& row : source.playlists) {
+        check(options.stop);
+        if ((row.dataset_type != 2 && row.dataset_type != 3) || !number(source, row.record.chunk, "master_flag")) continue;
+        auto master = document(source, row.record.chunk);
+        std::vector<RecordDocument> entries;
+        entries.reserve(row.entries.size());
+        for (const auto& entry : row.entries) {
+            check(options.stop);
+            const auto id = static_cast<std::uint32_t>(number(source, entry.record.chunk, "track_id"));
+            if (number(source, entry.record.chunk, "podcast_group_flag") || !removed_ids.contains(id))
+                entries.push_back(document(source, entry.record.chunk));
+        }
+        master.entries = std::move(entries);
+        replacements.emplace(row.record.chunk.offset,
+            write_record(rebuild_master_library_indices(master, kept, {}, options.stop, source.tracks.size())));
+    }
+    // Every other list keeps its order without the removed rows. Grouped podcast
+    // lists are flattened here and regrouped by the pipeline below; smart lists
+    // are recomputed from their rules; built-in categories are flat lists whose
+    // retired members simply leave.
+    for (const auto& row : source.playlists) {
+        check(options.stop);
+        bool smart = false;
+        for (const auto& object : row.record.metadata)
+            if (object.type && (*object.type == 50 || *object.type == 51)) smart = true;
+        if (smart) continue;
+        if (row.dataset_type == 3) {
+            auto flat = document(source, row.record.chunk);
+            std::vector<RecordDocument> entries;
+            entries.reserve(row.entries.size());
+            for (const auto& entry : row.entries) {
+                check(options.stop);
+                if (number(source, entry.record.chunk, "podcast_group_flag")) {
+                    ++result.removed_playlist_entries;
+                    continue;
+                }
+                const auto id = static_cast<std::uint32_t>(number(source, entry.record.chunk, "track_id"));
+                if (!id || removed_ids.contains(id)) {
+                    ++result.removed_playlist_entries;
+                    continue;
+                }
+                auto copy = document(source, entry.record.chunk);
+                set_record_unsigned(copy, "group_id_ref", 0);
+                entries.push_back(std::move(copy));
+            }
+            flat.entries = std::move(entries);
+            replacements.emplace(row.record.chunk.offset, write_record(flat));
+            continue;
+        }
+        // Only flat, non-master, non-folder dataset-2 lists remain here.
+        if (row.dataset_type != 2 || number(source, row.record.chunk, "master_flag") ||
+            !(number(source, row.record.chunk, "playlist_kind_flags") & 1) ||
+            number(source, row.record.chunk, "parent_folder_playlist_id")) continue;
+        std::vector<std::uint64_t> selection;
+        selection.reserve(row.entries.size());
+        for (const auto& entry : row.entries) {
+            check(options.stop);
+            const auto id = static_cast<std::uint32_t>(number(source, entry.record.chunk, "track_id"));
+            if (!id) continue;
+            if (removed_ids.contains(id)) {
+                ++result.removed_playlist_entries;
+                continue;
+            }
+            selection.push_back(id);
+        }
+        const auto updated = materialize_flat_playlist(
+            document(source, row.record.chunk), identities, selection, options.stop);
+        if (updated.content_changed) replacements.emplace(row.record.chunk.offset, updated.bytes);
+    }
+    // Last pass: a smart list may still carry an entry for a removed track. The
+    // refresh that follows validates every existing member against the device
+    // tracks, so the stale entries leave here while the list's rules stay as
+    // they are. Lists rebuilt above are already final and stay untouched.
+    for (const auto& row : source.playlists) {
+        check(options.stop);
+        if (replacements.contains(row.record.chunk.offset)) continue;
+        auto list = document(source, row.record.chunk);
+        std::vector<RecordDocument> entries;
+        entries.reserve(list.entries.size());
+        bool changed = false;
+        for (auto& entry : list.entries) {
+            const auto id = static_cast<std::uint32_t>(detail::record_unsigned(entry.header, "track_id"));
+            if (id && removed_ids.contains(id)) {
+                ++result.removed_playlist_entries;
+                changed = true;
+                continue;
+            }
+            entries.push_back(std::move(entry));
+        }
+        if (!changed) continue;
+        list.entries = std::move(entries);
+        replacements.emplace(row.record.chunk.offset, write_record(list));
+    }
+
+
+    std::map<std::uint32_t, const DatasetIndex*> datasets;
+    for (const auto& row : source.index.datasets) if (row.list_magic) datasets.emplace(row.type, &row);
+    for (const auto type : {1U, 2U, 4U})
+        if (!datasets.contains(type))
+            throw std::invalid_argument("Media removal needs existing track, playlist and album containers");
+    std::vector<DatabaseListEdit> edits;
+    for (const auto type : {1U, 2U, 3U, 4U, 5U, 8U}) {
+        const auto found = datasets.find(type);
+        if (found == datasets.end()) continue;
+        const auto& dataset = *found->second;
+        DatabaseListEdit edit{dataset.chunk.offset, {}};
+        bool changed = false;
+        for (const auto& record : dataset.records) {
+            check(options.stop);
+            if (type == 1) {
+                if (removed_ids.contains(static_cast<std::uint32_t>(number(source, record, "track_id")))) {
+                    changed = true;
+                    continue;
+                }
+            } else if (type == 4) {
+                if (!album_ids.contains(number(source, record, "album_id"))) {
+                    changed = true;
+                    ++result.removed_albums;
+                    continue;
+                }
+            } else if (type == 8) {
+                if (!artist_ids.contains(number(source, record, "artist_id"))) {
+                    changed = true;
+                    ++result.removed_artists;
+                    continue;
+                }
+            }
+            const auto replacement = replacements.find(record.offset);
+            if (replacement == replacements.end()) edit.records.push_back(ExistingDatabaseRecord{record.offset});
+            else {
+                edit.records.push_back(std::move(replacement->second));
+                changed = true;
+            }
+        }
+        if (changed) edits.push_back(std::move(edit));
+    }
+    auto composed = rebuild_database_lists(source.bytes(), edits,
+        std::span<const DatabaseListAddition>{}, {}, options.stop);
+    auto prepared = read_database(std::move(composed.draft.bytes), options.stop);
+    auto podcast = rebuild_podcast_playlists(std::move(prepared), options.stop);
+    SmartPlaylistRefreshOptions refresh(options.now_unix);
+    refresh.device_time = options.device_time;
+    refresh.stop = options.stop;
+    auto refreshed = refresh_all_primary_smart_playlists(podcast.database, refresh);
+    auto database = std::make_shared<const DatabaseContent>(
+        read_database(std::move(refreshed.database.bytes), options.stop));
+    auto references = inspect_database_references(*database, {}, options.stop);
+    if (!references.references_consistent()) {
+        // A draft that fails this check is a bug report, so the first issues are
+        // named instead of only saying "inconsistent".
+        std::string message = "Media removal produced inconsistent references";
+        for (const auto& issue : references.issues) {
+            if (message.size() > 200) break;
+            message += std::string(" ") + std::string(reference_issue_name(issue.code)) + "(dataset " +
+                std::to_string(issue.dataset_type) + ", id " + std::to_string(issue.identity) + ")";
+        }
+        throw std::logic_error(message);
+    }
+    result.database = std::move(database);
+    result.references = std::move(references);
+    return result;
+}
+
+namespace {
+
 PodcastRebuild rebuild_podcast_playlists(DatabaseContent database, std::stop_token stop) {
     std::vector<std::uint64_t> ids;
     for (const auto& row : database.playlists) {

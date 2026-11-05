@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT
+// Device backups of the desktop shell. Reference: sync/backup_manager.py (a
+// content-addressable repository) and gui/widgets/backupBrowser.py ("Backup Now",
+// snapshot list, "Open"). The port takes a plain file snapshot: one directory per
+// backup below <data>/backups/<device>/<timestamp>/ with a snapshot.json manifest.
+// The content-addressable object store and the restore path of the reference are
+// not ported.
+#pragma once
+#include <QString>
+#include <QVector>
+#include <filesystem>
+
+namespace deintunes::desktop::qt {
+
+struct BackupSnapshot {
+    QString id;        // directory name, "YYYY-MM-DD_HH-MM-SS"
+    QString label;     // device label from the manifest
+    QString created;   // ISO-8601 text from the manifest
+    QString size;      // format_storage_size(bytes)
+    quint64 bytes = 0;
+    int files = 0;
+    QString directory;
+};
+
+struct BackupOutcome {
+    bool ok = false;
+    QString error;
+    BackupSnapshot snapshot;
+};
+
+// <data>/backups, the port's counterpart of _resolve_default_backup_dir()
+// (backup_manager.py:72-83).
+QString device_backup_directory(const QString& data_directory);
+
+// Copies iTunesDB, iTunesCDB, ArtworkDB and the Photo Database (only those that
+// exist) into a fresh directory and writes its manifest. Nothing on the device is
+// touched, and a half-written backup is removed again.
+BackupOutcome create_device_backup(const std::filesystem::path& device_root,
+                                   const std::filesystem::path& backup_directory,
+                                   const QString& label);
+
+// Every backup below `backup_directory` with a readable manifest, newest first.
+// Entries without a manifest are skipped instead of being guessed.
+QVector<BackupSnapshot> list_device_backups(const std::filesystem::path& backup_directory);
+
+} // namespace deintunes::desktop::qt

@@ -97,7 +97,15 @@ void rejection_checks() {
     broken=source; set_record_unsigned(broken.entries[1],"track_persistent_id",999);
     rejects<std::invalid_argument>([&]{materialize_podcast_playlist(broken,tracks(),{},options);},"Stale persistent identity accepted");
     auto mixed=tracks(); mixed[2].album="Show B";
+    // The reference model refuses a group whose members carry different albums;
+    // the authoring path flattens such a group before it ever gets here.
     rejects<std::invalid_argument>([&]{materialize_podcast_playlist(source,mixed,{},options);},"Mixed album group accepted");
+    // With the database-level option the same list is rebuilt instead: the mixed
+    // group's header is dropped and each album text gets its own group.
+    auto regroup = options; regroup.flatten_album_variants = true;
+    const auto rebuilt_mixed=materialize_podcast_playlist(source,mixed,{},regroup);
+    require(rebuilt_mixed.playlist.content_changed&&!rebuilt_mixed.removed_group_ids.empty(),
+        "A mixed album group was not rebuilt per album text");
     mixed[0].album="Show B";
     rejects<std::invalid_argument>([&]{materialize_podcast_playlist(source,mixed,{},options);},"Ambiguous duplicate album groups accepted");
     auto opaque=tracks(); opaque[5].album_available=false;

@@ -5,6 +5,7 @@
 #include "podcast_download.hpp"
 #include "podcast_fetch.hpp"
 #include "podcast_store.hpp"
+#include <set>
 #include <stdexcept>
 
 namespace deintunes::desktop::qt {
@@ -235,6 +236,33 @@ void PodcastCatalog::download(int feed_index, int episode_index,
                store(snapshot_feeds());
                finish(PodcastTask::downloading, result.path.filename().string(), {});
            });
+}
+
+bool PodcastCatalog::update_settings(int index, std::uint32_t episode_slots, const std::string& fill_mode,
+                                     bool clear_when_listened, const std::string& clear_older_than,
+                                     const std::string& clear_method) {
+    std::vector<PodcastFeed> feeds;
+    {
+        std::lock_guard lock(mutex_);
+        if (!opened_ || index < 0 || static_cast<std::size_t>(index) >= feeds_.size()) return false;
+        feeds = feeds_;
+    }
+    auto& feed = feeds[static_cast<std::size_t>(index)];
+    // Only values the retained model defines reach the store; the dialog offers
+    // nothing else, so a hand-edited file cannot smuggle in a new mode.
+    if (fill_mode == "newest" || fill_mode == "next") feed.fill_mode = fill_mode;
+    if (clear_method == "remove" || clear_method == "replace") feed.clear_method = clear_method;
+    static const std::set<std::string> ages{"immediate", "1_day",   "3_days",   "1_week", "2_weeks",
+                                            "1_month",   "2_months", "3_months", "never"};
+    if (ages.contains(clear_older_than)) feed.clear_older_than = clear_older_than;
+    feed.episode_slots = episode_slots;
+    feed.clear_when_listened = clear_when_listened;
+    {
+        std::lock_guard lock(mutex_);
+        feeds_ = feeds;
+    }
+    store(snapshot_feeds());
+    return true;
 }
 
 bool PodcastCatalog::reconcile(const std::vector<DevicePodcastTrack>& tracks) {
