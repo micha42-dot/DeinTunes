@@ -5,8 +5,11 @@
 #include "deintunes/ipod/prefs_plist.hpp"
 #include "podcast_catalog.hpp"
 #include "podcast_model.hpp"
+#include "library_sync.hpp"
+#include "library_sync_exec.hpp"
 #include "settings_store.hpp"
 #include "sidebar.hpp"
+#include "sync_policy.hpp"
 #include "transfer.hpp"
 #include <QAbstractTableModel>
 #include <QMainWindow>
@@ -115,6 +118,15 @@ public:
     int pageCount() const;
     Sidebar* sidebar() const { return sidebar_; }
     void setEnglish(bool english);
+    // The library sync preview without a dialog: scans the configured folders,
+    // compares them with the open device and returns the review. Read-only;
+    // std::nullopt plus `error` when no preview can be built.
+    std::optional<LibrarySyncOutcome> librarySyncPreview(QString* error = nullptr);
+    // Applies an approved review: removals through the guarded commit, then the
+    // additions through the transfer controller (one database write, backup
+    // included). Runs the removals synchronously and leaves the copy to the
+    // worker; returns false and fills `error` when nothing can start.
+    bool applyLibrarySync(const LibrarySyncActions& actions, QString* error = nullptr);
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 private:
@@ -264,6 +276,12 @@ private:
     // Fills the sync page with the preview of what the storage rules would
     // change; read-only, nothing is written.
     void refreshSyncPlan();
+    // Enables the library sync row of the page and shows the stored mode.
+    void refreshLibrarySyncControls();
+    // "Sync-Vorschau" of the reference: scans the configured folders, compares
+    // them with the open device and shows the review (sync_policy.py +
+    // syncSummary.py). Read-only; applying it is the next slice.
+    void showLibrarySyncReview();
     // Fills the photo page (albums, tiles) and the inspector, following
     // gui/widgets/photoBrowser.py. Read-only.
     void refreshPhotoPage();
@@ -293,6 +311,9 @@ private:
     // Applies one edit to the device model and commits it.
     void changePhotoModel(const QString& title,
                           const std::function<bool(ipod::PhotoDatabaseModel&)>& edit);
+    // Shows the review dialog of the library sync (rows, counts, confirmation).
+    // Returns true when the user confirmed the transfer.
+    bool showLibrarySyncDialog(const LibrarySyncOutcome& outcome);
     struct IntegrityOutcome {
         bool ok = false;
         std::string summary;
@@ -386,6 +407,11 @@ private:
     QComboBox* library_group_ = nullptr;
     QListWidget* library_groups_ = nullptr;
     QSortFilterProxyModel* library_proxy_ = nullptr;
+    // Library sync row of the sync page (sync_policy.py modes and the review).
+    QComboBox* library_sync_mode_ = nullptr;
+    QPushButton* library_sync_button_ = nullptr;
+    // Baseline of the "session" mode for this app run; never persisted.
+    SessionInventory library_session_;
     // "Nur ungespielte Folgen" (localPodcastBrowser.py:53-55) filters both
     // episode tables without touching the catalogue.
     PodcastEpisodeFilter* podcast_episode_filter_ = nullptr;

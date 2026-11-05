@@ -3018,15 +3018,140 @@ bleiben sichtbar, aber deaktiviert (`refreshMenuActions`):
   (`_onIpodTagFixesRequested`). Dem Port fehlt der ID3-/MP4-Tag-**Schreiber**;
   eine Vorschau ohne Anwendung wäre eine Attrappe, deshalb bleibt der Eintrag
   aus. Die Zählung in der Seitenleiste zeigt weiterhin, was auffällt.
-- **Vollständiger Sync-Schreiber**: `sync_plan` und der manuelle Schreibweg
-  (Ziehen, Bestätigung, Fortschritt, Abbruch, `commit_transfer`) sind portiert;
-  das Abarbeiten eines ganzen Plans mit Sicherung, Wiederaufnahme und Abbruch
-  über mehrere Dateien ist das nächste eigene Paket.
+- **Vollständiger Bibliotheks-Sync**: `sync_plan` (Vorschau) **und** die
+  Ausführung der Podcast-Regeln über „Ablage anwenden…“ sind portiert
+  (`applyPodcastSlots`: entfernen über `commit_removal`, dann die geladenen
+  Folgen über `TransferController`/`commit_transfer`, mit Bestätigung,
+  Fortschritt, Abbruch und Sicherung). Offen ist `sync/sync_session.py`: der Sync
+  über die ganze Bibliothek samt Medienordnern, Playlists, Artwork-Stapeln,
+  Wiederaufnahme und Regel-Dialog (`syncPolicyDialog.py`).
 - **Podcastreihen als Gruppenbaum** und **aboübergreifende Liste „Neueste
   Podcasts“**: beide brauchen ein zweites Podcastmodell mit eigener Auswahl-
   und Downloadzuordnung; die Sortierung der bestehenden Liste reicht dafür nicht.
 
 Für alle gilt: Der Menüeintrag ist sichtbar, aber dauerhaft deaktiviert, damit
 die Oberfläche nicht mehr verspricht, als der Port kann.
+
+### Seitenhinweise auf dem echten Stand: 5. November 2026
+
+`retranslate()` setzte zwei Hinweise, die den Stand früherer Pakete
+wiedergaben — beide sind korrigiert:
+
+- Die Sync-Seite bekam **zwei** `syncPageNote`-Texte; der zweite („Der
+  Sync-Planer ist noch nicht portiert.“) überschrieb den richtigen, obwohl die
+  Seite längst den echten Plan aus `plan_podcast_sync` rendert
+  (`refreshSyncPlan`). Jetzt steht dort genau das, was noch fehlt: das Anwenden
+  über „Ablage anwenden…“ wartet auf den Sync-Schreiber.
+- Der Fotos-Hinweis behauptete „Der Foto-Schreibweg ist noch nicht portiert.“,
+  obwohl `add_photo`/`import_photo_to_device` und das Löschen portiert sind. Die
+  Seite hat jetzt eine eigene Fußzeile (`photoPageNote`, deaktiviert wie auf der
+  Sync-Seite), die den portierten Import nennt und Alben, Album-Pflege und
+  Export als offen ausweist.
+
+Der Fenstertest hielt den alten Wortlaut fest (`qt_window_test.cpp`); er prüft
+jetzt den neuen Text, den Sprachwechsel und dass die Fotos-Seite den Import
+nennt und den pauschalen „Schreibweg fehlt“-Satz nicht mehr führt.
+
+Abnahme: Qt-Suite 52/52, Kernsuite 31/31 (`qt-window-tests` grün).
+
+
+
+
+### Bibliotheks-Sync, Scheibe 1: Policy und Vorschau: 5. November 2026
+
+Referenz: `application/sync_policy.py` (Moden, Gerätekennung, Policy-Speicher,
+Ordner-Inventar), `infrastructure/media_folders.py` (gespeicherte Ordner),
+`application/sync_review_model.py` (Aktionen, Medien-Buckets, Zählungen),
+`gui/syncSummary.py` (Zeilen der Zusammenfassung) und
+`gui/syncConfirmation.py` (destruktive Aktionen). Portiert ist der rein rechnende
+Teil; diese Scheibe schreibt nichts auf ein Gerät.
+
+- **`desktop/sync_policy.hpp/.cpp`** — Moden `manual`/`mirror`/`session`
+  (`sync_policy.py:16`), für Podcasts zusätzlich `rules`. `MediaFolderEntry`
+  wird wie in `media_folders.py` normalisiert: Aliase (`audio`/`songs` → `music`,
+  `images` → `photo`, …), Dedupe über den Ordnerschlüssel, Verständnis der alten
+  String-Liste, `recurse`-Auswertung. Die Gerätekennung folgt der Referenz
+  (`firewire_guid:` → `serial:` → `volume:`, sonst die Absage „keine verlässliche
+  Gerätekennung“). `SyncPolicyStore` legt `policies(device PRIMARY KEY, value)`
+  mit JSON je Gerät in einer Host-SQLite-Datei an, `get` liefert für unbekannte
+  Geräte die manuelle Vorgabe, `all_folders` die deduplizierte Vereinigung.
+  `scan_audio` inventarisiert die Ordner wie `sync_policy.py:82-106`: ein nicht
+  erreichbarer Ordner ist ein **Fehler** (kein leerer Spiegel), Links/Junctions
+  werden abgelehnt, `recurse == false` bleibt flach, sortierte Ausgabe.
+  `SessionInventory` merkt sich die Baseline je Ordner für den Lauf und meldet
+  nur Neuzugänge; ein nie beobachteter Ordner wird mit dem Referenztext
+  abgelehnt.
+- **`desktop/sync_review.hpp/.cpp`** — Aktionen `ADD_TO_IPOD` … `NO_ACTION`,
+  Medien-Buckets in der Reihenfolge von `sync_review_model.py`. Der Matcher
+  `score_pc_to_ipod_track` trägt die Gewichte der Referenz (Album 40, Titel 30,
+  Künstler 25, Tracknummer 15, Disc 8, Jahr 4, Länge 12/7/3) und wertet einen
+  identischen Dateinamen wie der Direkttreffer der Referenz mit 1000.
+  `build_library_review` erzeugt die Vorschau: Zugänge für Dateien ohne
+  Gegenstück, Entfernungen **nur** im Mirror und nur für Musikzeilen,
+  Datei-Ersatz bei abweichender Größe, Metadaten-Änderung mit Felddiff
+  (`Title: "alt" → "neu"`, Feldschlüssel wie `_METADATA_FIELD_LABELS`).
+  `scope_review` bildet `scope_music_plan` nach (manual plant nichts, session
+  behält nur die Neuzugänge), `bind_review`/`validate_review_target` verlangen
+  bei Gerätewechsel, anderer Kennung oder neuer Datenbank-Generation eine neue
+  Vorschau. Zusammenfassung, destruktive Aktionen, Zeilen und Mediengruppen
+  folgen `syncSummary.py`/`syncConfirmation.py` in Deutsch und Englisch.
+
+**Grenze, die bewusst offen bleibt.** Die Referenz erkennt vorhandene Titel
+zuerst über einen akustischen Fingerabdruck (`fpcalc`/Chromaprint,
+`sync/audio_fingerprint.py`) und führt dazu ein `iOpenPod.json`-Mapping. Beides
+ist nicht portiert (externes Werkzeug bzw. Schreibpfad). Der Port nutzt deshalb
+den **eigenen Metadaten-Matcher der Referenz** (`existing_track_matcher.py` —
+dort der Weg ohne `fpcalc`) plus Dateiname und Dateigröße. „Datei ersetzen“
+heißt hier also „Größe weicht ab“, nicht „Fingerabdruck weicht ab“; das steht
+auch im Kopf der Header-Datei.
+
+Abnahme: Qt-Suite **53/53** (`sync-library-policy-and-review` neu), Kernsuite
+31/31. Der neue Test prüft Moden, Ordner-Aliase und Dedupe, den JSON-Rundlauf
+der Policy, die Gerätekennungs-Reihenfolge, Speichern/Lesen/Vereinigung im
+Store, das Ordner-Inventar (rekursiv, flach, fehlender Ordner, Datei statt
+Ordner), die Sitzungs-Baseline mit Neuzugang, die Matcher-Gewichte, die
+Vorschau (Zugang, Entfernung, Ersatz, Metadaten), beide Sprachfassungen der
+Zusammenfassung, die destruktiven Aktionen, die Zeilen, die Mediengruppen sowie
+die Bindungsprüfungen.
+
+### Bibliotheks-Sync, Scheibe 2: die Vorschau in der Oberfläche: 5. November 2026
+
+`desktop/library_sync.hpp/.cpp` verbindet die rechnende Scheibe mit echten
+Daten, `Window::librarySyncPreview` und `Window::showLibrarySyncDialog` zeigen
+sie an:
+
+- **PC-Seite:** `read_pc_track_facts` liest die Tags jeder gefundenen Datei über
+  `ipod::read_media_tags` (Größe immer aus der Datei). Nicht lesbare Dateien
+  landen in `unreadable`, statt still zu verschwinden; der Leser ist injizierbar,
+  damit Tests ohne echte Tag-Dateien auskommen.
+- **Geräteseite:** `read_device_library_tracks` projiziert die MHIT-Zeilen
+  (MHOD 1/2/3/4/5 = Titel/Location/Album/Künstler/Genre, dazu `size`, `length`,
+  `track_number`, `disc_number`, `year`, `media_type`) in `DeviceTrackFacts`.
+  Die Location bleibt wie gespeichert (`:iPod_Control:Music:F00:name.mp3`).
+- **Gerätekennung:** `device_policy_key` nutzt `inspect_device`
+  (FireWire-GUID → Seriennummer → Einhängepunkt als Volume-Ersatz),
+  `sync_policy_database_path` legt die Policy-Datei neben `settings.json`.
+- **Zusammenführung:** `build_library_sync` scannt die Ordner der Policy (bzw.
+  die Sitzungs-Neuzugänge), liest die Tags, vergleicht mit den Gerätezeilen,
+  wendet `scope_review` an und bindet die Vorschau an Gerät und Kennung.
+
+Die Sync-Seite trägt dafür eine eigene Zeile: eine Modus-Auswahl
+(`librarySyncMode`: Manuell/Spiegel/Sitzung, je Gerät in der Policy-Datei
+gespeichert, Fallback auf die Ordner aus `settings.json`), den Knopf
+„Sync-Vorschau…“ (`librarySyncReview`) und eine Statuszeile
+(`librarySyncHint`) mit Kennung, gespeichertem Modus und Ordnerzahl. Der Dialog
+zeigt die Zusammenfassung aus `syncSummary.py`, eine Zeile je Entscheidung, die
+destruktiven Aktionen aus `syncConfirmation.py` und die Zahl der übersprungenen
+Dateien; „Jetzt übertragen“ ist sichtbar, aber **deaktiviert**, bis die
+Ausführung (Scheibe 3) existiert.
+
+Abnahme: Qt-Suite **53/53**, Kernsuite 31/31. `qt_window_test.cpp` prüft die
+Zeile an einem Gerät mit FireWire-GUID: Modus „manuell“ und aktiv, leere
+manuelle Vorschau mit gemeldeten Gerätezeilen, „Spiegel“ übernimmt die Ordner
+aus `settings.json`, eine Datei ohne Tags wird Zugang, eine Datei mit kaputtem
+ID3-Kopf gilt als übersprungen, die unpaarige Musikzeile wird zum Löschen
+vorgeschlagen, und der Rückwechsel auf „manuell“ wird gespeichert.
+`sync_policy_test.cpp` deckt zusätzlich `read_pc_track_facts` mit injiziertem
+Leser ab (Größe aus der Datei, unlesbare und fehlende Dateien gemeldet).
 
 

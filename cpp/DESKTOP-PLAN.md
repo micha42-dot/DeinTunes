@@ -605,4 +605,85 @@ Abnahme: Qt-Suite 52/52 (`device-discovery`, `storage-report`, `backup-store`
 neu), Kernsuite 31/31; der Fenstertest prüft die Sortierumschaltung, die
 Aktivierung aller drei Geräteeinträge und den gespeicherten Zählermodus.
 
+### 17. Seitenhinweise korrigiert: 5. November 2026
+
+Zwei Hinweise aus `retranslate()` beschrieben einen überholten Stand:
+
+- `syncPageNote` wurde **zweimal** gesetzt; der zweite Text („Der Sync-Planer ist
+  noch nicht portiert.“) überschrieb die richtige Beschreibung, obwohl
+  `refreshSyncPlan` den echten Plan zeigt **und** „Ablage anwenden…“
+  (`applyPodcastSlots`) ihn längst umsetzt. Der zweite Aufruf ist entfernt; der
+  verbleibende Satz nennt den echten Stand: umsetzen ja, vollständiger
+  Bibliotheks-Sync (`sync_session.py`) noch nicht.
+- Die Fotos-Seite hatte **kein** Notiz-Widget, nur einen Text in `retranslate()`.
+  Sie bekommt eine eigene, deaktivierte Fußzeile `photoPageNote` (wie die
+  Sync-Seite) mit dem portierten Import (`Window::addPhotos`) und den offenen
+  Punkten (Alben, Album-Pflege, Export).
+
+Abnahme: Qt-Suite 52/52, Kernsuite 31/31; `qt_window_test.cpp` prüft beide Texte,
+den Sprachwechsel und dass die Fotos-Seite den Import nennt.
+
+### 18. Bibliotheks-Sync, Scheibe 1: Policy und Vorschau
+
+`desktop/sync_policy.*` und `desktop/sync_review.*` bilden den rechnenden Teil
+von `application/sync_policy.py`, `infrastructure/media_folders.py`,
+`application/sync_review_model.py`, `gui/syncSummary.py` und
+`gui/syncConfirmation.py` ab — ohne Geräteschreiben:
+
+- Moden `manual`/`mirror`/`session` (Podcasts zusätzlich `rules`), Ordner-Normalisierung
+  mit Aliassen und Dedupe, Gerätekennung `firewire_guid:` → `serial:` → `volume:`,
+  SQLite-Policies je Gerät, Ordner-Inventar (Fehler statt leerer Spiegel, keine
+  Links/Junctions, `recurse` flach) und eine Sitzungs-Baseline für `session`.
+- Vorschau mit den Matcher-Gewichten der Referenz (Album 40, Titel 30, Künstler 25,
+  Track 15, Disc 8, Jahr 4, Länge 12/7/3, gleicher Dateiname 1000): Zugänge,
+  Entfernungen nur im Mirror (nur Musikzeilen), Datei-Ersatz bei Größenunterschied,
+  Metadaten-Diff; dazu Scope (`manual` leer, `session` nur Neuzugänge), Bindung an
+  Gerät/Kennung/DB-Generation sowie Zusammenfassung, destruktive Aktionen, Zeilen
+  und Mediengruppen in beiden Sprachen.
+
+Offen und dokumentiert: die Referenz erkennt Titel über einen akustischen
+Fingerabdruck (`fpcalc`/Chromaprint) mit `iOpenPod.json`-Mapping; der Port nutzt
+deren eigenen Metadaten-Matcher (`existing_track_matcher.py`) plus Dateiname und
+Größe. Die Ausführung der Bibliotheks-Vorschau (Stapel über `commit_transfer`,
+Wiederaufnahme) und der Regel-Dialog (`syncPolicyDialog.py`) sind Scheibe 2/3.
+
+Abnahme: Qt-Suite 53/53 (`sync-library-policy-and-review` neu), Kernsuite 31/31.
+
+
+
+
+
+### 19. Bibliotheks-Sync, Scheibe 2: Vorschau in der Oberfläche
+
+`desktop/library_sync.*` liefert die Daten, `Window::librarySyncPreview` und
+`Window::showLibrarySyncDialog` zeigen sie:
+
+- `read_pc_track_facts` liest die Tags der gefundenen Dateien über
+  `ipod::read_media_tags` (Größe immer aus der Datei); nicht lesbare Dateien
+  landen in `unreadable` statt zu verschwinden. Der Tag-Leser ist injizierbar,
+  damit Tests ohne echte Tags auskommen.
+- `read_device_library_tracks` projiziert die MHIT-Zeilen (Titel 1, Location 2,
+  Album 3, Künstler 4, Genre 5, `size`, `length`, `track_number`, `disc_number`,
+  `year`, `media_type`) in `DeviceTrackFacts`.
+- `device_policy_key` bildet die Gerätekennung aus `inspect_device`
+  (FireWire-GUID → Seriennummer → Einhängepunkt), `sync_policy_database_path`
+  legt die Policies neben `settings.json`.
+- `build_library_sync` führt Inventar (bzw. Sitzungs-Neuzugänge), Tags und
+  Gerätezeilen zusammen, wendet `scope_review` an und bindet die Vorschau.
+
+Die Sync-Seite hat dafür eine eigene Zeile: Modus-Auswahl (`librarySyncMode`,
+Manuell/Spiegel/Sitzung, gespeichert je Gerät), „Sync-Vorschau…“
+(`librarySyncReview`) und eine Statuszeile (`librarySyncHint`) mit Kennung,
+Modus und Ordnerzahl. Der Dialog zeigt die Zusammenfassung aus
+`syncSummary.py`, die Zeilen, die destruktiven Aktionen und die Zahl der
+übersprungenen Dateien; „Jetzt übertragen“ bleibt sichtbar **deaktiviert**, weil
+das Anwenden Scheibe 3 ist.
+
+Abnahme: Qt-Suite 53/53, Kernsuite 31/31. `qt_window_test.cpp` öffnet ein Gerät
+mit FireWire-GUID, prüft die Zeile (Modus „manuell“, aktiv), dass die manuelle
+Vorschau leer bleibt aber die Gerätezeilen meldet, dass „Spiegel“ die Ordner aus
+`settings.json` übernimmt, dass eine Datei ohne Tags als Zugang und eine Datei
+mit kaputtem ID3-Kopf als „übersprungen“ erscheint, dass die unpaarige
+Musikzeile zum Löschen vorgeschlagen wird und dass der Wechsel zurück auf
+„manuell“ gespeichert wird.
 

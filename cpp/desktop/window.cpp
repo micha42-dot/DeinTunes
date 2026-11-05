@@ -8,6 +8,8 @@
 #include "design.hpp"
 #include "device_scan.hpp"
 #include "host_index.hpp"
+#include "library_sync.hpp"
+#include "library_sync_exec.hpp"
 #include "local_player.hpp"
 #include "playback_store.hpp"
 #include "playlist_file.hpp"
@@ -63,6 +65,7 @@
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QPlainTextEdit>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSortFilterProxyModel>
@@ -869,6 +872,47 @@ Window::Window(bool english) : english_(english) {
     sync_text->setTextFormat(Qt::PlainText); sync_text->setWordWrap(true);
     sync_text->setAlignment(Qt::AlignTop); sync_text->setTextInteractionFlags(Qt::TextSelectableByMouse);
     sync_layout->addWidget(sync_text, 1);
+    // ── library sync (sync_policy.py modes + the read-only review) ─────────
+    auto* library_row = new QWidget;
+    auto* library_sync_layout = new QHBoxLayout(library_row);
+    library_sync_layout->setContentsMargins(0, 4, 0, 0); library_sync_layout->setSpacing(8);
+    auto* library_mode_label = new QLabel; library_mode_label->setObjectName(QStringLiteral("librarySyncModeLabel"));
+    library_mode_label->setTextFormat(Qt::PlainText);
+    library_sync_layout->addWidget(library_mode_label);
+    library_sync_mode_ = new QComboBox; library_sync_mode_->setObjectName(QStringLiteral("librarySyncMode"));
+    for (int index = 0; index < 3; ++index) library_sync_mode_->addItem(QString{});
+    library_sync_mode_->setEnabled(false);
+    library_sync_mode_->setToolTip(QStringLiteral("manual | mirror | session"));
+    library_sync_layout->addWidget(library_sync_mode_);
+    // "Sync-Vorschau" of the reference: compare the folders with the device and
+    // show what would change. Applying it belongs to the next slice.
+    library_sync_button_ = new QPushButton; library_sync_button_->setObjectName(QStringLiteral("librarySyncReview"));
+    library_sync_button_->setEnabled(false);
+    library_sync_layout->addWidget(library_sync_button_);
+    library_sync_layout->addStretch(1);
+    sync_layout->addWidget(library_row);
+    auto* library_hint = new QLabel; library_hint->setObjectName(QStringLiteral("librarySyncHint"));
+    library_hint->setTextFormat(Qt::PlainText); library_hint->setWordWrap(true); library_hint->setEnabled(false);
+    sync_layout->addWidget(library_hint);
+    // The mode is stored per device (sync_policy.py:42-75); the preview itself
+    // never writes to the iPod.
+    connect(library_sync_mode_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        const auto root = deviceRoot();
+        if (!root) return;
+        QString error;
+        const auto key = device_policy_key(*root, error);
+        if (key.isEmpty()) return;
+        SyncPolicyStore store(sync_policy_database_path(settings_store_.directory()));
+        if (!store.open(error)) return;
+        auto policy = store.get(key);
+        policy.music = index == 1 ? SyncMode::mirror
+                                  : (index == 2 ? SyncMode::session : SyncMode::manual);
+        if (policy.folders.empty())
+            policy.folders = normalize_media_folder_entries(settings_store_.mediaFolders());
+        (void)store.save(key, policy, error);
+        refreshLibrarySyncControls();
+    });
+    connect(library_sync_button_, &QPushButton::clicked, this, &Window::showLibrarySyncReview);
     auto* sync_note = new QLabel; sync_note->setObjectName(QStringLiteral("syncPageNote"));
     sync_note->setTextFormat(Qt::PlainText); sync_note->setWordWrap(true); sync_note->setEnabled(false);
     sync_layout->addWidget(sync_note);
@@ -932,6 +976,11 @@ Window::Window(bool english) : english_(english) {
     photo_split->setStretchFactor(0, 0); photo_split->setStretchFactor(1, 1); photo_split->setStretchFactor(2, 0);
     photo_split->setSizes({240, 760, 340});
     photo_layout->addWidget(photo_split, 1);
+    // Footer note of the page: it names what the port really offers
+    // (single-photo import) and what is still missing.
+    auto* photo_note = new QLabel; photo_note->setObjectName(QStringLiteral("photoPageNote"));
+    photo_note->setTextFormat(Qt::PlainText); photo_note->setWordWrap(true); photo_note->setEnabled(false);
+    photo_layout->addWidget(photo_note);
     central_->addWidget(photo_page); // kPagePhotos
     connect(grid, &QListWidget::currentItemChanged, this, [this](QListWidgetItem*, QListWidgetItem*) {
         updatePhotoSelection();
@@ -1291,13 +1340,26 @@ void Window::retranslate() {
                "Abos des geöffneten Geräts. Die Auswahl gilt auch für die Geräteansicht.",
                "Subscriptions of the open device. The selection is shared with the device view.");
     page_label("syncPageTitle", "Sync", "Sync");
-    // The page renders the real plan (Window::refreshSyncPlan); only applying it
-    // waits for the sync writer.
+    // The page renders the real plan (Window::refreshSyncPlan); "Ablage
+    // anwenden…" already performs it (per-feed slot rules: removals first, then
+    // the queued transfers). Only a full library sync is still missing.
     page_label("syncPageNote",
-               "Geändert wird hier nichts: „Ablage anwenden…“ gehört zum Sync-Schreiber, "
-               "der noch nicht portiert ist.",
-               "Nothing changes here: \"Apply storage rules…\" belongs to the sync writer, "
-               "which is not ported yet.");
+               "Geändert wird hier nichts. „Ablage anwenden…“ setzt den Podcast-Plan um: erst "
+               "entfernen, dann die geladenen Folgen übertragen, nach Bestätigung und "
+               "Sicherung. Die Bibliotheks-Vorschau unten vergleicht nur die Musikordner.",
+               "Nothing changes here. \"Apply storage rules…\" executes the podcast plan: remove "
+               "first, then transfer the downloaded episodes, after a confirmation and a "
+               "backup. The library preview below only compares the music folders.");
+    // Library sync row: the reference's modes and its "Sync-Vorschau".
+    page_label("librarySyncModeLabel", "Bibliotheks-Sync", "Library sync");
+    if (library_sync_mode_) {
+        library_sync_mode_->setItemText(0, text("Manuell", "Manual"));
+        library_sync_mode_->setItemText(1, text("Spiegel", "Mirror"));
+        library_sync_mode_->setItemText(2, text("Sitzung", "Session"));
+    }
+    if (library_sync_button_)
+        library_sync_button_->setText(text("Sync-Vorschau…", "Sync preview…"));
+    refreshLibrarySyncControls();
     page_label("photoPageTitle", "Fotos", "Photos");
     page_label("photoAlbumsTitle", "Alben", "Albums");
     if (auto* button = findChild<QPushButton*>(QStringLiteral("photoNewAlbum")))
@@ -1378,6 +1440,7 @@ void Window::retranslate() {
     // Keep the current page (clamped) and the selected category (app.py:1216).
     applyPageState();
     refreshSyncPlan();
+    refreshLibrarySyncControls();
     refreshPhotoPage();
     updateHeading();
     if (snapshot_ && !busy_) statusBar()->showMessage(QString::number(tracks_->rowCount()) + text(" Titel", " tracks"));
@@ -2900,6 +2963,255 @@ void Window::refreshSyncPlan() {
     for (const auto& line : sync_plan_lines(plan, english_)) lines << QString::fromStdString(line);
     label->setText(lines.join(QLatin1Char('\n')));
 }
+void Window::refreshLibrarySyncControls() {
+    const auto root = deviceRoot();
+    // The preview needs an opened device database, not a PC index.
+    const bool usable = root && snapshot_ && snapshot_->database && !snapshot_->host_index &&
+                        transfer_ && !transfer_->progress().active();
+    if (library_sync_mode_) library_sync_mode_->setEnabled(usable);
+    if (library_sync_button_) library_sync_button_->setEnabled(usable);
+    auto* hint = findChild<QLabel*>(QStringLiteral("librarySyncHint"));
+    if (!hint) return;
+    if (!usable) {
+        hint->setText(text("Die Bibliotheks-Vorschau braucht ein geöffnetes Gerät.",
+                           "The library preview needs an open device."));
+        return;
+    }
+    QString error;
+    const auto key = device_policy_key(*root, error);
+    if (key.isEmpty()) {
+        hint->setText(error);
+        return;
+    }
+    SyncPolicyStore store(sync_policy_database_path(settings_store_.directory()));
+    if (!store.open(error)) {
+        hint->setText(error);
+        return;
+    }
+    const auto policy = store.get(key);
+    // The combo shows the stored mode; the guard keeps the signal from writing
+    // the value back while the row is being filled.
+    if (library_sync_mode_) {
+        const QSignalBlocker blocker(library_sync_mode_);
+        const int index = policy.music == SyncMode::mirror ? 1
+                          : (policy.music == SyncMode::session ? 2 : 0);
+        library_sync_mode_->setCurrentIndex(index);
+    }
+    hint->setText(text("Gerät: %1 · Modus: %2 · Ordner: %3",
+                       "Device: %1 · mode: %2 · folders: %3")
+                      .arg(key, sync_mode_name(policy.music))
+                      .arg(static_cast<qulonglong>(policy.folders.size())));
+}
+
+void Window::showLibrarySyncReview() {
+    QString error;
+    auto outcome = librarySyncPreview(&error);
+    if (!outcome) {
+        if (!error.isEmpty()) {
+            const auto open = deviceRoot() && snapshot_ && snapshot_->database;
+            if (open) QMessageBox::information(this, text("Bibliotheks-Sync", "Library sync"), error);
+            else statusBar()->showMessage(error, 6000);
+        }
+        return;
+    }
+    if (!showLibrarySyncDialog(*outcome)) return;
+    QString apply_error;
+    if (!applyLibrarySync(plan_library_sync_actions(outcome->review), &apply_error) &&
+        !apply_error.isEmpty()) {
+        QMessageBox::warning(this, text("Bibliotheks-Sync", "Library sync"), apply_error);
+    }
+}
+
+bool Window::applyLibrarySync(const LibrarySyncActions& actions, QString* error) {
+    if (error) error->clear();
+    const auto root = deviceRoot();
+    if (!root || !snapshot_ || !snapshot_->database || snapshot_->host_index) {
+        if (error) *error = text("Kein Gerät geöffnet.", "No device open.");
+        return false;
+    }
+    if (actions.empty()) {
+        if (error) *error = text("Der Plan ändert nichts.", "The plan changes nothing.");
+        return false;
+    }
+    if (transfer_->progress().active() || busy_) {
+        if (error) *error = text("Es läuft bereits eine Übertragung.",
+                                 "A transfer is already running.");
+        return false;
+    }
+    // 1. sync_executor.py removes first: the rows leave the database (one guarded
+    // commit with a backup), the payload files follow.
+    if (!actions.remove_track_ids.empty()) {
+        setBusy(true);
+        LibrarySyncRemovalResult result;
+        try {
+            const auto device = ipod::inspect_device(*root);
+            const auto time = read_device_time(*root, snapshot_->source_path);
+            const auto now = static_cast<std::int64_t>(std::time(nullptr));
+            result = apply_library_sync_removals(device, *snapshot_->database,
+                                                actions.remove_track_ids, now, time);
+        } catch (const std::exception& failure) {
+            setBusy(false);
+            if (error) *error = QString::fromUtf8(failure.what());
+            return false;
+        }
+        setBusy(false);
+        if (!result.ok) {
+            if (error) *error = result.error;
+            return false;
+        }
+        statusBar()->showMessage(text("%1 Zeile(n) entfernt.", "%1 row(s) removed.")
+                                     .arg(static_cast<qulonglong>(result.removed)), 6000);
+    }
+    // 2. The copy runs through the proven transfer controller: probe, stage,
+    // author, one database write with backup, cancellable from the progress bar.
+    if (!actions.add_files.isEmpty()) {
+        // The sources carry the tags the files really have (title fallback: the
+        // file name), so the device rows are complete before they are written.
+        auto sources = library_sync_transfer_sources(actions);
+        if (sources.empty()) {
+            if (error) *error = text("Keine der Dateien ist mehr lesbar; nichts übertragen.",
+                                     "None of the files is readable any more; nothing transferred.");
+            return false;
+        }
+        // The transfer reads the database from disk, so it sees the removal above.
+        transfer_database_path_ = path(snapshot_->source_path);
+        try {
+            transfer_->start(*root, std::move(sources));
+        } catch (const std::exception& failure) {
+            if (error) *error = QString::fromUtf8(failure.what());
+            return false;
+        }
+        progress_->setRange(0, 1); progress_->setValue(0);
+        progress_->show();
+        transfer_poll_.start();
+    } else {
+        // Nothing to copy: reload so the removals become visible.
+        openDatabase(path(snapshot_->source_path));
+    }
+    return true;
+}
+
+std::optional<LibrarySyncOutcome> Window::librarySyncPreview(QString* error) {
+    if (error) error->clear();
+    const auto root = deviceRoot();
+    if (!root || !snapshot_ || !snapshot_->database || snapshot_->host_index) {
+        if (error) *error = text("Kein Gerät geöffnet.", "No device open.");
+        return std::nullopt;
+    }
+    QString key_error;
+    const auto key = device_policy_key(*root, key_error);
+    if (key.isEmpty()) {
+        if (error) *error = key_error;
+        return std::nullopt;
+    }
+    SyncPolicyStore store(sync_policy_database_path(settings_store_.directory()));
+    if (!store.open(key_error)) {
+        if (error) *error = key_error;
+        return std::nullopt;
+    }
+    auto policy = store.get(key);
+    // The reference falls back to the scanned folders of the settings file.
+    if (policy.folders.empty())
+        policy.folders = normalize_media_folder_entries(settings_store_.mediaFolders());
+    if (library_sync_mode_) {
+        policy.music = library_sync_mode_->currentIndex() == 1
+                           ? SyncMode::mirror
+                           : (library_sync_mode_->currentIndex() == 2 ? SyncMode::session
+                                                                     : SyncMode::manual);
+    }
+    // "session" starts with the first preview of this run; the baseline is kept
+    // for the rest of it (sync_policy.py:109-134).
+    if (policy.music == SyncMode::session &&
+        !library_session_.observe(policy.folders, true, key_error)) {
+        if (error) *error = key_error;
+        return std::nullopt;
+    }
+    LibrarySyncRequest request;
+    request.policy = policy;
+    request.deviceKey = key;
+    request.devicePath = QString::fromStdString(root->string());
+    try {
+        auto outcome = build_library_sync(request, *snapshot_->database, library_session_);
+        if (!outcome.ok()) {
+            if (error) *error = outcome.error;
+            return std::nullopt;
+        }
+        return outcome;
+    } catch (const std::exception& failure) {
+        if (error) *error = QString::fromUtf8(failure.what());
+        return std::nullopt;
+    }
+}
+
+bool Window::showLibrarySyncDialog(const LibrarySyncOutcome& outcome) {
+    // The rows and the confirmation copy are the reference's (syncSummary.py,
+    // syncConfirmation.py); accepting the dialog runs Window::applyLibrarySync.
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("librarySyncDialog"));
+    dialog.setWindowTitle(text("Sync-Vorschau", "Sync preview"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(12, 8, 12, 8); layout->setSpacing(6);
+    auto* summary = new QLabel(review_summary(outcome.review, english_));
+    summary->setObjectName(QStringLiteral("librarySyncSummary"));
+    summary->setTextFormat(Qt::PlainText); summary->setWordWrap(true);
+    summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(summary);
+    const auto lines = review_lines(outcome.review, english_);
+    auto* rows = new QPlainTextEdit(QStringList(lines.begin(), lines.end()).join(QLatin1Char('\n')));
+    rows->setObjectName(QStringLiteral("librarySyncRows"));
+    rows->setReadOnly(true); rows->setMinimumSize(520, 240);
+    layout->addWidget(rows, 1);
+    const auto destructive = review_destructive_actions(outcome.review, english_);
+    if (!destructive.isEmpty()) {
+        auto* warning = new QLabel(text("Bestehende Inhalte betroffen:", "Existing content affected:") +
+                                   QLatin1Char(' ') + destructive.join(QStringLiteral(" · ")));
+        warning->setObjectName(QStringLiteral("librarySyncDestructive"));
+        warning->setTextFormat(Qt::PlainText); warning->setWordWrap(true);
+        layout->addWidget(warning);
+    }
+    if (!outcome.unreadable.isEmpty()) {
+        auto* unreadable = new QLabel(text("%1 Dateien ohne lesbare Tags wurden übersprungen.",
+                                           "%1 files without readable tags were skipped.")
+                                          .arg(static_cast<qulonglong>(outcome.unreadable.size())));
+        unreadable->setObjectName(QStringLiteral("librarySyncUnreadable"));
+        unreadable->setTextFormat(Qt::PlainText); unreadable->setWordWrap(true);
+        unreadable->setEnabled(false);
+        layout->addWidget(unreadable);
+    }
+    auto* note = new QLabel(text("„Jetzt übertragen“ entfernt zuerst die aufgeführten Zeilen "
+                                 "(die Datenbank wird dabei gesichert) und überträgt danach die "
+                                 "neuen Dateien.",
+                                 "\"Transfer now\" removes the listed rows first (the database is "
+                                 "backed up on the way) and then copies the new files."));
+    note->setObjectName(QStringLiteral("librarySyncApplyNote"));
+    note->setTextFormat(Qt::PlainText); note->setWordWrap(true); note->setEnabled(false);
+    layout->addWidget(note);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* apply = new QPushButton(text("Jetzt übertragen", "Transfer now"));
+    apply->setObjectName(QStringLiteral("librarySyncApply"));
+    // syncConfirmation.py:54-58 — a plan that touches existing content needs an
+    // explicit consent before the action becomes available.
+    const auto actions = plan_library_sync_actions(outcome.review);
+    apply->setEnabled(!actions.empty() && destructive.isEmpty());
+    if (!destructive.isEmpty()) {
+        auto* consent = new QCheckBox(text("Ich bestätige die oben aufgeführten Änderungen und "
+                                           "Löschungen.",
+                                           "I confirm the changes and deletions listed above."));
+        consent->setObjectName(QStringLiteral("librarySyncConsent"));
+        connect(consent, &QCheckBox::toggled, apply, &QPushButton::setEnabled);
+        layout->addWidget(consent);
+    }
+    apply->setToolTip(text("Entfernen läuft über den geschützten Datenbank-Schreibweg, danach "
+                           "werden die neuen Dateien übertragen.",
+                           "Removals go through the guarded database writer, then the new files "
+                           "are transferred."));
+    buttons->addButton(apply, QDialogButtonBox::ActionRole);
+    connect(apply, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    return dialog.exec() == QDialog::Accepted;
+}
+
 
 void Window::refreshPhotoPage() {
     // Reference: gui/widgets/photoBrowser.py — the albums pane lists the device

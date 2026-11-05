@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "window.hpp"
 #include "host_index_fixture.hpp"
+#include "library_sync_exec.hpp"
 #include "playlist_store.hpp"
 #include "podcast_store.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
@@ -15,6 +16,7 @@
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QLabel>
@@ -48,22 +50,65 @@ std::filesystem::path fs_path(const QString& value) {
 void put(Bytes& bytes, std::size_t at, std::uint32_t value) { for (unsigned i = 0; i < 4; ++i) bytes.at(at + i) = static_cast<std::uint8_t>(value >> (i * 8)); }
 Bytes header(const char* magic, std::size_t size) { Bytes bytes(size); std::copy_n(magic, 4, bytes.begin()); put(bytes, 4, static_cast<std::uint32_t>(size)); return bytes; }
 Bytes database(std::size_t count) {
-    auto root = header("mhbd", 244); put(root, 12, 1); put(root, 16, 79); put(root, 20, 2);
+    auto root = header("mhbd", 244); put(root, 12, 1); put(root, 16, 79); put(root, 20, 6);
     auto tracks = header("mhlt", 12); put(tracks, 8, static_cast<std::uint32_t>(count));
     for (std::size_t i = 0; i < count; ++i) {
         RecordDocument row; row.header = header("mhit", 212);
         set_record_unsigned(row, "track_id", i + 1); set_record_unsigned(row, "db_track_id", 0xfedcba9800000000ULL + i);
         set_record_unsigned(row, "length", i == 3 ? 3661000 : (i + 1) * 1000); set_record_unsigned(row, "media_type", i == 1 || i == 2 ? 4 : 1);
-        row.metadata = {write_mhod_text(1, "Track " + std::to_string(i + 1)), write_mhod_text(4, i == 1 ? "Stra\xc3\x9f" "e" : "Artist"), write_mhod_text(3, "Album")};
+        row.metadata = {write_mhod_text(1, "Track " + std::to_string(i + 1)), write_mhod_text(4, i == 1 ? "Stra\xc3\x9f" "e" : "Artist"), write_mhod_text(3, "Album"),
+                        // A real Location: removals resolve and delete exactly this file.
+                        write_mhod_text(2, ":iPod_Control:Music:F00:Track " + std::to_string(i + 1) + ".mp3")};
         const auto bytes = write_record(row); tracks.insert(tracks.end(), bytes.begin(), bytes.end());
     }
     auto track_ds = header("mhsd", 16); put(track_ds, 12, 1); track_ds.insert(track_ds.end(), tracks.begin(), tracks.end()); put(track_ds, 8, static_cast<std::uint32_t>(track_ds.size()));
     RecordDocument playlist; playlist.header = header("mhyp", 108); set_record_unsigned(playlist, "playlist_id", 900);
     playlist.metadata = {write_mhod_text(1, "Manual")};
     if (count >= 3) for (const auto id : {3U, 1U, 3U}) { PlaylistEntryValues entry; entry.track_id = id; entry.position = static_cast<std::uint32_t>(playlist.entries.size()); playlist.entries.push_back(read_record(write_playlist_entry(entry))); }
-    auto lists = header("mhlp", 12); put(lists, 8, 1); const auto bytes = write_record(playlist); lists.insert(lists.end(), bytes.begin(), bytes.end());
+    // The removal and authoring pipelines need the master playlist of dataset 2;
+    // it lists every track in order, like a real device. It stays untitled so the
+    // sidebar keeps exercising the reference's "Unk iPod" fallback (app.py:1456).
+    RecordDocument master; master.header = header("mhyp", 108); set_record_unsigned(master, "playlist_id", 1);
+    set_record_unsigned(master, "master_flag", 1);
+    for (std::size_t i = 0; i < count; ++i) {
+        PlaylistEntryValues entry; entry.track_id = static_cast<std::uint32_t>(i + 1);
+        entry.position = static_cast<std::uint32_t>(master.entries.size());
+        master.entries.push_back(read_record(write_playlist_entry(entry)));
+    }
+    auto lists = header("mhlp", 12); put(lists, 8, 2);
+    for (const auto* source : {&master, &playlist}) {
+        const auto bytes = write_record(*source);
+        lists.insert(lists.end(), bytes.begin(), bytes.end());
+    }
     auto playlist_ds = header("mhsd", 16); put(playlist_ds, 12, 2); playlist_ds.insert(playlist_ds.end(), lists.begin(), lists.end()); put(playlist_ds, 8, static_cast<std::uint32_t>(playlist_ds.size()));
-    root.insert(root.end(), track_ds.begin(), track_ds.end()); root.insert(root.end(), playlist_ds.begin(), playlist_ds.end()); put(root, 8, static_cast<std::uint32_t>(root.size())); return root;
+    // An empty album container: the authoring and removal paths require the
+    // track, playlist and album lists to exist (device_write.hpp).
+    auto albums = header("mhla", 12); put(albums, 8, 0);
+    auto album_ds = header("mhsd", 16); put(album_ds, 12, 4); album_ds.insert(album_ds.end(), albums.begin(), albums.end()); put(album_ds, 8, static_cast<std::uint32_t>(album_ds.size()));
+    // The authoring pipeline needs the podcast list (dataset 3), the artist list
+    // (dataset 8) and the music category (dataset 5) besides tracks, playlists
+    // and albums (transfer_controller_test.cpp:44-59, media_addition.cpp:268).
+    auto podcasts = header("mhlp", 12); put(podcasts, 8, 1);
+    {
+        RecordDocument master_podcast; master_podcast.header = header("mhyp", 108);
+        set_record_unsigned(master_podcast, "playlist_id", 101);
+        set_record_unsigned(master_podcast, "master_flag", 1);
+        const auto bytes = write_record(master_podcast);
+        podcasts.insert(podcasts.end(), bytes.begin(), bytes.end());
+    }
+    auto podcast_ds = header("mhsd", 16); put(podcast_ds, 12, 3); podcast_ds.insert(podcast_ds.end(), podcasts.begin(), podcasts.end()); put(podcast_ds, 8, static_cast<std::uint32_t>(podcast_ds.size()));
+    auto artists = header("mhli", 12); put(artists, 8, 0);
+    auto artist_ds = header("mhsd", 16); put(artist_ds, 12, 8); artist_ds.insert(artist_ds.end(), artists.begin(), artists.end()); put(artist_ds, 8, static_cast<std::uint32_t>(artist_ds.size()));
+    RecordDocument category; category.header = header("mhyp", 108);
+    set_record_unsigned(category, "playlist_id", 500); set_record_unsigned(category, "master_flag", 1);
+    set_record_unsigned(category, "mhsd5_type", 4);
+    category.metadata = {write_mhod_text(1, "Music")};
+    auto categories = header("mhlp", 12); put(categories, 8, 1);
+    { const auto bytes = write_record(category); categories.insert(categories.end(), bytes.begin(), bytes.end()); }
+    auto category_ds = header("mhsd", 16); put(category_ds, 12, 5); category_ds.insert(category_ds.end(), categories.begin(), categories.end()); put(category_ds, 8, static_cast<std::uint32_t>(category_ds.size()));
+    root.insert(root.end(), track_ds.begin(), track_ds.end()); root.insert(root.end(), playlist_ds.begin(), playlist_ds.end()); root.insert(root.end(), album_ds.begin(), album_ds.end());
+    root.insert(root.end(), podcast_ds.begin(), podcast_ds.end()); root.insert(root.end(), artist_ds.begin(), artist_ds.end()); root.insert(root.end(), category_ds.begin(), category_ds.end());
+    put(root, 8, static_cast<std::uint32_t>(root.size())); return root;
 }
 void settle(Window& window) {
     QElapsedTimer timer; timer.start();
@@ -81,6 +126,24 @@ void checks() {
     struct Cleanup { QString file, bad, host, directory; ~Cleanup() { QFile::remove(file); QFile::remove(bad); for (const auto& suffix : {"", "-wal", "-shm", "-journal"}) QFile::remove(host + suffix); QDir().rmdir(directory); } } cleanup{file, bad, host, temporary.path()};
     { QFile out(file); require(out.open(QIODevice::WriteOnly), "Cannot create Qt database fixture"); const auto bytes = database(5); require(out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == static_cast<qint64>(bytes.size()), "Qt fixture write failed"); }
     { QFile out(bad); require(out.open(QIODevice::WriteOnly) && out.write("bad", 3) == 3, "Cannot create malformed fixture"); }
+    // A scanned music folder for the library sync preview: one audio file without
+    // readable tags, so the preview must report it instead of inventing metadata.
+    const auto music_folder = temporary.path() + "/music";
+    require(QDir().mkpath(music_folder), "Cannot create the music folder");
+    { QFile out(music_folder + "/untagged.mp3"); require(out.open(QIODevice::WriteOnly) && out.write("x", 1) == 1, "Cannot create the untagged file"); }
+    // A file whose tag structure is broken must be reported, never guessed.
+    { QFile out(music_folder + "/broken.mp3");
+      require(out.open(QIODevice::WriteOnly) && out.write("ID3\x09\x00\x00\x00\x00\x00\x0a", 10) == 10,
+              "Cannot create the broken tag file"); }
+    { const auto settings_dir = temporary.path() + "/settings";
+      require(QDir().mkpath(settings_dir), "Cannot create the settings folder");
+      QFile out(settings_dir + "/settings.json");
+      require(out.open(QIODevice::WriteOnly | QIODevice::Truncate), "Cannot create settings.json");
+      QJsonObject entry; entry.insert("directory", music_folder); entry.insert("recurse", true);
+      entry.insert("media_types", QJsonArray{"music"});
+      QJsonObject document; document.insert("media_folders", QJsonArray{entry});
+      const auto bytes = QJsonDocument(document).toJson();
+      require(out.write(bytes) == bytes.size(), "Cannot write settings.json"); }
     Window window; window.show();
     auto table = window.findChild<QTableView*>("trackTable"); auto tree = window.findChild<QTreeView*>("sourceTree"); auto search = window.findChild<QLineEdit*>("librarySearch");
     require(table && tree && search && table->model()->rowCount() == 0, "Viewer fabricated initial rows");
@@ -149,8 +212,8 @@ void checks() {
     require(window.findChild<QLabel*>("syncPageNote") &&
                 !window.findChild<QLabel*>("syncPageNote")->isEnabled() &&
                 window.findChild<QLabel*>("syncPageNote")->text().contains(
-                    "sync writer, which is not ported yet"),
-            "The sync page does not show its disabled note");
+                    "library preview below only compares"),
+            "The sync page does not describe the real state");
     require(window.currentPage() == kPageDevice && sidebar->selectedCategory() == kSidebarDeviceCategory,
             "The window does not start on the device page");
     require(!sidebar->categoryButton(kSidebarPhotoCategory)->isEnabled(),
@@ -177,7 +240,7 @@ void checks() {
     require(window.currentPage() == kPageSync && sidebar->selectedCategory() == kSidebarPodcastCategory,
             "A language switch dropped page or category");
     require(window.findChild<QLabel*>("syncPageNote")->text().contains(
-                "Sync-Schreiber, der noch nicht portiert ist"),
+                "Bibliotheks-Vorschau unten vergleicht"),
             "The disabled page did not follow the language switch");
     // The photo page names what it really offers (import is ported, albums are not).
     require(window.findChild<QLabel*>("photoPageNote")->text().contains("Fotos hinzufügen") &&
@@ -324,6 +387,14 @@ void checks() {
           info.write("FirewireGuid: 0011223344556677\nModelNumStr: xA623\n"); }
         { QFile out(device + "/iPod_Control/iTunes/iTunesDB"); require(out.open(QIODevice::WriteOnly), "Cannot create device database");
           const auto bytes = database(2); require(out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == static_cast<qint64>(bytes.size()), "Device fixture write failed"); }
+        // The payload files the fixture database points at, so a removal really
+        // deletes something instead of failing on a dangling Location.
+        require(QDir().mkpath(device + "/iPod_Control/Music/F00"), "Cannot create the device music folder");
+        for (const auto* name : {"/iPod_Control/Music/F00/Track 1.mp3", "/iPod_Control/Music/F00/Track 2.mp3"}) {
+            QFile payload(device + name);
+            require(payload.open(QIODevice::WriteOnly) && payload.write("audio", 5) == 5,
+                    "Cannot create the device payload");
+        }
         PodcastFeed feed;
         feed.feed_url = "https://example.invalid/feed.xml";
         feed.title = "Abgleich Sendung";
@@ -356,6 +427,88 @@ void checks() {
                 "An open device does not offer iTunes protection");
         require(window.findChild<QAction*>("deviceInfo")->isEnabled(),
                 "An open device does not offer device information");
+        // ── library sync row: stored mode, preview, honest refusals ─────────
+        auto* library_mode = window.findChild<QComboBox*>("librarySyncMode");
+        auto* library_review = window.findChild<QPushButton*>("librarySyncReview");
+        auto* library_hint = window.findChild<QLabel*>("librarySyncHint");
+        require(library_mode && library_review && library_hint,
+                "The sync page lacks the library sync row");
+        require(library_mode->count() == 3 && library_mode->isEnabled() && library_review->isEnabled(),
+                "The library sync row is not usable with an open device");
+        require(library_mode->currentIndex() == 0, "A fresh device does not start manual");
+        require(library_hint->text().contains("firewire_guid:0011223344556677"),
+                "The hint does not name the device key");
+        // A manual policy plans nothing but still reports the device rows.
+        QString preview_error;
+        auto preview = window.librarySyncPreview(&preview_error);
+        require(preview.has_value(), "The manual preview failed");
+        require(preview_error.isEmpty(), "The manual preview reported an error");
+        require(preview->review.empty() && preview->deviceRows == 2,
+                "The manual preview invented rows");
+        // Mirror without folders refuses with the reference's demand, but the
+        // settings folder fills the policy in.
+        library_mode->setCurrentIndex(1); settle(window);
+        require(library_hint->text().contains("mirror"), "The stored mode is not shown");
+        require(library_hint->text().contains("folders: 1"), "The folder of the settings is not used");
+        preview = window.librarySyncPreview(&preview_error);
+        require(preview.has_value(), "The mirror preview failed");
+        require(preview_error.isEmpty(), "The mirror preview reported an error");
+        require(preview->files == 2 && preview->unreadable.size() == 1,
+                "The broken tag file was not reported as unreadable");
+        require(preview->review.count(SyncAction::add) == 1,
+                "The readable file without tags is not an addition");
+        require(preview->review.count(SyncAction::remove) == 1,
+                "The mirror did not propose removing the unmatched music row");
+        // The confirmation copy of the reference is what the dialog shows.
+        require(review_destructive_actions(preview->review, true) ==
+                    QStringList({"Delete titles: 1"}),
+                "The destructive copy differs from syncConfirmation.py");
+        library_mode->setCurrentIndex(0); settle(window);
+        require(library_hint->text().contains("manual"), "Switching back to manual was not stored");
+
+        // ── applying the review: removals first, then the copy ──────────────
+        require(QFile::remove(music_folder + "/untagged.mp3"),
+                "Cannot drop the file that no probe would accept");
+        QByteArray frames("\xff\xfb\x90\x00", 4);
+        frames.resize(417);
+        { QFile out(music_folder + "/Copy.mp3");
+          require(out.open(QIODevice::WriteOnly), "Cannot create the copy fixture");
+          for (int i = 0; i < 120; ++i)
+            require(out.write(frames) == 417, "Copy fixture write failed"); }
+        library_mode->setCurrentIndex(1); settle(window);
+        preview = window.librarySyncPreview(&preview_error);
+        require(preview.has_value() && preview_error.isEmpty(),
+                "The mirror preview failed before applying");
+        const auto actions = plan_library_sync_actions(preview->review);
+        require(actions.remove_track_ids.size() == 1 && actions.add_files.size() == 1,
+                "The plan is not one removal plus one copy");
+        QString apply_error;
+        const auto started = window.applyLibrarySync(actions, &apply_error);
+        if (!started) std::cerr << "library sync: " << apply_error.toStdString() << '\n';
+        require(started, "The library sync did not start");
+        // The removals commit synchronously; the copy runs on the transfer worker
+        // and reloads the database once it is done. Wait for that reload instead
+        // of trusting the row count, which is already 2 before anything happens.
+        bool copied = false;
+        std::string titles;
+        QElapsedTimer applying; applying.start();
+        while (applying.elapsed() < 30000) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(1);
+            copied = false;
+            titles.clear();
+            for (std::size_t row = 0; row < static_cast<std::size_t>(table->model()->rowCount()); ++row)
+                if (const auto* track = window.trackModel()->track(row); track) {
+                    titles += (track->title ? *track->title : std::string("<none>")) + " | ";
+                    if (track->title && *track->title == "Copy") copied = true;
+                }
+            if (copied) break;
+        }
+        require(window.lastError().isEmpty(), "The library sync reported an error");
+        require(table->model()->rowCount() == 2, "The library sync did not apply");
+        if (!copied) std::cerr << "titles: " << titles << '\n';
+        require(copied, "The copied track was not named after its file");
+        library_mode->setCurrentIndex(0); settle(window);
         require(window.findChild<QAction*>("storageManagement")->isEnabled(),
                 "An open device does not offer the storage report");
         // The header reports the device and the iPod menu follows it
