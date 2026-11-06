@@ -195,6 +195,8 @@ std::optional<std::string> file_uri_path(std::string_view rest) {
 
 } // namespace
 
+std::filesystem::path path_from_utf8(std::string_view text) { return path_from_text(text); }
+
 std::string stable_path_key(const std::filesystem::path& path) {
     std::error_code error;
     auto absolute = std::filesystem::weakly_canonical(path, error);

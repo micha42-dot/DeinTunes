@@ -687,3 +687,120 @@ mit kaputtem ID3-Kopf als „übersprungen“ erscheint, dass die unpaarige
 Musikzeile zum Löschen vorgeschlagen wird und dass der Wechsel zurück auf
 „manuell“ gespeichert wird.
 
+### 20. Bibliotheks-Sync, Scheibe 3: Ausführung
+
+`Window::applyLibrarySync` setzt eine freigegebene Vorschau um, in der
+Reihenfolge der Referenz (`sync/sync_executor.py`: erst entfernen, dann
+kopieren, dann **eine** Datenbankschreibung):
+
+- `desktop/library_sync_exec.*` plant die Aktionen aus den markierten Zeilen
+  (`plan_library_sync_actions`): Entfernungen der alten Gerätezeilen; ein
+  UPDATE_FILE wird zur Entfernung plus frischer Kopie, wie die Referenz eine
+  geänderte Datei neu kopiert. UPDATE_METADATA und die Zählaktionen bleiben bis
+  zum Tag-Schreiber unberücksichtigt.
+- `apply_library_sync_removals` entfernt in einem abgesicherten Commit: erst die
+  Datenbank (mit Sicherung), danach die Nutzdateien.
+- Die Zugänge laufen über den bestehenden `TransferController` (Prüfen → Probe →
+  Staging → Authoring → eine DB-Schreibung mit Sicherung) und sind über die
+  Fortschrittsanzeige abbrechbar. `library_sync_transfer_sources` liefert die
+  echten Tags der Datei, der Dateiname ist der Titel-Rückfall der Referenz.
+- Ein manueller Import erbt nie Entfernungen (`sync_policy.py:178-186`).
+
+Abnahme: Qt-Suite 54/54. Der Fenstertest fährt Entfernen **und** Kopieren über
+den echten Transfer-Controller. Dafür muss der Fixture-Stand zwei Vorgaben der
+Authoring-Pipeline erfüllen: **jeder** Master (Dataset 2 **und** 3) listet alle
+Tracks, und die 64-Bit-DB-Identität bei Offset 36 ist gesetzt. Der bei einem
+fehlgeschlagenen Transfer **innerhalb** des Timer-Callbacks gezeigte modale
+`QMessageBox::critical` blockiert den `processEvents`-Loop; ein `QTimer`, der im
+verschachtelten Dialog-Loop feuert, protokolliert und schließt ihn.
+
+### 21. Playlist-Sync, Scheiben 1 und 2: Erkennung und Planung
+
+Die Playlist-Dateien der Medienordner werden wie in der Referenz erkannt und zu
+Add/Edit/Remove-Entscheidungen verdichtet — ohne Geräteschreiben:
+
+- `src/blake2b.cpp` / `include/deintunes/ipod/blake2b.hpp`: BLAKE2b nach RFC 7693
+  mit wählbarer Digest-Länge. Die Länge steht im Parameterblock, ein 5-Byte-Digest
+  ist also **keine** Kürzung des 64-Byte-Digests; Qts feste `Blake2b_*`-Varianten
+  und OpenSSLs `EVP_blake2b512` können ihn deshalb nicht liefern. Geprüft gegen
+  `hashlib.blake2b(..., digest_size=5)` inklusive Blockgrenzen 128/129/300 Byte.
+- `desktop/sync_playlist_files.*`: Scan der Ordner mit Medientyp „playlists"
+  (`.m3u/.m3u8/.pls/.xspf`, `recurse` beachtet, `._*`/`.DS_Store` übersprungen,
+  Dedupe über den stabilen Pfadschlüssel, sortiert), Auflösung der Einträge zu
+  vorhandenen Dateien, Video-Zulassung als Schalter, Titel nach
+  `playlist_parser._derive_name` (`str.title()`-Semantik: Ziffern und Apostrophe
+  trennen Wörter, „Imported Playlist" als Rückfall) und die verwaltete Identität
+  `0x494F50 << 40 | BLAKE2b-40(stable_path_key)`.
+- `desktop/sync_playlist_planner.*`: Geräteprojektion der MHYP-Zeilen
+  (`playlist_id`, `master_flag`, `parent_folder_playlist_id`, Smart-MHOD 50/51,
+  Dataset 3 = Podcast, 5 = Kategorie), Identitätsindex mit Alias-Map für
+  Dubletten, Payload-Bildung, Update-Regel (Titel, Reihenfolge, noch
+  hinzuzufügende Tracks) und Entfernung **nur** verwalteter IDs. Master-Zeilen
+  werden nie entfernt; eine Auswahlbeschränkung plant nur die gewählten Dateien,
+  ohne die Geräteplaylists der übrigen Quelldateien zu löschen.
+
+Bewusst offen: die **Commit-Schicht** der Playlists. Die Referenz führt sie als
+Zeilen-Dictionary-Merge auf dem Vorher-Stand der Datenbank aus
+(`_apply_playlist_commit_actions`), der Port arbeitet byte-genau auf dem
+vorhandenen Dokument. Nötig sind daher: Entfernen von MHYP-Zeilen aus den
+Datasets 2/3/5, Ersetzen der Einträge einer bearbeiteten Playlist über
+`materialize_flat_playlist`, und das Anlegen einer neuen Zeile mit verwalteter ID
+und Titel (`fresh_playlist` + `write_playlist_entry` + `DatabaseListAddition`).
+Dazu kommen Einbindung in den Sync-Ablauf, Sicherung, Wiederaufnahme und Abbruch.
+
+Abnahme: Qt-Suite 54/54 (`sync-playlist-file-discovery` neu); die Suite prüft
+BLAKE2b-Vektoren, Titel-Ableitung, ID-Präfix, den echten Ordner-Scan (Formate,
+übersprungene Einträge, Video-Zulassung, flacher Scan, fremde Medientypen) sowie
+Add/Edit/Remove samt Alias, Pending-Track, Auswahl und Master-Schutz.
+
+### 22. Playlist-Commit-Schicht (ergänzt Abschnitt 21)
+
+Die in Abschnitt 21 offen gelassene Commit-Schicht ist jetzt gebaut:
+`desktop/sync_playlist_commit.cpp` setzt einen `SyncPlaylistPlan` in einen
+Datenbank-Entwurf um, byte-genau auf dem vorhandenen Dokument statt auf
+Zeilen-Dictionaries.
+
+- **Entfernen** läuft zuerst (wie `_apply_playlist_commit_actions`): nur
+  verwaltete IDs, nie eine Master-Zeile, und die Spiegel-Regel von
+  `removal_applies` (Ziel-Dataset, bestehendes Dataset, gespiegelter Fall 2/3).
+- **Bearbeiten** liest die vorhandene MHYP-Zeile, materialisiert die neuen
+  Einträge über `materialize_flat_playlist` und ersetzt sie nur bei
+  `content_changed`.
+- **Anlegen** authoring eine neue Zeile mit `author_new_playlist_row`
+  (`src/playlist_authoring.cpp`): MHYP mit verwalteter ID, Titel-MHOD, MHIPs aus
+  `NewManagedPlaylist`, Datensatz-Positionen fortlaufend, `master_flag`/`mhod_smart`
+  explizit 0.
+- Das Ergebnis geht als eine `DatabaseListEdit` je geändertem Dataset durch
+  `rebuild_database_lists`; die fertigen Bytes stehen in `draft.database`.
+- Beim gespiegelten Dataset 3 wird jede reguläre Playlist mitgeschrieben, sofern
+  das Gerät einen Podcast-Master trägt (`mirrorIntoDataset3`).
+
+Abnahme: Qt-Suite 54/54; `sync-playlist-file-discovery` prüft zusätzlich das
+Entfernen einer verwalteten Zeile bei intaktem Master, das Anlegen mit beiden
+Track-IDs, das Bearbeiten bei geänderter Reihenfolge, das Überspringen
+unbekannter Tracks und den Dataset-3-Spiegel.
+
+### 23. Laufzeit-DLLs und qt.conf für die Tests
+
+Der Befund „Tests mit der Exe funktionieren nicht, weil die DLLs nicht gefunden
+werden" hatte zwei Ursachen, beide in `CMakeLists.txt` behoben:
+
+1. `ctest` vererbte den PATH des Aufrufers. Die Test-Binaries liegen im
+   Build-Verzeichnis, die Qt-/MinGW-DLLs im SDK, also starb jeder Test vor
+   `main()` mit `0xc0000135` (`STATUS_DLL_NOT_FOUND`). Jetzt bekommt jeder Test
+   über `ENVIRONMENT_MODIFICATION` (`PATH=path_list_prepend:...`) das
+   Compiler-`bin` und das Qt-`bin` vorangestellt; `ENVIRONMENT` mit
+   `QT_QPA_PLATFORM=offscreen` bleibt unangetastet, weil beide Eigenschaften
+   zusammenspielen statt sich zu überschreiben.
+2. Ein direkter Start (`.\foo-tests.exe`) löst DLLs zuerst im Programmverzeichnis
+   auf. Deshalb werden die 15 Laufzeit-DLLs einmal beim Konfigurieren neben die
+   Binaries kopiert. Da Qt seinen Plugin-Pfad relativ zur geladenen
+   `Qt6Core.dll` auflöst, schreibt der Build zusätzlich eine `qt.conf` mit
+   absolutem `Plugins=`-Pfad — sonst bricht der GUI-Test mit „no Qt platform
+   plugin could be initialized" ab. Das App-Bundle löst dasselbe mit
+   `Plugins=.` neben seinem eigenen `platforms`-Ordner.
+
+Abnahme: `ctest` mit reinem System32-PATH → 54/54 in 14 s; direkter Start von
+`sync-playlist-files-tests.exe` (Exit 0) und `qt-window-tests.exe`
+(Erfolgsmeldung im Log, nur eine harmlose Font-Warnung).
+

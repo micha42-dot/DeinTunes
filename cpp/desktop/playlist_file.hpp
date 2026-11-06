@@ -20,6 +20,10 @@ namespace deintunes::desktop::qt {
 // same file. Mirrors os.path.normcase(str(Path(path).resolve())).
 std::string stable_path_key(const std::filesystem::path& path);
 
+// UTF-8 text as a filesystem path. Windows converts through UTF-16, so umlauts
+// and CJK names survive instead of being read in the ANSI code page.
+std::filesystem::path path_from_utf8(std::string_view text);
+
 // Absolute path for one playlist entry, or nullopt for blank input and
 // http(s) URLs. Handles surrounding quotes, file:// URIs, percent escapes and
 // relative entries against `base_dir`. Never touches the filesystem.

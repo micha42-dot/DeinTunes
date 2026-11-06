@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QSortFilterProxyModel>
@@ -30,6 +31,7 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QTimer>
 #include <QTreeView>
 #include <algorithm>
 #include <iostream>
@@ -51,6 +53,10 @@ void put(Bytes& bytes, std::size_t at, std::uint32_t value) { for (unsigned i = 
 Bytes header(const char* magic, std::size_t size) { Bytes bytes(size); std::copy_n(magic, 4, bytes.begin()); put(bytes, 4, static_cast<std::uint32_t>(size)); return bytes; }
 Bytes database(std::size_t count) {
     auto root = header("mhbd", 244); put(root, 12, 1); put(root, 16, 79); put(root, 20, 6);
+    // The authoring pipeline needs the database's secondary identity (the 64-bit
+    // id at offset 36); a zero id aborts with "Missing database secondary identity"
+    // (media_addition.cpp:240, transfer_controller_test.cpp:52).
+    put(root, 36, 3000); put(root, 40, 0);
     auto tracks = header("mhlt", 12); put(tracks, 8, static_cast<std::uint32_t>(count));
     for (std::size_t i = 0; i < count; ++i) {
         RecordDocument row; row.header = header("mhit", 212);
@@ -88,11 +94,19 @@ Bytes database(std::size_t count) {
     // The authoring pipeline needs the podcast list (dataset 3), the artist list
     // (dataset 8) and the music category (dataset 5) besides tracks, playlists
     // and albums (transfer_controller_test.cpp:44-59, media_addition.cpp:268).
+    // The auxiliary master (dataset 3) must list every track as well; the
+    // authoring pipeline rejects a master that covers only a subset
+    // (media_addition.cpp:421-431, "Unsupported auxiliary master subset").
     auto podcasts = header("mhlp", 12); put(podcasts, 8, 1);
     {
         RecordDocument master_podcast; master_podcast.header = header("mhyp", 108);
         set_record_unsigned(master_podcast, "playlist_id", 101);
         set_record_unsigned(master_podcast, "master_flag", 1);
+        for (std::size_t i = 0; i < count; ++i) {
+            PlaylistEntryValues entry; entry.track_id = static_cast<std::uint32_t>(i + 1);
+            entry.position = static_cast<std::uint32_t>(master_podcast.entries.size());
+            master_podcast.entries.push_back(read_record(write_playlist_entry(entry)));
+        }
         const auto bytes = write_record(master_podcast);
         podcasts.insert(podcasts.end(), bytes.begin(), bytes.end());
     }
@@ -491,6 +505,21 @@ void checks() {
         // of trusting the row count, which is already 2 before anything happens.
         bool copied = false;
         std::string titles;
+        QString transfer_error;
+        // A failed transfer reports through a blocking QMessageBox::critical()
+        // inside pollTransfer(); a timer fires in that nested loop and closes it,
+        // so this wait loop observes the failure instead of hanging forever.
+        QTimer modal_guard;
+        QObject::connect(&modal_guard, &QTimer::timeout, [&transfer_error] {
+            if (auto* modal = QApplication::activeModalWidget()) {
+                if (auto* box = qobject_cast<QMessageBox*>(modal)) {
+                    if (transfer_error.isEmpty())
+                        transfer_error = box->text() + QStringLiteral(": ") + box->informativeText();
+                    box->reject();
+                }
+            }
+        });
+        modal_guard.start(50);
         QElapsedTimer applying; applying.start();
         while (applying.elapsed() < 30000) {
             QApplication::processEvents(QEventLoop::AllEvents, 20);
@@ -504,9 +533,10 @@ void checks() {
                 }
             if (copied) break;
         }
+        modal_guard.stop();
         require(window.lastError().isEmpty(), "The library sync reported an error");
         require(table->model()->rowCount() == 2, "The library sync did not apply");
-        if (!copied) std::cerr << "titles: " << titles << '\n';
+        if (!copied) std::cerr << "titles: " << titles << " transfer: " << transfer_error.toStdString() << '\n';
         require(copied, "The copied track was not named after its file");
         library_mode->setCurrentIndex(0); settle(window);
         require(window.findChild<QAction*>("storageManagement")->isEnabled(),

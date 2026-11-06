@@ -24,13 +24,14 @@ target_compile_definitions(deintunes_zlib PUBLIC Z_PREFIX)
 target_compile_features(deintunes_zlib PRIVATE c_std_11)
 
 add_library(deintunes_ipod_core STATIC
-    src/database.cpp src/metadata.cpp src/device_time.cpp src/smart_playlist.cpp
+    src/database.cpp src/metadata.cpp src/device_time.cpp src/smart_playlist.cpp src/blake2b.cpp
     src/hash58.cpp src/mhod_codec.cpp src/record_codec.cpp src/database_rewrite.cpp src/database_rebuild.cpp src/database_references.cpp src/device_identities.cpp src/music_addition.cpp
     src/library_unicode.cpp src/library_index.cpp src/smart_evaluation.cpp src/smart_database.cpp src/smart_materialization.cpp
     src/smart_refresh.cpp src/hash72.cpp src/database_compression.cpp src/podcast_grouping.cpp src/artwork_database.cpp src/ithmb_codec.cpp
     src/media_addition.cpp src/media_transfer.cpp src/media_tags.cpp src/device_write.cpp src/playcounts.cpp
     src/artwork_addition.cpp src/artwork_preview.cpp src/artwork_authoring.cpp src/device_models.cpp
-    src/eject.cpp src/device_integrity.cpp src/device_prefs.cpp src/prefs_plist.cpp src/photo_database.cpp src/photo_thumbs.cpp)
+    src/eject.cpp src/device_integrity.cpp src/device_prefs.cpp src/prefs_plist.cpp src/photo_database.cpp src/photo_thumbs.cpp
+    src/playlist_authoring.cpp)
 target_link_libraries(deintunes_ipod_core PRIVATE deintunes_zlib)
 if(WIN32)
     target_link_libraries(deintunes_ipod_core PRIVATE bcrypt shell32)
@@ -69,7 +70,7 @@ include(CTest)
 option(DEINTUNES_BUILD_DESKTOP "Build the real Qt Widgets database viewer" OFF)
 if(DEINTUNES_BUILD_DESKTOP)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Sql Network)
-    add_library(deintunes_qt_view STATIC desktop/window.cpp desktop/sidebar.cpp desktop/sync_plan.cpp desktop/sync_policy.cpp desktop/sync_review.cpp desktop/library_sync.cpp desktop/library_sync_exec.cpp desktop/photo_image.cpp desktop/device_scan.cpp desktop/storage_report.cpp desktop/backup_store.cpp desktop/settings_store.cpp desktop/playlist_store.cpp desktop/host_index.cpp desktop/host_index_writer.cpp desktop/podcast_feed.cpp desktop/podcast_store.cpp desktop/podcast_fetch.cpp desktop/podcast_download.cpp desktop/podcast_catalog.cpp desktop/podcast_model.cpp desktop/podcast_sync.cpp desktop/podcast_plan.cpp desktop/playlist_file.cpp desktop/playback_store.cpp desktop/local_player.cpp desktop/transfer.cpp desktop/cover_art.cpp)
+    add_library(deintunes_qt_view STATIC desktop/window.cpp desktop/sidebar.cpp desktop/sync_plan.cpp desktop/sync_policy.cpp desktop/sync_review.cpp desktop/library_sync.cpp desktop/library_sync_exec.cpp desktop/photo_image.cpp desktop/device_scan.cpp desktop/storage_report.cpp desktop/backup_store.cpp desktop/settings_store.cpp desktop/playlist_store.cpp desktop/host_index.cpp desktop/host_index_writer.cpp desktop/podcast_feed.cpp desktop/podcast_store.cpp desktop/podcast_fetch.cpp desktop/podcast_download.cpp desktop/podcast_catalog.cpp desktop/podcast_model.cpp desktop/podcast_sync.cpp desktop/podcast_plan.cpp desktop/playlist_file.cpp desktop/sync_playlist_files.cpp desktop/sync_playlist_planner.cpp desktop/sync_playlist_commit.cpp desktop/playback_store.cpp desktop/local_player.cpp desktop/transfer.cpp desktop/cover_art.cpp)
     target_include_directories(deintunes_qt_view PUBLIC desktop)
     target_link_libraries(deintunes_qt_view PUBLIC deintunes_desktop_services Qt6::Widgets Qt6::Sql Qt6::Network)
     target_link_libraries(deintunes_qt_view PRIVATE deintunes_zlib)
@@ -106,6 +107,9 @@ if(DEINTUNES_BUILD_DESKTOP)
         add_executable(sync-policy-tests tests/sync_policy_test.cpp)
         target_link_libraries(sync-policy-tests PRIVATE deintunes_qt_view)
         add_test(NAME sync-library-policy-and-review COMMAND sync-policy-tests)
+        add_executable(sync-playlist-files-tests tests/sync_playlist_test.cpp)
+        target_link_libraries(sync-playlist-files-tests PRIVATE deintunes_qt_view)
+        add_test(NAME sync-playlist-file-discovery COMMAND sync-playlist-files-tests)
         add_executable(device-scan-tests tests/device_scan_test.cpp)
         target_link_libraries(device-scan-tests PRIVATE deintunes_qt_view)
         add_test(NAME device-discovery COMMAND device-scan-tests)
@@ -262,4 +266,71 @@ if(BUILD_TESTING)
     add_executable(desktop-library-tests tests/desktop_library_test.cpp)
     target_link_libraries(desktop-library-tests PRIVATE deintunes_desktop_services)
     add_test(NAME desktop-library-background-service COMMAND desktop-library-tests)
+endif()
+
+if(BUILD_TESTING AND WIN32)
+    # The test executables live in the build directory while Qt and the MinGW
+    # runtime DLLs live in the SDK. A plain "ctest" call inherits the caller's
+    # PATH, so those DLLs are not found and every test dies with 0xc0000135
+    # (STATUS_DLL_NOT_FOUND) before main() runs. Prepend the two runtime
+    # directories to each test's PATH instead. ENVIRONMENT_MODIFICATION composes
+    # with the ENVIRONMENT entries that already carry QT_QPA_PLATFORM, so those
+    # stay intact; ENVIRONMENT is not overwritten.
+    set(_deintunes_path_modification)
+    get_filename_component(_deintunes_compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    if(_deintunes_compiler_bin)
+        list(APPEND _deintunes_path_modification "PATH=path_list_prepend:${_deintunes_compiler_bin}")
+    endif()
+    if(TARGET Qt6::Core)
+        # $<TARGET_FILE_DIR> resolves to the bin directory of the imported Qt.
+        list(APPEND _deintunes_path_modification "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    endif()
+    get_property(_deintunes_tests DIRECTORY PROPERTY TESTS)
+    if(_deintunes_tests AND _deintunes_path_modification)
+        foreach(_deintunes_test IN LISTS _deintunes_tests)
+            set_tests_properties(${_deintunes_test} PROPERTIES
+                ENVIRONMENT_MODIFICATION "${_deintunes_path_modification}")
+        endforeach()
+        message(STATUS "DeinTunes: ${_deintunes_tests} tests get runtime DLLs on PATH")
+    endif()
+
+    # Starting a test binary directly (double-click or ".\foo-tests.exe" without
+    # ctest) resolves DLLs from the program directory before PATH, so the same
+    # runtimes are copied next to the binaries once at configure time. Qt keeps
+    # finding its plugins because Qt6Core.dll records the absolute install prefix.
+    set(_deintunes_runtime_files)
+    if(DEFINED Qt6_DIR)
+        get_filename_component(_deintunes_qt_bin "${Qt6_DIR}/../../../bin" ABSOLUTE)
+        if(EXISTS "${_deintunes_qt_bin}")
+            file(GLOB _deintunes_qt_dlls "${_deintunes_qt_bin}/Qt6*.dll")
+            list(APPEND _deintunes_runtime_files ${_deintunes_qt_dlls})
+        endif()
+    endif()
+    if(_deintunes_compiler_bin AND EXISTS "${_deintunes_compiler_bin}")
+        foreach(_deintunes_runtime
+                "libgcc_s_seh-1.dll" "libstdc++-6.dll" "libwinpthread-1.dll")
+            if(EXISTS "${_deintunes_compiler_bin}/${_deintunes_runtime}")
+                list(APPEND _deintunes_runtime_files
+                     "${_deintunes_compiler_bin}/${_deintunes_runtime}")
+            endif()
+        endforeach()
+    endif()
+    if(_deintunes_runtime_files)
+        list(LENGTH _deintunes_runtime_files _deintunes_runtime_count)
+        file(COPY ${_deintunes_runtime_files} DESTINATION "${CMAKE_BINARY_DIR}")
+        message(STATUS "DeinTunes: ${_deintunes_runtime_count} runtime DLLs copied next to the tests")
+        # Qt resolves its plugin path relative to the Qt6Core.dll it was loaded
+        # from unless a qt.conf says otherwise. Once the DLL sits next to the
+        # test binaries, that relative path misses platforms/qoffscreen.dll and
+        # the GUI tests abort with "no Qt platform plugin could be initialized".
+        # Point qt.conf at the SDK's plugin directory; the app bundle does the
+        # same with "Plugins=." next to its own platforms folder.
+        get_filename_component(_deintunes_qt_plugins
+                               "${_deintunes_qt_bin}/../plugins" ABSOLUTE)
+        if(EXISTS "${_deintunes_qt_plugins}")
+            file(WRITE "${CMAKE_BINARY_DIR}/qt.conf"
+                 "[Paths]\nPlugins=${_deintunes_qt_plugins}\n")
+            message(STATUS "DeinTunes: qt.conf points the tests at ${_deintunes_qt_plugins}")
+        endif()
+    endif()
 endif()
