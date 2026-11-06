@@ -580,8 +580,9 @@ bool Sidebar::categoryUsable(int category) const {
 }
 
 int Sidebar::firstVisibleCategory() const {
-    // sidebar.py:1145: "Tracks" (the music category) is preferred, then the
-    // first visible row in reference order.
+    // sidebar.py:1145: "Tracks" (the music category) is preferred, then the first
+    // visible row in reference order. Only visibility counts here - an enabled-state
+    // check would switch the page whenever a running task greys the rows for a moment.
     if (categoryShown(kSidebarMusicCategory)) return kSidebarMusicCategory;
     for (int index = 0; index < kSidebarCategoryCount; ++index)
         if (categoryShown(index)) return index;
@@ -596,6 +597,7 @@ void Sidebar::ensureSelectedVisible() {
         applySelection();
         return;
     }
+    // A row that is not shown any more must not stay selected (sidebar.py:1225).
     if (categoryShown(selected_)) {
         applySelection();
         return;

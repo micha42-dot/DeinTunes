@@ -2581,4 +2581,162 @@ Abnahme: `ctest` **66/66** — neu im Katalog-Test: ein gesperrtes Speichern lä
 unverändert (Schreibzeit), das eine Speichern am Ende behält das Abo, `refresh_all()` meldet
 `"1/1"` und behält das Abo. `ui-shots` ohne Befunde.
 
+## 69. Podcast-Menüs: Einträge sind erreichbar und treffen die Zeile unter dem Cursor
+
+Gemeldet: Rechtsklick auf einen Podcast öffnet „Auf den iPod“ und „Folgen laden“, aber
+nichts lässt sich anklicken. Ursache war eine falsche Freigabe-Logik im Port:
+
+| Stelle | Vorlage | Port (vorher) |
+|---|---|---|
+| Menü-Einträge | eigene Einträge je Menü mit eigenen Bedingungen (`podcastTree.py:206-219`, `localPodcastBrowser.py:304-320`) | die globalen `QAction`s des Podcast-Menüs, deren `enabled` aus der **Dock-Auswahl** kam (`updatePodcastActions`) |
+| „Auf den iPod“ | hängt nur am offenen iPod: `setEnabled(bool(..._ipod_path))` (`podcastTree.py:211`, `localPodcastBrowser.py:315`) | zusätzlich `has_episode` — ein Rechtsklick auf eine **Sendung** war damit immer grau |
+| „Folgen laden“ | `any(row._can_download)` der Zeilen unter dem Cursor (`:210`, `:314`) | `has_episode` der Dock-Auswahl |
+| Auswahl | Sendezeile klappt zu **ihren** Folgen auf (`podcastTree.py:240-250 selected_rows`) | nur die Dock-Auswahl; bei gesetzter Folgenauswahl eines **anderen** Abos hätte der Befehl die falsche Folge getroffen |
+| Gerät | `bool(_ipod_path)` | `deviceRoot()` — der **gezeigte** Snapshot; auf der PC-Podcastseite also `nullopt` ⇒ „Kein Gerät geöffnet“, obwohl ein iPod hängt |
+
+Jetzt:
+
+- Beide Menüs bauen **eigene** Einträge und schalten sie wie die Vorlage:
+  „Folgen laden“ nur, wenn eine Zeile unter dem Cursor noch ladbar ist
+  (`audio_url` gesetzt, Status `not_downloaded`, `podcastTree.py:210`); „Auf den iPod“ nur
+  mit **montiertem** iPod (`deviceRootOf(device_snapshot_)`, `:211` / `localPodcastBrowser.py:315`).
+  Das Abo-Ende bleibt die Dock-Aktion `podcast_remove_` (`:216-217`).
+- Die Befehle arbeiten auf der Zeile unter dem Cursor: eine Folgenzeile für sich, eine
+  Sendezeile für **alle** ihre Folgen (`podcastTree.py:240-250`). `sendPodcastToDevice()`
+  ist nur noch der Dock-Weg (Knöpfe, Podcast-Menü) und sammelt seine Zeile genauso.
+- „Folgen laden“ lädt eine Folge nach der anderen: `downloadPodcastRows()` füllt eine
+  Warteschlange, `startNextPodcastDownload()` startet die nächste, sobald `pollPodcasts()`
+  den Lauf sieht (Vorlage: `localPodcastBrowser.py:287-292` startet je ausgewählter Zeile
+  einen Download). Wie beim Aktualisieren wird die Liste **einmal** am Ende neu gebaut.
+- „Auf den iPod“ schickt alle heruntergeladenen Zeilen als **einen** Batch an
+  `TransferController::start(root, sources)`; die Bestätigung nennt die Anzahl und die
+  Titel. Der Wurzelpfad kommt vom montierten Gerät, `transfer_database_path_` aus dessen
+  `source_path` — dieselbe Korrektur wie in `startTransfer()`.
+- Ohne heruntergeladene Datei meldet der Befehl „Die Folgen sind noch nicht
+  heruntergeladen.“ (Vorlage: „Selected episodes cannot be added yet“,
+  `podcastBrowser.py:3028`) und ohne iPod „Kein iPod verbunden.“ (`:3014`).
+
+**Grenze:** Die Vorlage legt nicht heruntergeladene Folgen in einen Sync-Plan und lädt sie
+während der Synchronisierung (`podcastBrowser.py:3030-3033`: „pending episodes will
+download during sync“); der Port überträgt, was bereits auf dem PC liegt. Diese Grenze ist
+im Code benannt.
+
+Abnahme: `ctest` **66/66**, `ui-shots` ohne Befunde. Die Menüzustände selbst sind nur von
+Hand prüfbar (ein `QMenu::exec` blockiert den Testlauf); geprüft sind Bau, Fenster-Tests
+und die Layout-Aufnahmen.
+
+## 70. Podcast-Cover und ausgegraute Kategorien ohne Inhalt
+
+**Cover.** Gemeldet: „Wo sind die Podcast-Bilder?“ Die Vorlage lädt das Sendungsbild beim
+Abruf und legt es neben die Abo-Datei (`podcastBrowser.py:2618`
+`store.cache_feed_artwork(refreshed)`, `podcasts/artwork.py:202-297`); der Port schrieb nur
+die URL in die Abo-Daten, hatte keinen Cache — `artwork_path` blieb leer und die Zeile ohne
+Bild (`podcastTree.py:188-194`).
+
+Neu: `podcast_artwork.{hpp,cpp}` als Port von `artwork.py`:
+
+- `cache_feed_artwork()`: ein vorhandenes lokales Bild bleibt (`:220-222`); sonst Kandidaten
+  aus `artwork_url` (plus Fallbacks), Dateiname `artwork-cache/<sha256(feed_url|url)[:24]>.jpg`
+  (`:248-251`), Download mit den Browser-Kopfzeilen der Vorlage (`:30-40`), Wandlung in ein
+  iPod-freundliches JPEG (Alpha auf Weiß, höchstens 1400 px, Qualität 90, `:178-199`) und
+  atomares Schreiben. Netz- oder Bildfehler lassen das Abo ohne Bild statt scheitern
+  (`:272-294`).
+- `resolve_podcast_artwork()` bildet relative Cache-Pfade auf das Podcast-Verzeichnis ab;
+  absolute Altpfade bleiben unverändert (`:57-102`).
+- Der Katalog ruft den Cache nach jedem Abruf auf (Abo, einzelner Refresh, „Alle Feeds
+  aktualisieren“), wie die Vorlage nach ihrem Fetch. `PodcastCatalog::podcast_directory()`
+  nennt das Verzeichnis: `<Bibliothek>/podcasts` (`local_store.py:35`) bzw.
+  `iPod_Control/iOpenPodPodcasts` (`subscription_store.py:57`).
+- `Window::podcastIcon()` löst den relativen Pfad gegen dieses Verzeichnis auf, statt ihn
+  als absolute Datei zu öffnen.
+
+Nachweis: neuer Test `podcast-artwork-cache` (JPEG-Wandlung samt 1400-px-Grenze, Dateiname
+= `sha256[:24]`, relativer Pfad, Cache-Treffer ohne zweiten Netzaufruf, kein Bild ohne URL,
+kein Fehler bei 404) und im Katalog-Test: das Abo bekommt `artwork-cache/<hash>.jpg`, die
+Datei liegt unter `iPod_Control/iOpenPodPodcasts`, die Abo-Datei trägt den Pfad.
+
+**Ausgegraute Kategorien.** Gewünscht: Serien/Filme/Videos — und jede andere leere Zeile —
+sollen ausgegraut statt anklickbar sein, wenn weder iPod noch PC solche Titel haben. Die
+Vorlage graut nur ohne offene Quelle (`sidebar.py:1165-1174` `btn.setEnabled(visible)`) und
+blendet kategorisch nicht unterstützte Zeilen aus (`:1179-1212`); die Inhaltsregel ist
+deshalb im Code als Wunsch benannt, nicht als Vorlagenzeile.
+
+- `Window::sidebarCategoryMask()` zählt in einem Durchlauf je Quelle (montierter iPod,
+  PC-Index), welche Art vorhanden ist. Die Playlist-Zeile zählt jede Nicht-Master-Playlist,
+  die Podcast-Zeile zusätzlich einen gefüllten Abo-Katalog (die PC-Abos sind eine eigene
+  Datei, `localCategoryReady`).
+- `updateDeviceActions()` verbindet das mit der bisherigen Regel (Gerät geladen bzw.
+  Podcasts) und ruft `Sidebar::setCategoryEnabled()`.
+- Ein deaktiviertes Ziel bleibt für `Sidebar::selectCategory()` unbrauchbar und weicht wie
+  die Vorlage auf die erste **sichtbare** Zeile aus (`sidebar.py:1145-1152` prüft nur
+  `isHidden()`). Eine Prüfung auf „enabled“ schaltete während eines `busy_`-Ticks die Seite
+  um — genau das hat der Fenster-Test `qt-viewer-state-and-models` gefunden, deshalb bleibt
+  es bei der Vorlagenregel.
+
+Abnahme: `ctest` **67/67** (neu `podcast-artwork-cache`), `ui-shots` ohne Befunde.
+
+## 71. Suche: kein Text-Flackern mehr
+
+Gemeldet: Beim Tippen in der Suche flackern alle Texte. Ursache: `Window::poll()` rief nach
+**jeder** veröffentlichten Abfrage `retranslate()` — die Funktion, die alle Menüs, Knöpfe,
+Seitenlabels, den Fenstertitel, die Gerätekarte und die Fotoseite setzt und über
+`updateHeading()` zusätzlich `syncPodcasts()`/`reconcilePodcasts()` laufen lässt. Jeder
+Tastendruck im Suchfeld (`search_` → 180-ms-Debounce → `submit` → neuer Trefferlauf) löste
+damit einen kompletten Text- und Seitenaufbau aus: sichtbares Flackern, dazu ein
+Katalog-Abgleich und ein Podcast-Baum-Neuaufbau je Zeichen. Die Vorlage filtert beim Tippen
+nur ihr Gitter (`localMusicBrowser.py:212-220`, `MBGridView.setSearchFilter` :148-151);
+ihre Texte setzt sie einmal beim Sprachwechsel. Das Suchfeld der PC-Seite
+(`libraryFilter`) war nie betroffen — es filtert nur den Proxy.
+
+Jetzt:
+
+- `poll()` unterscheidet **Quelle** und **Filter**: ein anderer Snapshot (`new_source`)
+  ⇒ `retranslate()` wie bisher; derselbe Snapshot (Suchtext, Sortierung, Kategorie)
+  ⇒ nur `updateLibraryStatus()`, `updateHeadingText()` und `updateDeviceActions()`.
+- `updateHeading()` ist zerlegt: der Text folgt dem Filter (`updateHeadingText()`), der
+  Katalog-Abgleich und die Gerätebefehle gehören zur Quelle (`updateHeading()` =
+  `syncPodcasts()` + `reconcilePodcasts()` + `updateDeviceActions()` + `updateHeadingText()`).
+
+Nachweis: Der Fenster-Test zählt die `modelReset`-Signale des Podcast-Baums, während in
+`librarySearch` getippt wird — es bleibt bei null. `ctest` **67/67**, `ui-shots` ohne
+Befunde.
+
+## 72. Wiedergabelisten: angelegte Playlists hatten keinen Ort
+
+Gemeldet: „Neu > Playlist…“ und „Intelligente Playlist…“ scheinen zu fehlen. Sie fehlen
+nicht — `newPlaylist`/`newSmartPlaylist` samt drei Vorlagen hängen unter Datei > Neu
+(`podsyncHeader.py:38-40`), und beide schrieben korrekt in `playlists.sqlite3`. Aber danach
+passierte sichtbar nichts: die Vorlage hat dafür ihre eigene Wiedergabelisten-Liste
+(`localPlaylists.py:138-240`, `navigation.addWidget(self.list, 1)` :165), und genau die
+fehlte im Port. Eine angelegte Playlist tauchte nirgends auf — nur der Statusbalken meldete
+sie.
+
+Neu auf der PC-Seite: die Navigationsspalte trägt jetzt eine Liste „Wiedergabelisten“
+(`libraryPlaylistsHeader` + `libraryPlaylists`):
+
+- gespeicherte Playlists, nach Titel sortiert (`:300-303`), mit Tooltip, der die Art nennt
+  („Playlist“ / „Intelligente Playlist“, `:311-314`);
+- ein Klick filtert die Titelliste auf die Mitglieder der Playlist (`local_paths`) — die
+  Statuszeile zeigt dann „<Playlist> · n Titel“ (Vorschau der Vorlage, `:294-330`);
+- Album-/Interpret-Auswahl und Playlist-Auswahl schließen sich aus (eine Vorschau zur
+  Zeit), die Filterbedingung dafür ist eine Dateipfad-Menge im `LibraryProxy`;
+- die Liste wird nach Anlegen (`createPlaylist`), Speichern (intelligente Playlist) und
+  Löschen sofort erneuert — die Vorlage endet dort jeweils mit `refresh()`
+  (`localPlaylists.py:372-377`, `:638-650`);
+- ohne gespeicherte Playlists bleibt die Spalte verborgen, das bisherige Layout also
+  unverändert (`updateLibraryNavigation`).
+
+Grenze: Die Vorlage hat in diesem Bereich zusätzlich einen eigenen „Neu“-Knopf im Kopf der
+Liste (`:183-191`); der Port legt über Datei > Neu an, deshalb steht dort nur die
+Überschrift. Der Import fremder Playlist-Dateien (`.m3u`, `source_path`) bleibt außen vor.
+
+Nachweis: Fenster-Test legt eine Playlist im Store an, veröffentlicht neu und prüft: die
+Liste erscheint samt Tooltip, ein Klick filtert die Titelliste auf 0 Treffer (die Playlist
+nennt eine nicht vorhandene Datei), das Abwählen stellt den vollen Bestand wieder her.
+`ctest` **67/67**, `ui-shots` ohne Befunde.
+
+
+
+
+
 

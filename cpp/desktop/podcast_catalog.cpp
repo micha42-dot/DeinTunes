@@ -2,6 +2,7 @@
 // Podcast subscriptions of the open device. Every task runs on its own thread
 // and reports through the polled progress, mirroring TransferController.
 #include "podcast_catalog.hpp"
+#include "podcast_artwork.hpp"
 #include "podcast_download.hpp"
 #include "podcast_fetch.hpp"
 #include "podcast_store.hpp"
@@ -88,6 +89,14 @@ bool PodcastCatalog::opened() const {
 std::filesystem::path PodcastCatalog::root() const {
     std::lock_guard lock(mutex_);
     return root_;
+}
+
+std::filesystem::path PodcastCatalog::podcast_directory() const {
+    std::lock_guard lock(mutex_);
+    if (!opened_) return {};
+    // The PC catalogue keeps <library>/podcasts itself (local_store.py:35, its root),
+    // a device keeps iPod_Control/iOpenPodPodcasts (subscription_store.py:57).
+    return local_ ? root_ : root_ / "iPod_Control" / "iOpenPodPodcasts";
 }
 
 std::string PodcastCatalog::load_error() const {
@@ -197,7 +206,11 @@ void PodcastCatalog::subscribe(const std::string& url) {
     launch(PodcastTask::fetching, -1, -1, [this, url, existing](std::stop_token) {
         // Subscribing and refreshing share one path: an entry with the same URL
         // is merged, so local state survives a re-subscribe.
-        const auto fetched = existing ? fetch_feed(url, existing) : fetch_feed(url);
+        auto fetched = existing ? fetch_feed(url, existing) : fetch_feed(url);
+        // The show's picture is cached next to the subscriptions, exactly like the
+        // reference after a fetch (podcastBrowser.py:2618 store.cache_feed_artwork). A
+        // failed download leaves the show without a picture instead of failing the task.
+        cache_feed_artwork(fetched, podcast_directory());
         {
             std::lock_guard lock(mutex_);
             bool replaced = false;
@@ -219,7 +232,9 @@ void PodcastCatalog::refresh(int index) {
     if (!existing) return;
     launch(PodcastTask::fetching, index, -1, [this, index, url = existing->feed_url,
                                               wanted = *existing](std::stop_token) {
-        const auto fetched = fetch_feed(url, wanted);
+        auto fetched = fetch_feed(url, wanted);
+        // The refresh also renews the show's picture (podcastBrowser.py:2618).
+        cache_feed_artwork(fetched, podcast_directory());
         {
             std::lock_guard lock(mutex_);
             if (index < 0 || index >= static_cast<int>(feeds_.size()) ||
@@ -249,7 +264,10 @@ void PodcastCatalog::refresh_all() {
         for (const auto& wanted : feeds) {
             if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
             try {
-                const auto fetched = fetch_feed(wanted.feed_url, wanted);
+                auto fetched = fetch_feed(wanted.feed_url, wanted);
+                // Same as a single refresh (:2618): the picture is cached per feed, and
+                // a failed download only means this show keeps the picture it had.
+                cache_feed_artwork(fetched, podcast_directory());
                 std::lock_guard lock(mutex_);
                 // A subscription removed during the run stays removed; the URL is the
                 // identity the store uses (podcast_store.cpp), not the index.

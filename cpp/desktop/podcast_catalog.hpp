@@ -50,6 +50,10 @@ public:
     bool opened() const;
     std::filesystem::path root() const;
     std::string load_error() const;
+    // Directory of the subscriptions file and its artwork cache: <library>/podcasts for
+    // the PC catalogue, <device>/iPod_Control/iOpenPodPodcasts on a device
+    // (subscription_store.py:31,57 and local_store.py:35).
+    std::filesystem::path podcast_directory() const;
     std::vector<PodcastFeed> feeds() const;
     std::optional<PodcastFeed> feed(int index) const;
 

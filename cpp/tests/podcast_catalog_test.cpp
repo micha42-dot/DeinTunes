@@ -3,9 +3,11 @@
 // remove — against a local server and a real device folder.
 #include "podcast_catalog.hpp"
 #include "podcast_store.hpp"
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QHostAddress>
+#include <QImage>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
@@ -40,7 +42,7 @@ std::string payload_of(std::size_t size) {
 // Serves one feed and its episode files.
 class TestServer : public QTcpServer {
 public:
-    QByteArray feed, audio;
+    QByteArray feed, audio, artwork;
     QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(serverPort()); }
 
     TestServer() {
@@ -68,6 +70,9 @@ private:
             type = "application/rss+xml";
         } else if (path.startsWith(QLatin1String("/ep-"))) {
             body = audio;
+        } else if (path == QLatin1String("/cover.png")) {
+            body = artwork;
+            type = "image/png";
         } else {
             status = 404;
             type = "text/plain";
@@ -103,11 +108,20 @@ void checks(const fs::path& base) {
     TestServer server;
     require(server.listen(QHostAddress::LocalHost), "The test server could not listen");
     server.audio = QByteArray(audio.data(), static_cast<int>(audio.size()));
+    // The show's artwork the feed advertises (podcasts/artwork.py caches it).
+    {
+        QImage cover(96, 96, QImage::Format_ARGB32);
+        cover.fill(QColor(30, 90, 170));
+        QBuffer encoded(&server.artwork);
+        encoded.open(QIODevice::WriteOnly);
+        require(cover.save(&encoded, "PNG"), "The artwork fixture could not be written");
+    }
     const auto base_url = server.url();
     server.feed = QStringLiteral(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         "<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n"
         "<channel><title>Sendung</title><itunes:author>Redaktion</itunes:author><language>de</language>\n"
+        "<itunes:image href=\"%1/cover.png\"/>\n"
         "<item><title>Folge 1</title><guid>ep-1</guid>"
         "<pubDate>Mon, 05 Feb 2024 10:00:00 GMT</pubDate><itunes:duration>10:00</itunes:duration>\n"
         "<enclosure url=\"%1/ep-1.mp3\" type=\"audio/mpeg\" length=\"30000\"/></item>\n"
@@ -134,6 +148,14 @@ void checks(const fs::path& base) {
     const auto saved = load_subscriptions(root);
     require(saved.size() == 1 && saved[0].feed_url == feeds[0].feed_url,
             "The device file does not hold the feed");
+    // The show's picture is cached next to the subscriptions (podcastBrowser.py:2618,
+    // artwork.py:202-297): a JPEG below artwork-cache, addressed relatively.
+    require(feeds[0].artwork_path.rfind("artwork-cache/", 0) == 0,
+            "The subscribed show has no cached artwork path, got \"" + feeds[0].artwork_path + "\"");
+    const auto artwork_file = root / "iPod_Control" / "iOpenPodPodcasts" / feeds[0].artwork_path;
+    require(fs::is_regular_file(artwork_file), "The cached artwork file is missing");
+    require(saved[0].artwork_path == feeds[0].artwork_path,
+            "The stored subscription lost its artwork path");
 
     // ── refresh keeps local state ────────────────────────────────────────
     catalog.refresh(0);

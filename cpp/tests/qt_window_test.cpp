@@ -368,6 +368,49 @@ void checks() {
             "Reading a music folder dropped the PC catalogue");
     window.setPage(kPageLibrary);
     settle(window);
+    // ── "Neu > Playlist…" appears in the page's navigation (localPlaylists.py:165) ──
+    // The command used to write the store and stop: no list showed the result, so it
+    // looked as if creating a playlist was missing. The navigation list now carries the
+    // stored playlists, and a pick filters the list to its members.
+    {
+        PlaylistStore store;
+        std::string error;
+        const auto open_error = std::string("The playlist store could not be opened: ") + error;
+        require(store.open(error), open_error.c_str());
+        const auto missing = (std::filesystem::path(temporary.path().toStdString()) /
+                              "nicht-vorhanden.mp3")
+                                 .generic_string();
+        const auto json = std::string("{\"Title\":\"Testliste\",\"local_paths\":[\"") + missing +
+                          "\"],\"sort_order\":1}";
+        const auto save_error = std::string("The test playlist was not stored: ") + error;
+        require(store.save(json, error) > 0, save_error.c_str());
+    }
+    window.openHostIndex(host);
+    settle(window);
+    auto* playlist_list = window.findChild<QListWidget*>(QStringLiteral("libraryPlaylists"));
+    require(playlist_list != nullptr && playlist_list->isVisible() && playlist_list->count() == 1,
+            "A created playlist does not appear in the navigation list");
+    require(playlist_list->item(0)->toolTip().startsWith(QStringLiteral("Playlist")),
+            "The playlist row does not name its kind");
+    playlist_list->setCurrentRow(0);
+    settle(window);
+    // The filtered list is the library page's own view (its proxy); the device table
+    // shares the unfiltered model and stays out of this check.
+    auto* library_view = window.findChild<QTableView*>(QStringLiteral("libraryTable"));
+    require(library_view != nullptr && library_view->model()->rowCount() == 0,
+            "Picking a playlist did not filter the list to its members");
+    playlist_list->setCurrentRow(-1);
+    settle(window);
+    require(library_view->model()->rowCount() == 1,
+            "Clearing the playlist pick did not restore the list");
+    {
+        PlaylistStore store;
+        std::string error;
+        if (store.open(error))
+            for (const auto& playlist : store.all()) store.remove(playlist.id, error);
+    }
+    window.openHostIndex(host);
+    settle(window);
     table->setCurrentIndex(table->model()->index(0, 0)); settle(window);
     // ── status line under the list (localMusicBrowser.py:341) ──────────────
     auto* library_table = window.findChild<QTableView*>("libraryTable");
@@ -1069,6 +1112,31 @@ void checks() {
         // The window is in English here, so the stored state is shown as such.
         require(episode_table->model()->index(0, 3).data().toString() == "downloaded",
                 "The episode status is not shown");
+        // Typing in the search field must not rebuild the podcast catalogue. The publish
+        // path used to run the whole retranslate() per keystroke - sidebar re-selection,
+        // photo page, podcast reconcile, window title - which made every text in the
+        // window flicker. A filter change of the same source now only touches the list,
+        // its count line, the heading and the actions.
+        auto* device_search = window.findChild<QLineEdit*>(QStringLiteral("librarySearch"));
+        require(device_search != nullptr, "The device page has no search field");
+        int podcast_resets = 0;
+        const auto reset_connection = QObject::connect(
+            page_tree->model(), &QAbstractItemModel::modelReset, [&podcast_resets] { ++podcast_resets; });
+        device_search->setText(QStringLiteral("x"));
+        {
+            QElapsedTimer typing;
+            typing.start();
+            do {
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+                QThread::msleep(2);
+            } while (typing.elapsed() < 600);
+        }
+        settle(window);
+        QObject::disconnect(reset_connection);
+        device_search->clear();
+        settle(window);
+        require(podcast_resets == 0, "A search keystroke rebuilt the podcast catalogue");
+
         require(window.findChild<QPushButton*>("podcastSettings")->isEnabled(),
                 "A device subscription does not offer the storage settings");
         require(window.findChild<QPushButton*>("podcastApply")->isEnabled(),

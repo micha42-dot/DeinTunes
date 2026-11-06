@@ -25,6 +25,7 @@
 #include <QTimer>
 #include <QTranslator>
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -203,6 +204,19 @@ private:
     void copySelection();
     void retranslate();
     void updateHeading();
+    // Only the heading label: the publish path also syncs the podcast catalogue, the
+    // photo page and every text of the window; a filter change of the same source must
+    // not repeat that (a search keystroke made the whole window flicker).
+    void updateHeadingText();
+    // localPlaylists.py:138-240: the navigation list of the PC browser shows the stored
+    // playlists (authored in the app) and a pick filters the list to its members. The
+    // reference's widget also carries its own heading with a "new" button; the port's
+    // Datei > Neu entries create the playlists that appear here.
+    void refreshLocalPlaylists();
+    void applyLocalPlaylist();
+    // The page's navigation pane shows the album/artist list and/or the playlists and
+    // stays hidden while both are empty (localPlaylists.py:165).
+    void updateLibraryNavigation();
     // Sidebar/pages: a sidebar category selects its page (app.py:1126-1134
     // _open_device_category/_select_library_category), the music and video
     // categories also commit their media type to the open library.
@@ -306,6 +320,10 @@ private:
     // the library index. The files themselves stay.
     void deleteSelection();
     void updateDeviceActions();
+    // One bit per sidebar row (kSidebar*Category): the mounted iPod or the PC index
+    // carries that kind. Rows without content stay visible but unclickable - the
+    // template only gates them by an open device (sidebar.py:1165-1174).
+    int sidebarCategoryMask() const;
     // Every menu re-derives its enablement when it opens
     // (podsyncHeader.py:125-126 refresh_menu_actions).
     void refreshMenuActions();
@@ -596,6 +614,10 @@ private:
     // Library page: album/artist grouping (libraryChrome.py:30-33).
     QComboBox* library_group_ = nullptr;
     QListWidget* library_groups_ = nullptr;
+    // localPlaylists.py:165 navigation.addWidget(self.list, 1): the playlist list sits
+    // in the navigation pane, above it a small heading.
+    QLabel* library_playlists_header_ = nullptr;
+    QListWidget* library_playlists_ = nullptr;
     QSortFilterProxyModel* library_proxy_ = nullptr;
     // Library sync row of the sync page (sync_policy.py modes and the review).
     QComboBox* library_sync_mode_ = nullptr;
@@ -685,6 +707,11 @@ private:
     int podcast_import_added_ = 0;
     int podcast_import_failed_ = 0;
     bool podcast_import_running_ = false;
+    // "Folgen laden" on a show row queues one download per episode; pollPodcasts()
+    // starts the next task when the current one finished (the catalogue runs one task
+    // at a time, localPodcastBrowser.py:287-292 downloads each selected row).
+    std::deque<std::pair<int, int>> podcast_download_queue_;
+    bool podcast_download_running_ = false;
     // Local playback: one file at a time, tracked by the host-owned journal.
     std::unique_ptr<LocalPlayer> player_;
     std::unique_ptr<PlaybackStore> playback_store_;
