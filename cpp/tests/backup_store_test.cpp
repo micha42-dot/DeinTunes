@@ -76,6 +76,34 @@ void checks() {
     require(list_device_backups((base + "/missing").toStdString()).isEmpty(),
             "a missing backup root reported entries");
 
+    // ── A restore puts the backed-up files back. ──
+    write_file(device + "/iPod_Control/iTunes/iTunesDB", 7);
+    require(QFileInfo(device + "/iPod_Control/iTunes/iTunesDB").size() == 7,
+            "the device file was not changed for the restore test");
+    const auto restored = restore_device_backup(device.toStdString(), backups, created.snapshot.id);
+    require(restored.ok, "the restore was refused: " + restored.error.toStdString());
+    require(QFileInfo(device + "/iPod_Control/iTunes/iTunesDB").size() == 1000,
+            "the database was not restored");
+    require(QFileInfo(device + "/iPod_Control/Artwork/ArtworkDB").size() == 10,
+            "the artwork database was not restored");
+
+    // ── An unknown snapshot and a path that escapes the tree are refused. ──
+    const auto missing = restore_device_backup(device.toStdString(), backups, "2000-01-01_00-00-00");
+    require(!missing.ok && !missing.error.isEmpty(), "a missing snapshot was restored");
+    const auto escape = restore_device_backup(device.toStdString(), backups, "../escape");
+    require(!escape.ok, "a path outside the backup tree was restored");
+    QString delete_error;
+    require(!delete_device_backup(backups, "../escape", &delete_error) && !delete_error.isEmpty(),
+            "a path outside the backup tree was deleted");
+
+    // ── Deleting the snapshot removes its directory and the list entry. ──
+    require(delete_device_backup(backups, created.snapshot.id, &delete_error),
+            "the backup was not deleted: " + delete_error.toStdString());
+    require(list_device_backups(backups).isEmpty(), "a deleted backup still appears in the list");
+    require(!QFileInfo::exists(created.snapshot.directory), "the backup directory survived the delete");
+    require(!delete_device_backup(backups, created.snapshot.id, &delete_error),
+            "a deleted backup was deleted twice");
+
     QDir(base).removeRecursively();
 }
 
@@ -84,7 +112,7 @@ void checks() {
 int main() {
     try {
         checks();
-        std::cout << "Validated device backups: snapshot, manifest, list, refusals\n";
+        std::cout << "Validated device backups: snapshot, manifest, list, restore, delete, refusals\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

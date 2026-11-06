@@ -397,6 +397,14 @@ void planner_checks() {
             "only the selected playlist is added");
     require(plan.toRemove.empty(), "the unselected source keeps its device playlist");
 
+    // An empty selection is a real answer, not a missing one: nothing is added
+    // or edited, and the device keeps every playlist that still has a file. It
+    // is the reason the window stores a flag beside the set.
+    input.selectedPlaylistSourceKeys.clear();
+    plan = build_sync_playlist_plan(input);
+    require(plan.toAdd.empty() && plan.toEdit.empty(), "an empty selection plans no playlist");
+    require(plan.toRemove.empty(), "an empty selection removes nothing");
+
     // A duplicate file resolves to the representative track of the alias map.
     input.restrictToSelection = false;
     input.selectedPlaylistSourceKeys.clear();
@@ -669,6 +677,53 @@ void commit_checks() {
             "the mirrored playlist exists in dataset 2 and 3");
 }
 
+// The scan reports its two steps to a progress sink and stops on request
+// (planning_stages.py:159-205 reports the same steps to its panel).
+void progress_checks() {
+    TempFolder folder;
+    const auto root = folder.path;
+    write_file(root / "a.mp3", "audio-a");
+    write_file(root / "b.m4a", "audio-b");
+    write_file(root / "one.m3u", "a.mp3\nb.m4a\n");
+    write_file(root / "two.m3u", "a.mp3\n");
+
+    MediaFolderEntry entry;
+    entry.directory = QString::fromStdString(utf8_of(root));
+    entry.recurse = true;
+    entry.mediaTypes = {QStringLiteral("playlists")};
+
+    std::size_t scan_calls = 0, entry_calls = 0, scan_total = 0, entry_total = 0, last_entry = 0;
+    const auto discovered = discover_sync_playlist_files(
+        {entry}, false, {},
+        [&](std::string_view stage, std::size_t done, std::size_t total) {
+            if (stage == "scan") {
+                ++scan_calls;
+                scan_total = total;
+                return;
+            }
+            ++entry_calls;
+            entry_total = total;
+            last_entry = done;
+        });
+    require_equal(discovered.playlists.size(), 2ULL, "the progress fixture has two playlists");
+    require_equal(scan_calls, 2ULL, "every playlist file is reported once");
+    require_equal(scan_total, 2ULL, "the scan total is the file count");
+    require_equal(entry_calls, 3ULL, "every entry is reported once");
+    require_equal(entry_total, 3ULL, "the entry total is added up before resolving");
+    require_equal(last_entry, 3ULL, "the last entry reaches the total");
+
+    // A cancelled scan keeps what it has and says so.
+    std::stop_source stop;
+    std::size_t calls = 0;
+    const auto cancelled = discover_sync_playlist_files(
+        {entry}, false, stop.get_token(),
+        [&stop, &calls](std::string_view, std::size_t, std::size_t) {
+            if (++calls == 1) stop.request_stop();
+        });
+    require(cancelled.incomplete, "a cancelled scan is marked incomplete");
+    require(cancelled.playlists.empty(), "a cancelled scan keeps no parsed playlist");
+}
+
 } // namespace
 
 int main() {
@@ -678,14 +733,16 @@ int main() {
         identity_checks();
         extension_checks();
         discovery_checks();
+        progress_checks();
         planner_checks();
         commit_checks();
         std::cout << "Validated playlist-file sync: BLAKE2b vectors, managed ids, title "
-                     "derivation, folder scan, add/edit/remove planning and the database "
-                     "commit draft\n";
+                     "derivation, folder scan with its progress steps, add/edit/remove "
+                     "planning and the database commit draft\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }
 }
+

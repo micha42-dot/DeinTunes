@@ -5,6 +5,9 @@
 #include "deintunes/ipod/photo_database.hpp"
 #include "playlist_store.hpp"
 #include "backup_store.hpp"
+#include "library_backup.hpp"
+#include "playlist_rules_dialog.hpp"
+#include "smart_rules.hpp"
 #include "design.hpp"
 #include "device_scan.hpp"
 #include "host_index.hpp"
@@ -17,12 +20,19 @@
 #include "podcast_plan.hpp"
 #include "podcast_sync.hpp"
 #include "storage_report.hpp"
+#include "storage_breakdown.hpp"
+#include "storage_trim.hpp"
+#include "file_tags.hpp"
 #include "sync_plan.hpp"
+#include "sync_playlist_commit.hpp"
+#include "sync_playlist_files.hpp"
+#include "sync_playlist_planner.hpp"
 #include <algorithm>
 #include <set>
 #include <tuple>
 #include <fstream>
 #include <QActionGroup>
+#include <fstream>
 #include <QApplication>
 #include <QClipboard>
 #include <QCheckBox>
@@ -64,6 +74,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProgressBar>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QPlainTextEdit>
 #include <QScrollArea>
@@ -258,7 +269,15 @@ Window::Window(bool english) : english_(english) {
     new_playlist_ = new_menu_->addAction(QString{}); new_playlist_->setObjectName("newPlaylist");
     connect(new_playlist_, &QAction::triggered, this, &Window::createPlaylist);            // podsyncHeader.py:39
     new_smart_playlist_ = new_menu_->addAction(QString{}); new_smart_playlist_->setObjectName("newSmartPlaylist");
-    new_smart_playlist_->setEnabled(false);                                                // rule editor not ported
+    connect(new_smart_playlist_, &QAction::triggered, this, &Window::createSmartPlaylist);   // :40
+    // localPlaylists.py:365-367: the three rule templates below the two entries.
+    preset_menu_ = new_menu_->addMenu(QString{}); preset_menu_->setObjectName("smartPlaylistPresets");
+    for (const auto& preset : deintunes::desktop::qt::smart_playlist_preset_names()) {
+        auto* action = preset_menu_->addAction(preset);
+        action->setObjectName("smartPlaylistPreset");
+        connect(action, &QAction::triggered, this,
+                [this, preset] { createSmartPlaylistFromPreset(preset); });
+    }
     auto podcasts = file->addMenu(QString{}); podcasts->setObjectName("podcastMenu"); podcast_menu_ = podcasts;       // podsyncHeader.py:41
     podcast_show_ = podcasts->addAction(QString{}); podcast_show_->setObjectName("podcastShow"); podcast_show_->setCheckable(true);
     connect(podcast_show_, &QAction::toggled, this, [this](bool shown) {
@@ -283,7 +302,17 @@ Window::Window(bool english) : english_(english) {
     connect(podcast_apply_, &QAction::triggered, this, &Window::applyPodcastSlots);
     file->addSeparator();
     add_files_ = file->addAction(QString{}); add_files_->setObjectName("addLibraryFiles");
-    add_files_->setEnabled(false);                                                         // podsyncHeader.py:43, not ported
+    connect(add_files_, &QAction::triggered, this, [this] {                                // podsyncHeader.py:43
+        QString start;
+        if (host_snapshot_) start = QFileInfo(path(host_snapshot_->source_path)).absolutePath();
+        else if (const auto portable = qEnvironmentVariable("PODSYNC_NATIVE_DATA_DIR"); !portable.isEmpty()) start = portable + "/data/library";
+        else start = QDir::homePath();
+        const auto selected = QFileDialog::getOpenFileNames(this,
+            text("Dateien zur Mediathek hinzufügen", "Add Files to the Library"), start,
+            text("Medien (*.mp3 *.m4a *.m4b *.mp4 *.m4v);;Alle Dateien (*)",
+                 "Media (*.mp3 *.m4a *.m4b *.mp4 *.m4v);;All files (*)"));
+        if (!selected.isEmpty()) importFiles(selected);
+    });
     import_ = file->addAction(QString{}); import_->setObjectName("importFolder");
     connect(import_, &QAction::triggered, this, [this] {                                   // podsyncHeader.py:44
         QString start;
@@ -298,7 +327,7 @@ Window::Window(bool english) : english_(english) {
     music_folders_ = file->addAction(QString{}); music_folders_->setObjectName("musicFolders");
     connect(music_folders_, &QAction::triggered, this, &Window::chooseMusicFolders);        // podsyncHeader.py:45
     library_maintenance_ = file->addAction(QString{}); library_maintenance_->setObjectName("libraryMaintenance");
-    library_maintenance_->setEnabled(false);                                               // podsyncHeader.py:46, not ported
+    connect(library_maintenance_, &QAction::triggered, this, &Window::showLibraryMaintenance);
     file->addSeparator();
     close_ = file->addAction(QString{}); close_->setShortcut(QKeySequence::Close); connect(close_, &QAction::triggered, this, [this] {
         reader_.cancel(); poll_.stop(); debounce_.stop(); snapshot_.reset(); candidate_.reset(); host_snapshot_.reset(); device_snapshot_.reset(); host_filter_ = {}; device_filter_ = {};
@@ -320,7 +349,7 @@ Window::Window(bool english) : english_(english) {
     connect(delete_selection_, &QAction::triggered, this, &Window::deleteSelection);
     playlist_menu_ = edit->addMenu(QString{}); playlist_menu_->setObjectName("playlistMenu");  // podsyncHeader.py:51
     playlist_rules_ = playlist_menu_->addAction(QString{}); playlist_rules_->setObjectName("playlistRules");
-    playlist_rules_->setEnabled(false);                                                    // :52
+    connect(playlist_rules_, &QAction::triggered, this, &Window::editPlaylistRules);        // :52
     playlist_delete_ = playlist_menu_->addAction(QString{}); playlist_delete_->setObjectName("playlistDelete");
     playlist_delete_->setEnabled(false);                                                   // :53
     connect(playlist_delete_, &QAction::triggered, this, &Window::deletePlaylist);
@@ -379,14 +408,16 @@ Window::Window(bool english) : english_(english) {
     podcast_latest_->setEnabled(false);
     podcast_presentation_group_->addAction(podcast_latest_);
     // "Podcastreihen" keeps the feed's own order, "Neueste Podcasts" sorts the
-    // episode list by date.
+    // episode list by date; the page's tree follows the same switch
+    // (podsyncHeader.py:201-202, podcastTree.py:91).
     connect(podcast_series_, &QAction::triggered, this, [this] {
         if (podcast_episode_filter_) podcast_episode_filter_->sort(-1);
+        if (podcast_tree_) podcast_tree_->presentation(PodcastPresentation::shows);
     });
     connect(podcast_latest_, &QAction::triggered, this, [this] {
-        if (!podcast_episode_filter_) return;
         // Column 1 carries the ISO date, so a text sort is a date sort.
-        podcast_episode_filter_->sort(1, Qt::DescendingOrder);
+        if (podcast_episode_filter_) podcast_episode_filter_->sort(1, Qt::DescendingOrder);
+        if (podcast_tree_) podcast_tree_->presentation(PodcastPresentation::latest);
     });
     podcast_view_menu_->addSeparator();
     podcast_unplayed_ = podcast_view_menu_->addAction(QString{}); podcast_unplayed_->setObjectName("podcastUnplayed");
@@ -394,8 +425,8 @@ Window::Window(bool english) : english_(english) {
     // "Nur ungespielte Folgen" (localPodcastBrowser.py:53-55): the two episode
     // tables show only episodes the reference does not consider listened.
     connect(podcast_unplayed_, &QAction::toggled, this, [this](bool only) {
-        if (!podcast_episode_filter_) return;
-        podcast_episode_filter_->unplayedOnly(only);
+        if (podcast_episode_filter_) podcast_episode_filter_->unplayedOnly(only);
+        if (podcast_tree_) podcast_tree_->unplayedOnly(only);
         refreshPodcastViews();
     });
     // "Zähler bei Podcastreihen" (podsyncHeader.py:208-214): "Ungehört" or
@@ -494,6 +525,7 @@ Window::Window(bool english) : english_(english) {
     connect(storage_manage_, &QAction::triggered, this, &Window::showStorageManagement);
     tag_normalize_ = device_tools_menu_->addAction(QString{}); tag_normalize_->setObjectName("normalizeTags");       // :108
     tag_normalize_->setEnabled(false);
+    connect(tag_normalize_, &QAction::triggered, this, &Window::showTagNormalization);
     photos_ = device_tools_menu_->addAction(QString{}); photos_->setObjectName("openPhotos");             // :109
     photos_->setEnabled(false);
     connect(photos_, &QAction::triggered, this, [this] { showCategory(kSidebarPhotoCategory); });
@@ -515,6 +547,9 @@ Window::Window(bool english) : english_(english) {
     remove_track_ = device_tools_menu_->addAction(QString{}); remove_track_->setObjectName("removeTrack");
     remove_track_->setEnabled(false);
     connect(remove_track_, &QAction::triggered, this, &Window::removeSelectedTrack);
+    track_edit_ = device_tools_menu_->addAction(QString{}); track_edit_->setObjectName("editTrackInfo");
+    track_edit_->setEnabled(false);
+    connect(track_edit_, &QAction::triggered, this, &Window::editSelectedTrack);
     device->addSeparator();
     eject_ = device->addAction(QString{}); eject_->setObjectName("ejectDevice");                          // :111
     eject_->setEnabled(false);
@@ -819,43 +854,44 @@ Window::Window(bool english) : english_(english) {
     // The subscriptions themselves (podcastBrowser.py lists feeds above their
     // episodes). Both views share the models of the device dock, so one
     // selection and one refresh state drive both places.
-    auto* podcast_split = new QSplitter(Qt::Vertical);
     // Models of the podcast lists; the device dock below shows the same data.
     podcast_feeds_ = new PodcastFeedModel(this);
     podcast_episodes_ = new PodcastEpisodeModel(this);
     // Both episode tables share one filter: "Nur ungespielte Folgen".
     podcast_episode_filter_ = new PodcastEpisodeFilter(this);
     podcast_episode_filter_->setSourceModel(podcast_episodes_);
-    auto* page_feeds = new QTableView; page_feeds->setObjectName(QStringLiteral("podcastPageFeeds"));
-    page_feeds->setModel(podcast_feeds_);
-    auto* page_episodes = new QTableView; page_episodes->setObjectName(QStringLiteral("podcastPageEpisodes"));
-    page_episodes->setModel(podcast_episode_filter_);
-    for (auto* view : {page_feeds, page_episodes}) {
-        view->setSelectionBehavior(QAbstractItemView::SelectRows);
-        view->setSelectionMode(QAbstractItemView::SingleSelection);
-        view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        view->setAlternatingRowColors(true); view->setShowGrid(false); view->setWordWrap(false);
-        view->verticalHeader()->hide(); view->verticalHeader()->setDefaultSectionSize(24);
-        view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-        podcast_split->addWidget(view);
-    }
-    podcast_split->setStretchFactor(0, 1); podcast_split->setStretchFactor(1, 2);
-    podcast_split->setSizes({200, 400});
-    podcast_layout->addWidget(podcast_split, 1);
-    // One selection for both places: picking a subscription on the page selects
-    // the same row the dock and the actions read.
-    connect(page_feeds->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
+    // The page browses the catalogue as a tree: shows with their episodes below
+    // (podcastTree.py). The dock keeps the two tables the row actions read.
+    podcast_tree_ = new PodcastTreeModel(this);
+    podcast_tree_view_ = new QTreeView;
+    podcast_tree_view_->setObjectName(QStringLiteral("podcastPageTree"));
+    podcast_tree_view_->setModel(podcast_tree_);
+    podcast_tree_view_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    podcast_tree_view_->setSelectionMode(QAbstractItemView::SingleSelection);
+    podcast_tree_view_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    podcast_tree_view_->setAlternatingRowColors(true);
+    podcast_tree_view_->setWordWrap(false);
+    podcast_tree_view_->setUniformRowHeights(true);
+    podcast_tree_view_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    podcast_tree_view_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    podcast_tree_view_->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    podcast_tree_view_->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    podcast_layout->addWidget(podcast_tree_view_, 1);
+    // One selection for both places: a tree row selects the same feed and episode
+    // the dock and the actions read.
+    connect(podcast_tree_view_->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
             [this](const QModelIndex& current, const QModelIndex&) {
-                if (!current.isValid() || !podcast_feed_table_) return;
-                podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(current.row(), 0));
-                refreshPodcastViews();
+                selectPodcastTreeRow(current);
             });
-    connect(page_episodes->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
-            [this](const QModelIndex& current, const QModelIndex&) {
-                if (!current.isValid() || !podcast_episode_table_) return;
-                podcast_episode_table_->setCurrentIndex(podcast_episode_filter_->index(current.row(), 0));
-                refreshPodcastViews();
-            });
+    // An expanded episode shows its description as one spanned line
+    // (podcastTree.py:161-166).
+    connect(podcast_tree_view_, &QTreeView::expanded, this, [this](const QModelIndex& index) {
+        if (!podcast_tree_ || !podcast_tree_view_) return;
+        const auto place = podcast_tree_->location(index);
+        if (place.isShow() || place.episode < 0) return;
+        if (podcast_tree_->rowCount(index) > 0)
+            podcast_tree_view_->setFirstColumnSpanned(0, index, true);
+    });
     podcast_layout->addStretch(1);
     central_->addWidget(podcast_page); // kPagePodcasts
 
@@ -894,6 +930,39 @@ Window::Window(bool english) : english_(english) {
     auto* library_hint = new QLabel; library_hint->setObjectName(QStringLiteral("librarySyncHint"));
     library_hint->setTextFormat(Qt::PlainText); library_hint->setWordWrap(true); library_hint->setEnabled(false);
     sync_layout->addWidget(library_hint);
+    // ── playlist sync (the playlist files of the configured folders) ────────
+    // sync_playlist_files.py + sync_playlist_planner.py: the managed playlists
+    // are compared with the device and the plan is committed as one database
+    // draft. The row mirrors the library sync row above.
+    auto* playlist_row = new QWidget;
+    auto* playlist_sync_layout = new QHBoxLayout(playlist_row);
+    playlist_sync_layout->setContentsMargins(0, 4, 0, 0); playlist_sync_layout->setSpacing(8);
+    auto* playlist_scope_label = new QLabel; playlist_scope_label->setObjectName(QStringLiteral("playlistSyncScopeLabel"));
+    playlist_scope_label->setTextFormat(Qt::PlainText);
+    playlist_sync_layout->addWidget(playlist_scope_label);
+    playlist_sync_scope_ = new QComboBox; playlist_sync_scope_->setObjectName(QStringLiteral("playlistSyncScope"));
+    for (int index = 0; index < 2; ++index) playlist_sync_scope_->addItem(QString{});
+    playlist_sync_scope_->setEnabled(false);
+    playlist_sync_scope_->setToolTip(QStringLiteral("all | selected"));
+    playlist_sync_layout->addWidget(playlist_sync_scope_);
+    playlist_sync_button_ = new QPushButton; playlist_sync_button_->setObjectName(QStringLiteral("playlistSyncReview"));
+    playlist_sync_button_->setEnabled(false);
+    playlist_sync_layout->addWidget(playlist_sync_button_);
+    playlist_sync_layout->addStretch(1);
+    sync_layout->addWidget(playlist_row);
+    auto* playlist_hint = new QLabel; playlist_hint->setObjectName(QStringLiteral("playlistSyncHint"));
+    playlist_hint->setTextFormat(Qt::PlainText); playlist_hint->setWordWrap(true); playlist_hint->setEnabled(false);
+    sync_layout->addWidget(playlist_hint);
+    connect(playlist_sync_button_, &QPushButton::clicked, this, &Window::showPlaylistSyncReview);
+    // Leaving "Nur Auswahl" drops the remembered checklist, so a later switch
+    // back starts from "everything" again instead of a stale narrow set.
+    connect(playlist_sync_scope_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index != 1) {
+            playlist_sync_restrict_ = false;
+            playlist_sync_selection_.clear();
+        }
+        refreshPlaylistSyncControls();
+    });
     // The mode is stored per device (sync_policy.py:42-75); the preview itself
     // never writes to the iPod.
     connect(library_sync_mode_, &QComboBox::currentIndexChanged, this, [this](int index) {
@@ -1215,6 +1284,9 @@ void Window::retranslate() {
     new_menu_->setTitle(text("Neu", "New"));
     new_playlist_->setText(text("Playlist…", "Playlist…"));
     new_smart_playlist_->setText(text("Intelligente Playlist…", "Smart playlist…"));
+    if (preset_menu_ != nullptr)
+        preset_menu_->setTitle(text("Intelligente Playlist aus Vorlage",
+                                    "Smart playlist from template"));
     add_files_->setText(text("Dateien zur Mediathek hinzufügen…", "Add files to library…"));
     import_->setText(text("Ordner zur Mediathek hinzufügen…", "Add folder to library…"));
     music_folders_->setText(text("Musikordner festlegen…", "Choose music folders…"));
@@ -1269,6 +1341,9 @@ void Window::retranslate() {
     if (auto* button = findChild<QPushButton*>(QStringLiteral("podcastPageRefresh")))
         button->setText(text("Feeds aktualisieren", "Refresh feeds"));
     podcast_dock_->setWindowTitle(text("Podcast-Abos", "Podcast subscriptions"));
+    // The page's tree shows Status in the active language as well.
+    if (podcast_tree_) podcast_tree_->language(english_);
+
     podcast_feeds_->language(english_); podcast_episodes_->language(english_);
     open_->setText(text("Datenbank öffnen…", "Open Database…"));
     open_pc_->setText(text("PC-Mediathekindex öffnen…", "Open PC Library Index…"));
@@ -1294,6 +1369,7 @@ void Window::retranslate() {
     protect_itunes_->setText(text("iTunes-Schutz anwenden…", "Apply iTunes Protection…"));
     commit_counts_->setText(text("Play Counts übernehmen…", "Commit play counts…"));
     remove_track_->setText(text("Titel vom iPod entfernen…", "Remove track from iPod…"));
+    track_edit_->setText(text("Titel bearbeiten…", "Edit track…"));
     eject_->setText(text("Sicher auswerfen", "Safely eject"));
     open_logs_->setText(text("Protokollordner öffnen", "Open log folder"));
     playlist_add_->setText(text("Zu Playlist hinzufügen…", "Add to playlist…"));
@@ -1360,6 +1436,15 @@ void Window::retranslate() {
     if (library_sync_button_)
         library_sync_button_->setText(text("Sync-Vorschau…", "Sync preview…"));
     refreshLibrarySyncControls();
+    // Playlist sync row: the managed playlist files of the configured folders.
+    page_label("playlistSyncScopeLabel", "Playlist-Sync", "Playlist sync");
+    if (playlist_sync_scope_) {
+        playlist_sync_scope_->setItemText(0, text("Alle Playlists", "All playlists"));
+        playlist_sync_scope_->setItemText(1, text("Nur Auswahl", "Selection only"));
+    }
+    if (playlist_sync_button_)
+        playlist_sync_button_->setText(text("Playlist-Vorschau…", "Playlist preview…"));
+    refreshPlaylistSyncControls();
     page_label("photoPageTitle", "Fotos", "Photos");
     page_label("photoAlbumsTitle", "Alben", "Albums");
     if (auto* button = findChild<QPushButton*>(QStringLiteral("photoNewAlbum")))
@@ -1602,7 +1687,10 @@ Window::~Window() {
     }
 }
 
-void Window::importFolder(const QString& folder) {
+void Window::importFolder(const QString& folder) { importSources({}, folder); }
+void Window::importFiles(const QStringList& files) { importSources(files, QString{}); }
+
+void Window::importSources(const QStringList& files, const QString& folder) {
     if (import_running_) return;
     QString directory;
     if (const auto portable = qEnvironmentVariable("PODSYNC_NATIVE_DATA_DIR"); !portable.isEmpty())
@@ -1620,34 +1708,47 @@ void Window::importFolder(const QString& folder) {
     }
     import_running_ = true;
     import_->setEnabled(false);
+    add_files_->setEnabled(false);
     import_done_ = std::make_shared<std::atomic<bool>>(false);
     import_outcome_ = std::make_shared<ImportOutcome>();
     import_stop_ = std::make_shared<std::stop_source>();
     last_error_.clear();
-    statusBar()->showMessage(text("Ordner wird eingelesen…", "Reading folder…"));
+    statusBar()->showMessage(files.isEmpty()
+                                 ? text("Ordner wird eingelesen…", "Reading folder…")
+                                 : text("Dateien werden eingelesen…", "Reading files…"));
     const auto index_path = path(index), folder_path = path(folder);
+    std::vector<std::filesystem::path> picked;
+    picked.reserve(static_cast<std::size_t>(files.size()));
+    for (const auto& file : files) picked.push_back(path(file));
     auto done = import_done_;
     auto outcome = import_outcome_;
     auto stop = import_stop_;
-    import_thread_ = std::thread([this, done, outcome, stop, index_path, folder_path, index] {
-        ImportOutcome result;
-        result.index = index;
-        try {
-            const auto imported = import_media_folder(index_path, folder_path, true, stop->get_token(),
-                                                     {"music", "video"});
-            result.ok = true;
-            result.configuration = imported.configuration;
-            result.message = QStringLiteral("%1 / %2").arg(imported.tracks_written).arg(imported.candidates);
-        } catch (const std::exception& error) {
-            result.ok = false;
-            result.message = QString::fromUtf8(error.what());
-        }
-        {
-            std::lock_guard lock(import_mutex_);
-            *outcome = std::move(result);
-        }
-        *done = true;
-    });
+    import_thread_ = std::thread(
+        [this, done, outcome, stop, index_path, folder_path, picked = std::move(picked), index] {
+            ImportOutcome result;
+            result.index = index;
+            try {
+                // Files join the collection of their own folder; a folder import
+                // scans and replaces one.
+                const auto imported = picked.empty()
+                                          ? import_media_folder(index_path, folder_path, true,
+                                                                stop->get_token(), {"music", "video"})
+                                          : import_media_files(index_path, picked,
+                                                               stop->get_token(), {"music", "video"});
+                result.ok = true;
+                result.configuration = imported.configuration;
+                result.message =
+                    QStringLiteral("%1 / %2").arg(imported.tracks_written).arg(imported.candidates);
+            } catch (const std::exception& error) {
+                result.ok = false;
+                result.message = QString::fromUtf8(error.what());
+            }
+            {
+                std::lock_guard lock(import_mutex_);
+                *outcome = std::move(result);
+            }
+            *done = true;
+        });
     import_poll_.start();
 }
 
@@ -1663,6 +1764,7 @@ void Window::pollImport() {
     const bool cancelled = import_stop_ && import_stop_->stop_requested();
     import_running_ = false;
     import_->setEnabled(true);
+    add_files_->setEnabled(true);
     import_done_.reset();
     import_outcome_.reset();
     import_stop_.reset();
@@ -1725,6 +1827,10 @@ void Window::updateDeviceActions() {
     // ejected. A PC index or a loose copy stays untouched.
     if (remove_track_ && table_ && table_->selectionModel())
         remove_track_->setEnabled(device && table_->selectionModel()->hasSelection());
+    // The track editor needs a selected device row, like the removal does.
+    if (track_edit_ && table_ && table_->selectionModel())
+        track_edit_->setEnabled(device && snapshot_ && snapshot_->database &&
+                                !snapshot_->host_index && table_->selectionModel()->hasSelection());
     if (eject_) eject_->setEnabled(device);
     if (integrity_) integrity_->setEnabled(device && !integrity_running_);
     if (protect_itunes_) protect_itunes_->setEnabled(device);
@@ -1732,6 +1838,7 @@ void Window::updateDeviceActions() {
     // The storage report needs the sizes below the device root only.
     if (storage_manage_) storage_manage_->setEnabled(device);
     if (backups_) backups_->setEnabled(device);
+    if (tag_normalize_) tag_normalize_->setEnabled(device);
     if (commit_counts_) commit_counts_->setEnabled(device);
     if (photos_) photos_->setEnabled(device);          // podsyncHeader.py:271 supports_photo
     // The iPod menu follows the open device (podsyncHeader.py:97-104).
@@ -1844,6 +1951,122 @@ void Window::createPlaylist() {
     }
     statusBar()->showMessage(text("Playlist angelegt: ", "Playlist created: ") + title, 8000);
 }
+void Window::createSmartPlaylist() {
+    // localPlaylists.py:369-370 create(): the editor starts empty and the user
+    // authors the rules; the port opens it with one empty rule row.
+    openSmartPlaylistEditor(QJsonObject{});
+}
+
+void Window::createSmartPlaylistFromPreset(const QString& preset) {
+    // localPlaylists.py:365-367: a template pre-fills the editor.
+    openSmartPlaylistEditor(smart_playlist_preset(preset));
+}
+
+void Window::editPlaylistRules() {
+    // localPlaylists.py:470-476 edit(): only a smart playlist has rules.
+    PlaylistStore store;
+    std::string error;
+    if (!store.open(error)) {
+        QMessageBox::warning(this, text("Regeln nicht bearbeitet", "Rules were not edited"),
+                             QString::fromStdString(error));
+        return;
+    }
+    QStringList titles;
+    std::vector<LocalPlaylist> smart;
+    for (const auto& playlist : store.all()) {
+        const auto document = QJsonDocument::fromJson(QByteArray::fromStdString(playlist.payload));
+        if (!document.isObject() ||
+            !document.object().contains(QStringLiteral("smart_playlist_rules")))
+            continue;
+        smart.push_back(playlist);
+        titles << (playlist.title.empty() ? QString::number(playlist.id)
+                                          : QString::fromStdString(playlist.title));
+    }
+    if (smart.empty()) {
+        QMessageBox::information(this, text("Keine intelligente Playlist",
+                                            "No smart playlist"),
+                                 text("Es gibt keine intelligente Playlist mit Regeln.",
+                                      "There is no smart playlist with rules."));
+        return;
+    }
+    bool accepted = false;
+    const auto chosen = QInputDialog::getItem(this, text("Regeln bearbeiten", "Edit rules"),
+                                              text("Playlist:", "Playlist:"), titles, 0, false,
+                                              &accepted);
+    if (!accepted) return;
+    const auto index = titles.indexOf(chosen);
+    if (index < 0) return;
+    openSmartPlaylistEditor(
+        QJsonDocument::fromJson(QByteArray::fromStdString(smart[static_cast<std::size_t>(index)]
+                                                               .payload))
+            .object());
+}
+
+void Window::openSmartPlaylistEditor(const QJsonObject& payload) {
+    // A rule may reference a stored playlist, so the editor needs their names.
+    std::vector<PlaylistOption> options;
+    QJsonObject lookup;
+    {
+        PlaylistStore store;
+        std::string error;
+        if (store.open(error)) {
+            for (const auto& playlist : store.all()) {
+                const auto document =
+                    QJsonDocument::fromJson(QByteArray::fromStdString(playlist.payload));
+                if (!document.isObject()) continue;
+                options.push_back(PlaylistOption{
+                    playlist.id, playlist.title.empty() ? QString::number(playlist.id)
+                                                        : QString::fromStdString(playlist.title)});
+                lookup.insert(QString::number(playlist.id), document.object());
+            }
+        }
+    }
+    SmartPlaylistDialog dialog(options, [this](const char* german, const char* english) {
+        return text(german, english);
+    }, this);
+    dialog.set_payload(payload);
+    if (payload.isEmpty()) {
+        // The reference starts a new playlist with one rule row.
+        SmartRule first;
+        first.field_id = 0x02;
+        first.action_id = 0x01000002;
+        dialog.add_rule(first);
+    }
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    const auto result = dialog.payload();
+    const auto title = result.value(QStringLiteral("Title")).toString();
+    if (title.trimmed().isEmpty()) return;
+    // local_playlists.py:186-205: a rule set that refers back to itself would
+    // never settle, so the reference refuses it before it stores the playlist.
+    const auto rules = parse_smart_rules(
+        result.value(QStringLiteral("smart_playlist_rules")).toObject());
+    if (const auto cycle = smart_playlist_cycle(rules, lookup)) {
+        QMessageBox::warning(this, text("Regeln nicht gespeichert", "Rules were not saved"),
+                             text("Die Regeln enthalten einen Zirkelbezug über die Playlist ",
+                                  "The rules contain a cycle through the playlist ") +
+                                 QString::number(*cycle) + QStringLiteral("."));
+        return;
+    }
+    PlaylistStore store;
+    std::string error;
+    if (!store.open(error)) {
+        QMessageBox::warning(this, text("Regeln nicht gespeichert", "Rules were not saved"),
+                             QString::fromStdString(error));
+        return;
+    }
+    const auto json =
+        QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact)).toStdString();
+    if (store.save(json, error) == 0) {
+        QMessageBox::warning(this, text("Regeln nicht gespeichert", "Rules were not saved"),
+                             QString::fromStdString(error));
+        return;
+    }
+    statusBar()->showMessage(text("Intelligente Playlist gespeichert: ",
+                                  "Smart playlist saved: ") + title, 8000);
+}
+
+
 
 void Window::deletePlaylist() {
     // localPlaylists.py:638 remove(): the reference deletes the selected
@@ -1913,9 +2136,14 @@ void Window::chooseDevice() {
 
 void Window::showStorageManagement() {
     // databaseStorageBrowser.py:112-156: a component tree with size, limit and
-    // details. The port reports file sizes; the byte split per chunk
-    // (mhbd/mhsd/mhlt/mhod) of the reference is not ported.
+    // details. A classic database is split into its chunks below the iTunesDB
+    // row (database_storage.py:382-413); an SQLite device stays file-based.
     const auto report = analyze_database_storage(snapshot_ ? snapshot_->source_path : std::filesystem::path{});
+    const bool has_breakdown = snapshot_ && snapshot_->database && !snapshot_->host_index &&
+                               report.mode == QStringLiteral("classic");
+    StorageBreakdownNode breakdown;
+    if (has_breakdown)
+        breakdown = build_classic_storage_tree(snapshot_->database->bytes(), report.physical_bytes);
     QDialog dialog(this);
     dialog.setObjectName("storageDialog");
     dialog.setWindowTitle(text("Speicherverwaltung", "Manage Storage"));
@@ -1930,11 +2158,40 @@ void Window::showStorageManagement() {
     layout->addWidget(heading);
     auto* tree = new QTreeWidget(&dialog);
     tree->setObjectName("storageTree");
-    tree->setColumnCount(4);
-    tree->setRootIsDecorated(false);
+    tree->setColumnCount(5);
+    tree->setRootIsDecorated(true);
     tree->setAlternatingRowColors(true);
     tree->setHeaderLabels({text("Komponente", "Component"), text("Größe", "Size"),
-                           text("Grenze", "Limit"), text("Details", "Details")});
+                           text("Grenze", "Limit"), text("Details", "Details"),
+                           text("Aktion", "Action")});
+    // The breakdown rows of one node, with the reference's per-row control
+    // (databaseStorageBrowser.py:296-334): only the fields it can shorten get
+    // a button, and the button is read-only here.
+    const std::function<void(QTreeWidgetItem*, const StorageBreakdownNode&)> add_rows =
+        [&](QTreeWidgetItem* parent, const StorageBreakdownNode& node) {
+            for (const auto& child : node.children) {
+                auto* row = new QTreeWidgetItem(parent);
+                row->setText(0, child.label);
+                row->setText(1, format_storage_size(child.bytes));
+                row->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+                row->setText(3, child.detail);
+                row->setData(0, Qt::UserRole, child.kind);
+                if (child.mhod_type) {
+                    row->setData(0, Qt::UserRole + 1, static_cast<int>(*child.mhod_type));
+                    if (is_truncatable_mhod_type(*child.mhod_type)) {
+                        auto* inspect = new QPushButton(text("Inspizieren…", "Inspect…"), tree);
+                        inspect->setObjectName(QStringLiteral("storageInspectButton"));
+                        inspect->setToolTip(text("Feldgrößen und Werte ansehen",
+                                                 "Inspect field sizes and values"));
+                        const auto type = *child.mhod_type;
+                        connect(inspect, &QPushButton::clicked, &dialog,
+                                [this, type]() { showStorageFieldInspection(type); });
+                        tree->setItemWidget(row, 4, inspect);
+                    }
+                }
+                add_rows(row, child);
+            }
+        };
     for (const auto& entry : report.entries) {
         auto* item = new QTreeWidgetItem(tree);
         item->setText(0, entry.label);
@@ -1942,22 +2199,29 @@ void Window::showStorageManagement() {
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         item->setText(2, entry.limit);
         item->setText(3, entry.details);
+        if (has_breakdown && entry.label == QStringLiteral("iTunesDB")) add_rows(item, breakdown);
     }
     tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     tree->header()->setSectionResizeMode(3, QHeaderView::Stretch);
+    tree->header()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     layout->addWidget(tree, 1);
     const auto summary = report.capacity_size.isEmpty()
                              ? QString{}
                              : QString(text("Frei: %1 von %2", "Free: %1 of %2"))
                                    .arg(report.free_size, report.capacity_size);
-    auto* footer = new QLabel(
-        QStringList{summary, report.note,
-                    text("Die Größen sind Dateigrößen; die Byte-Aufteilung pro Chunk ist nicht portiert.",
-                         "The sizes are file sizes; the byte split per chunk is not ported.")}
-            .join(QStringLiteral("  ·  ")),
-        &dialog);
+    const auto split_note =
+        has_breakdown
+            ? text("Die Aufteilung zählt Chunk-Köpfe und MHOD-Nutzlasten der logischen Datenbank; "
+                   "„Unattributed bytes“ ist, was der Spaziergang nicht zuordnet.",
+                   "The split counts chunk headers and MHOD payloads of the logical database; "
+                   "\"Unattributed bytes\" is what the walk cannot attribute.")
+            : text("Ohne geöffnete klassische Datenbank bleiben es Dateigrößen.",
+                   "Without an open classic database these stay file sizes.");
+    auto* footer = new QLabel(QStringList{summary, report.note, split_note}
+                                  .join(QStringLiteral("  ·  ")),
+                              &dialog);
     footer->setObjectName("storageSummary");
     footer->setWordWrap(true);
     layout->addWidget(footer);
@@ -1967,7 +2231,294 @@ void Window::showStorageManagement() {
     dialog.exec();
 }
 
+void Window::showStorageFieldInspection(std::uint32_t mhod_type) {
+    // database_storage.py:170-244: every stored value of one field, with the
+    // payload bytes it occupies, and the limit that can shorten them.
+    const bool loaded = snapshot_ && snapshot_->database && !snapshot_->host_index;
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("storageFieldDialog"));
+    dialog.setWindowTitle(text("Feldwerte: %1", "Field values: %1")
+                              .arg(storage_mhod_label(mhod_type)));
+    dialog.resize(640, 420);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* heading = new QLabel;
+    heading->setObjectName(QStringLiteral("storageFieldSummary"));
+    heading->setTextFormat(Qt::PlainText);
+    heading->setWordWrap(true);
+    heading->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(heading);
+    auto* values_view = new QPlainTextEdit;
+    values_view->setObjectName(QStringLiteral("storageFieldValues"));
+    values_view->setReadOnly(true);
+    layout->addWidget(values_view, 1);
+    if (!loaded) {
+        heading->setText(text("Kein Gerät geöffnet.", "No device is open."));
+    } else {
+        const auto values = read_storage_field_values(snapshot_->database->bytes(), mhod_type);
+        quint64 payload = 0;
+        for (const auto& value : values) payload += value.bytes;
+        heading->setText(text("%1 Wert(e), zusammen %2 Nutzbytes.",
+                              "%1 value(s), %2 payload bytes in total.")
+                             .arg(static_cast<qulonglong>(values.size()))
+                             .arg(format_storage_size(payload)));
+        QStringList lines;
+        for (const auto& value : values)
+            lines << QStringLiteral("%1   (%2)")
+                         .arg(value.value.isEmpty() ? text("(leer)", "(empty)") : value.value,
+                              format_storage_size(value.bytes));
+        if (lines.isEmpty()) lines << text("Kein Wert gespeichert.", "No value is stored.");
+        values_view->setPlainText(lines.join(QLatin1Char('\n')));
+    }
+    auto* note = new QLabel(text("Kürzen schreibt die Datenbank neu (mit Sicherung); die "
+                                 "Musikdateien bleiben unangetastet.",
+                                 "Shortening rewrites the database (with a backup); the media "
+                                 "files stay untouched."));
+    note->setObjectName(QStringLiteral("storageFieldNote"));
+    note->setTextFormat(Qt::PlainText);
+    note->setWordWrap(true);
+    note->setEnabled(false);
+    layout->addWidget(note);
+    // database_storage.py:247-299: a byte limit per value, 0 removes the field.
+    auto* limit_row = new QWidget;
+    auto* limit_layout = new QHBoxLayout(limit_row);
+    limit_layout->setContentsMargins(0, 0, 0, 0);
+    limit_layout->setSpacing(8);
+    auto* limit_label = new QLabel(text("Byte-Grenze je Wert:", "Byte limit per value:"));
+    limit_layout->addWidget(limit_label);
+    auto* limit_box = new QSpinBox;
+    limit_box->setObjectName(QStringLiteral("storageTrimBytes"));
+    limit_box->setRange(0, 1 << 20);
+    limit_box->setSingleStep(64);
+    limit_box->setValue(4096);
+    limit_box->setSuffix(QStringLiteral(" B"));
+    limit_box->setSpecialValueText(text("Feld entfernen", "Remove the field"));
+    limit_box->setEnabled(loaded);
+    limit_layout->addWidget(limit_box);
+    limit_layout->addStretch(1);
+    layout->addWidget(limit_row);
+    auto* preview = new QLabel;
+    preview->setObjectName(QStringLiteral("storageTrimPreview"));
+    preview->setTextFormat(Qt::PlainText);
+    preview->setWordWrap(true);
+    layout->addWidget(preview);
+    const auto update_preview = [this, mhod_type, limit_box, preview, loaded]() {
+        if (!loaded || !snapshot_ || !snapshot_->database) {
+            preview->clear();
+            return;
+        }
+        const auto plan = plan_storage_trim(*snapshot_->database, mhod_type,
+                                            static_cast<std::size_t>(limit_box->value()));
+        if (plan.empty()) {
+            preview->setText(text("Nichts zu kürzen.", "Nothing to shorten."));
+            return;
+        }
+        preview->setText(text("%1 Wert(e) betroffen: %2 → %3.",
+                              "%1 value(s) affected: %2 → %3.")
+                             .arg(static_cast<qulonglong>(plan.count()))
+                             .arg(format_storage_size(plan.bytes_before))
+                             .arg(format_storage_size(plan.bytes_after)));
+    };
+    connect(limit_box, &QSpinBox::valueChanged, preview, [update_preview](int) { update_preview(); });
+    update_preview();
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    auto* shorten = new QPushButton(text("Kürzen…", "Shorten…"));
+    shorten->setObjectName(QStringLiteral("storageTrimApply"));
+    shorten->setEnabled(loaded && is_truncatable_mhod_type(mhod_type));
+    buttons->addButton(shorten, QDialogButtonBox::AcceptRole);
+    connect(shorten, &QPushButton::clicked, &dialog,
+            [this, mhod_type, limit_box, &dialog]() {
+                if (!snapshot_ || !snapshot_->database) return;
+                const auto plan = plan_storage_trim(*snapshot_->database, mhod_type,
+                                                    static_cast<std::size_t>(limit_box->value()));
+                if (plan.empty()) {
+                    QMessageBox::information(this, text("Kürzen", "Shorten"),
+                                             text("Nichts zu kürzen.", "Nothing to shorten."));
+                    return;
+                }
+                const auto question =
+                    text("%1 Wert(e) kürzen (%2 → %3)? Die Datenbank wird neu geschrieben.",
+                         "Shorten %1 value(s) (%2 → %3)? The database is rewritten.")
+                        .arg(static_cast<qulonglong>(plan.count()))
+                        .arg(format_storage_size(plan.bytes_before))
+                        .arg(format_storage_size(plan.bytes_after));
+                if (QMessageBox::question(this, text("Kürzen", "Shorten"), question) !=
+                    QMessageBox::Yes)
+                    return;
+                QString error;
+                if (!applyStorageTrim(mhod_type, plan, &error) && !error.isEmpty())
+                    QMessageBox::warning(this, text("Kürzen", "Shorten"), error);
+                dialog.accept();
+            });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
+}
+
+bool Window::applyStorageTrim(std::uint32_t mhod_type, const StorageTrimPlan& plan,
+                              QString* error) {
+    if (error) error->clear();
+    // database_storage.py:247-299: the plan is shortened into one draft and
+    // written through the guarded removal path, like the tag fixer.
+    const auto root = deviceRoot();
+    if (!root || !snapshot_ || !snapshot_->database || snapshot_->host_index) {
+        if (error) *error = text("Kein Gerät geöffnet.", "No device open.");
+        return false;
+    }
+    if (!is_truncatable_mhod_type(mhod_type) || plan.empty()) {
+        if (error) *error = text("Nichts zu kürzen.", "Nothing to shorten.");
+        return false;
+    }
+    const auto applied = apply_storage_trim(*snapshot_->database, plan);
+    if (!applied.content_changed) {
+        if (error) *error = text("Die Änderung schreibt nichts.", "The change writes nothing.");
+        return false;
+    }
+    setBusy(true);
+    try {
+        const auto device = ipod::inspect_device(*root);
+        ipod::RemovalCommitRequest request;
+        request.database = applied.bytes;
+        (void)ipod::commit_removal(device, request);
+    } catch (const std::exception& failure) {
+        setBusy(false);
+        if (error) *error = QString::fromUtf8(failure.what());
+        return false;
+    }
+    setBusy(false);
+    statusBar()->showMessage(text("%1 Wert(e) gekürzt: %2 → %3.",
+                                  "%1 value(s) shortened: %2 → %3.")
+                                 .arg(static_cast<qulonglong>(plan.count()))
+                                 .arg(format_storage_size(plan.bytes_before))
+                                 .arg(format_storage_size(plan.bytes_after)), 6000);
+    openDatabase(path(snapshot_->source_path));
+    return true;
+}
+
+void Window::showLibraryMaintenance() {
+    // podsyncHeader.py:46 "Lokale Mediathek sichern / übernehmen…". The reference
+    // packs the metadata into a ZIP and lets the next start restore it
+    // (library_backup.py); the port keeps directory snapshots instead
+    // (library_backup.hpp) and defers the restore the same way.
+    const auto settings_directory = fs_path(settings_store_.directory().isEmpty()
+                                                ? default_settings_directory()
+                                                : settings_store_.directory());
+    const auto portable = qEnvironmentVariable("PODSYNC_NATIVE_DATA_DIR");
+    const auto library_directory =
+        fs_path(portable.isEmpty() ? QDir::homePath() + "/iOpenPod/library"
+                                   : portable + "/data/library");
+    const auto root = library_backup_root(settings_directory);
+
+    QDialog dialog(this);
+    dialog.setObjectName("libraryMaintenanceDialog");
+    dialog.setWindowTitle(text("Lokale Mediathek sichern / übernehmen…",
+                               "Back up / import local library…"));
+    dialog.resize(720, 420);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* hint = new QLabel(text("Sichert Einstellungen, Abgleichregeln, Wiedergabelisten und den "
+                                 "Mediathekindex – ohne Musikdateien.",
+                                 "Backs up settings, sync rules, playlists and the library index – "
+                                 "without media files."),
+                            &dialog);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto* tree = new QTreeWidget(&dialog);
+    tree->setObjectName("libraryBackupList");
+    tree->setColumnCount(3);
+    tree->setRootIsDecorated(false);
+    tree->setAlternatingRowColors(true);
+    tree->setHeaderLabels({text("Zeitpunkt", "Created"), text("Größe", "Size"),
+                           text("Dateien", "Files")});
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    layout->addWidget(tree, 1);
+    auto* footer = new QLabel(&dialog);
+    footer->setObjectName("libraryBackupSummary");
+    footer->setWordWrap(true);
+    layout->addWidget(footer);
+    auto* buttons = new QDialogButtonBox(&dialog);
+    auto* build = buttons->addButton(text("Sicherung anlegen", "Back Up Now"),
+                                     QDialogButtonBox::ActionRole);
+    build->setObjectName("libraryBackupCreate");
+    auto* restore = buttons->addButton(text("Übernehmen", "Restore"), QDialogButtonBox::ActionRole);
+    restore->setObjectName("libraryBackupRestore");
+    auto* open_folder =
+        buttons->addButton(text("Ordner öffnen", "Open"), QDialogButtonBox::ActionRole);
+    open_folder->setObjectName("libraryBackupOpen");
+    auto* close = buttons->addButton(QDialogButtonBox::Close);
+    close->setObjectName("libraryBackupClose");
+    layout->addWidget(buttons);
+
+    const auto fill = [&] {
+        tree->clear();
+        const auto snapshots = list_library_backups(root);
+        for (const auto& snapshot : snapshots) {
+            auto* item = new QTreeWidgetItem(tree);
+            item->setText(0, snapshot.created);
+            item->setText(1, snapshot.size);
+            item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+            item->setText(2, QString::number(snapshot.files));
+            // The directory name is the id the restore takes, as for devices.
+            item->setData(0, Qt::UserRole, snapshot.id);
+        }
+        footer->setText(
+            has_pending_library_restore(root)
+                ? text("Eine Sicherung ist für den nächsten Start vorgemerkt.",
+                       "A backup is queued for the next start.")
+                : text("%1 Sicherungen in %2", "%1 backups in %2")
+                      .arg(snapshots.size())
+                      .arg(path(root)));
+    };
+    // fill() clears the list and would re-enter the selection signal, so the
+    // button state is a step of its own.
+    const auto refresh_restore = [&] {
+        restore->setEnabled(tree->currentItem() != nullptr && !has_pending_library_restore(root));
+    };
+    fill();
+    refresh_restore();
+    connect(tree, &QTreeWidget::itemSelectionChanged, &dialog, [&] { refresh_restore(); });
+
+    connect(build, &QPushButton::clicked, &dialog, [&] {
+        const auto outcome = create_library_backup(settings_directory, library_directory);
+        if (!outcome.ok) {
+            QMessageBox::warning(&dialog, dialog.windowTitle(), outcome.error);
+            return;
+        }
+        fill();
+        refresh_restore();
+        statusBar()->showMessage(QString(text("Sicherung angelegt: %1", "Backup created: %1"))
+                                     .arg(outcome.snapshot.size),
+                                 5000);
+    });
+    connect(restore, &QPushButton::clicked, &dialog, [&] {
+        const auto selected = tree->currentItem();
+        if (!selected) return;
+        // The stores of the running window keep their databases open, so the
+        // restore is only marked here and applied at the next start.
+        QString error;
+        if (!schedule_library_restore(root, selected->data(0, Qt::UserRole).toString(), &error)) {
+            QMessageBox::warning(&dialog, dialog.windowTitle(), error);
+            return;
+        }
+        fill();
+        refresh_restore();
+        QMessageBox::information(&dialog, dialog.windowTitle(),
+                                 text("Die Sicherung wird beim nächsten Start übernommen.",
+                                      "The backup is applied at the next start."));
+    });
+    connect(open_folder, &QPushButton::clicked, &dialog, [&] {
+        std::error_code ignored;
+        std::filesystem::create_directories(root, ignored);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(path(root)));
+    });
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
+    dialog.exec();
+}
+
 void Window::showDeviceBackups() {
+
+
+
     // gui/widgets/backupBrowser.py:670: a snapshot list with "Backup Now" and
     // "Open". The port keeps plain file snapshots (backup_store.hpp).
     const auto directory = fs_path(device_backup_directory(settings_store_.directory().isEmpty()
@@ -2000,6 +2551,10 @@ void Window::showDeviceBackups() {
     backup_now->setObjectName("backupNow");
     auto* open_folder = buttons->addButton(text("Ordner öffnen", "Open"), QDialogButtonBox::ActionRole);
     open_folder->setObjectName("backupOpen");
+    auto* restore = buttons->addButton(text("Wiederherstellen", "Restore"), QDialogButtonBox::ActionRole);
+    restore->setObjectName("backupRestore");
+    auto* remove = buttons->addButton(text("Löschen", "Delete"), QDialogButtonBox::ActionRole);
+    remove->setObjectName("backupDelete");
     auto* close = buttons->addButton(QDialogButtonBox::Close);
     close->setObjectName("backupClose");
     layout->addWidget(buttons);
@@ -2015,6 +2570,8 @@ void Window::showDeviceBackups() {
             item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
             item->setText(3, QString::number(snapshot.files));
             item->setData(0, Qt::UserRole, snapshot.directory);
+            // The directory name is the id the restore and delete functions take.
+            item->setData(0, Qt::UserRole + 1, snapshot.id);
         }
         footer->setText(QString(text("%1 Sicherungen in %2", "%1 backups in %2"))
                             .arg(snapshots.size())
@@ -2040,6 +2597,57 @@ void Window::showDeviceBackups() {
         statusBar()->showMessage(QString(text("Sicherung angelegt: %1", "Backup created: %1"))
                                      .arg(outcome.snapshot.size),
                                  5000);
+    });
+    connect(restore, &QPushButton::clicked, &dialog, [&] {
+        const auto selected = tree->currentItem();
+        if (!selected) {
+            QMessageBox::information(&dialog, dialog.windowTitle(),
+                                     text("Keine Sicherung ausgewählt.", "No backup selected."));
+            return;
+        }
+        const auto root = deviceRoot();
+        if (!root) {
+            QMessageBox::information(&dialog, dialog.windowTitle(),
+                                     text("Kein Gerät geöffnet.", "No device is open."));
+            return;
+        }
+        const auto id = selected->data(0, Qt::UserRole + 1).toString();
+        if (QMessageBox::question(&dialog, dialog.windowTitle(),
+                                  text("Die Dateien der Sicherung überschreiben die Gerätedatenbank. "
+                                       "Fortsetzen?",
+                                       "The backup files replace the device database. Continue?"))
+            != QMessageBox::Yes)
+            return;
+        const auto outcome = restore_device_backup(*root, directory, id);
+        if (!outcome.ok) {
+            QMessageBox::warning(&dialog, dialog.windowTitle(), outcome.error);
+            return;
+        }
+        fill();
+        if (snapshot_) openDatabase(path(snapshot_->source_path));
+        statusBar()->showMessage(text("Sicherung wiederhergestellt: %1",
+                                      "Backup restored: %1").arg(outcome.snapshot.created), 5000);
+    });
+    connect(remove, &QPushButton::clicked, &dialog, [&] {
+        const auto selected = tree->currentItem();
+        if (!selected) {
+            QMessageBox::information(&dialog, dialog.windowTitle(),
+                                     text("Keine Sicherung ausgewählt.", "No backup selected."));
+            return;
+        }
+        const auto id = selected->data(0, Qt::UserRole + 1).toString();
+        if (QMessageBox::question(&dialog, dialog.windowTitle(),
+                                  text("Diese Sicherung wird dauerhaft gelöscht. Fortsetzen?",
+                                       "This backup is deleted permanently. Continue?"))
+            != QMessageBox::Yes)
+            return;
+        QString error;
+        if (!delete_device_backup(directory, id, &error)) {
+            QMessageBox::warning(&dialog, dialog.windowTitle(), error);
+            return;
+        }
+        fill();
+        statusBar()->showMessage(text("Sicherung gelöscht.", "Backup deleted."), 5000);
     });
     connect(open_folder, &QPushButton::clicked, &dialog, [&] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(path(directory)));
@@ -2412,26 +3020,22 @@ void Window::syncPodcasts() {
     podcast_dock_->show();
 }
 
-void Window::refreshPodcastViews() {
-    if (!podcast_feeds_ || !podcast_episodes_) return;
-    const auto selected = podcast_feed_table_->currentIndex().row();
+void Window::applyPodcastFeedSelection(int feed_row) {
     const auto feeds = podcasts_ ? podcasts_->feeds() : std::vector<PodcastFeed>{};
-    podcast_feeds_->replace(feeds);
-    auto row = selected;
-    if (row < 0 || row >= static_cast<int>(feeds.size())) row = feeds.empty() ? -1 : 0;
-    {
-        QSignalBlocker block(podcast_feed_table_->selectionModel());
-        if (row >= 0) podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(row, 0));
-        else podcast_feed_table_->clearSelection();
-    }
-    podcast_episodes_->replace(row >= 0 ? feeds[static_cast<std::size_t>(row)].episodes
-                                        : std::vector<PodcastEpisode>{});
-    if (row >= 0 && podcast_episode_filter_->rowCount() > 0 && !podcast_episode_table_->currentIndex().isValid())
+    podcast_episodes_->replace(feed_row >= 0 && feed_row < static_cast<int>(feeds.size())
+                                   ? feeds[static_cast<std::size_t>(feed_row)].episodes
+                                   : std::vector<PodcastEpisode>{});
+    if (feed_row >= 0 && podcast_episode_filter_->rowCount() > 0 &&
+        !podcast_episode_table_->currentIndex().isValid())
         podcast_episode_table_->setCurrentIndex(podcast_episode_filter_->index(0, 0));
+}
+
+void Window::updatePodcastActions() {
+    const auto row = podcast_feed_table_ ? podcast_feed_table_->currentIndex().row() : -1;
     const bool opened = podcasts_ && podcasts_->opened();
     const bool active = podcasts_ && podcasts_->progress().active();
     const bool has_feed = row >= 0;
-    const bool has_episode = podcast_episode_table_->currentIndex().row() >= 0;
+    const bool has_episode = podcast_episode_table_ && podcast_episode_table_->currentIndex().row() >= 0;
     podcast_subscribe_->setEnabled(opened && !active);
     podcast_subscribe_button_->setEnabled(opened && !active);
     podcast_refresh_->setEnabled(opened && has_feed && !active);
@@ -2455,6 +3059,70 @@ void Window::refreshPodcastViews() {
     if (podcast_series_) podcast_series_->setEnabled(opened);
     if (podcast_latest_) podcast_latest_->setEnabled(opened);
 }
+
+void Window::restorePodcastTreeExpansion(const std::set<int>& feed_rows) {
+    if (!podcast_tree_view_ || !podcast_tree_) return;
+    for (const auto row : feed_rows) {
+        const auto index = podcast_tree_->index(row, 0);
+        if (index.isValid()) podcast_tree_view_->expand(index);
+    }
+}
+
+void Window::selectPodcastTreeRow(const QModelIndex& index) {
+    if (!index.isValid() || !podcast_tree_ || !podcast_feed_table_ || !podcast_feeds_) return;
+    const auto place = podcast_tree_->location(index);
+    if (place.feed < 0 || place.feed >= podcast_feeds_->rowCount()) return;
+    // The dock is the action surface, so a tree pick moves its two selections.
+    // The signals stay blocked: the rebuild below is this handler's own work.
+    if (podcast_feed_table_->currentIndex().row() != place.feed) {
+        {
+            QSignalBlocker block(podcast_feed_table_->selectionModel());
+            podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(place.feed, 0));
+        }
+        applyPodcastFeedSelection(place.feed);
+    }
+    if (place.episode >= 0 && podcast_episode_filter_ && podcast_episode_table_) {
+        // The dock lists one show's episodes and its filter may hide some of
+        // them, so the catalogue row has to be mapped to the visible one.
+        for (int row = 0; row < podcast_episode_filter_->rowCount(); ++row) {
+            const auto visible = podcast_episode_filter_->index(row, 0);
+            if (podcast_episode_filter_->mapToSource(visible).row() != place.episode) continue;
+            QSignalBlocker block(podcast_episode_table_->selectionModel());
+            podcast_episode_table_->setCurrentIndex(visible);
+            break;
+        }
+    }
+    updatePodcastActions();
+}
+
+void Window::refreshPodcastViews() {
+    if (!podcast_feeds_ || !podcast_episodes_) return;
+    // A refresh must not collapse the grouped tree (PodcastTree.set_rows:94).
+    std::set<int> expanded;
+    if (podcast_tree_ && podcast_tree_view_)
+        for (int row = 0; row < podcast_tree_->rowCount(); ++row) {
+            const auto index = podcast_tree_->index(row, 0);
+            if (index.isValid() && podcast_tree_view_->isExpanded(index)) expanded.insert(row);
+        }
+    const auto selected = podcast_feed_table_->currentIndex().row();
+    const auto feeds = podcasts_ ? podcasts_->feeds() : std::vector<PodcastFeed>{};
+    podcast_feeds_->replace(feeds);
+    auto row = selected;
+    if (row < 0 || row >= static_cast<int>(feeds.size())) row = feeds.empty() ? -1 : 0;
+    {
+        QSignalBlocker block(podcast_feed_table_->selectionModel());
+        if (row >= 0) podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(row, 0));
+        else podcast_feed_table_->clearSelection();
+    }
+    applyPodcastFeedSelection(row);
+    // The tree reads the whole catalogue, the dock's episode table one show.
+    if (podcast_tree_) {
+        podcast_tree_->replace(feeds);
+        restorePodcastTreeExpansion(expanded);
+    }
+    updatePodcastActions();
+}
+
 
 void Window::pollPodcasts() {
     if (!podcasts_) return;
@@ -2719,6 +3387,236 @@ void Window::removeSelectedTrack() {
         QMessageBox::warning(this, text("Vom iPod entfernen", "Remove from iPod"), string(error.what()));
     }
 }
+void Window::editSelectedTrack() {
+    if (!snapshot_ || !snapshot_->database || snapshot_->host_index) return;
+    const auto* track = tracks_ && table_ ? tracks_->track(table_->currentIndex().row()) : nullptr;
+    if (!track) {
+        statusBar()->showMessage(text("Keinen Titel gewählt", "No track selected"), 5000);
+        return;
+    }
+    showTrackEditor(track->id);
+}
+
+bool Window::showTrackEditor(std::uint32_t track_id) {
+    // trackEditorDialog.py: the fields of one track, grouped, with a filter.
+    // The port writes the database and nothing else; file tags are not ported.
+    if (!snapshot_ || !snapshot_->database) return false;
+    const auto row = find_track_row(*snapshot_->database, track_id);
+    if (!row || *row >= snapshot_->database->tracks.size()) return false;
+    const auto track_row = *row;
+    const auto specs = track_field_specs(*snapshot_->database, track_row);
+    const auto values = read_track_fields(*snapshot_->database, track_row);
+
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("trackEditorDialog"));
+    dialog.setWindowTitle(text("Titel bearbeiten", "Edit track"));
+    dialog.resize(560, 640);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* filter = new QLineEdit;
+    filter->setObjectName(QStringLiteral("trackEditorFilter"));
+    filter->setPlaceholderText(text("Feld suchen…", "Filter fields…"));
+    filter->setClearButtonEnabled(true);
+    layout->addWidget(filter);
+    auto* area = new QScrollArea;
+    area->setWidgetResizable(true);
+    auto* body = new QWidget;
+    auto* body_layout = new QVBoxLayout(body);
+    body_layout->setContentsMargins(8, 8, 8, 8);
+    body_layout->setSpacing(4);
+
+    // A row keeps the editor whose value the dialog collects on accept.
+    struct Row {
+        QString key;
+        QString initial;
+        QWidget* editor = nullptr;
+        QWidget* container = nullptr;
+    };
+    std::vector<Row> rows;
+    QString current_group;
+    for (std::size_t index = 0; index < values.size() && index < specs.size(); ++index) {
+        const auto& value = values[index];
+        const auto& spec = specs[index];
+        if (spec.group != current_group) {
+            current_group = spec.group;
+            auto* heading = new QLabel(current_group);
+            QFont heading_font = heading->font();
+            heading_font.setBold(true);
+            heading->setFont(heading_font);
+            body_layout->addWidget(heading);
+        }
+        auto* container = new QWidget;
+        auto* row_layout = new QHBoxLayout(container);
+        row_layout->setContentsMargins(0, 0, 0, 0);
+        row_layout->setSpacing(8);
+        auto* name = new QLabel(spec.label);
+        name->setMinimumWidth(180);
+        row_layout->addWidget(name);
+        QWidget* editor = nullptr;
+        if (!spec.editable) {
+            auto* locked = new QLabel(value.text.isEmpty() ? QStringLiteral("—") : value.text);
+            locked->setEnabled(false);
+            locked->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            editor = locked;
+        } else if (spec.kind == TrackFieldKind::flag) {
+            auto* box = new QCheckBox;
+            box->setChecked(value.text == QStringLiteral("1"));
+            editor = box;
+        } else {
+            auto* line = new QLineEdit(value.text);
+            if (spec.long_text) line->setMinimumWidth(320);
+            editor = line;
+        }
+        row_layout->addWidget(editor, 1);
+        body_layout->addWidget(container);
+        rows.push_back({value.key, value.text, editor, container});
+    }
+    body_layout->addStretch(1);
+    area->setWidget(body);
+    layout->addWidget(area, 1);
+    const auto apply_filter = [&rows](const QString& needle) {
+        for (const auto& row : rows)
+            row.container->setVisible(needle.isEmpty() ||
+                                      row.key.contains(needle, Qt::CaseInsensitive));
+    };
+    connect(filter, &QLineEdit::textChanged, area,
+            [apply_filter](const QString& text) { apply_filter(text.trimmed()); });
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) return false;
+
+    // Only what the user really changed reaches the draft.
+    std::map<QString, QString> changes;
+    for (const auto& row : rows) {
+        QString text;
+        if (const auto* box = qobject_cast<QCheckBox*>(row.editor))
+            text = box->isChecked() ? QStringLiteral("1") : QStringLiteral("0");
+        else if (const auto* line = qobject_cast<QLineEdit*>(row.editor))
+            text = line->text();
+        else
+            continue;
+        if (text != row.initial) changes[row.key] = text;
+    }
+    if (changes.empty()) return false;
+
+    // The reference writes the same values into the media file (jobs.py:1656-1760).
+    // The port does that for MP3; a tag changes the file size, so the database
+    // receives the new size in the same draft.
+    QString tag_note;
+    std::optional<std::uint64_t> media_size;
+    {
+        auto values_after = values;
+        for (auto& value : values_after) {
+            const auto changed = changes.find(value.key);
+            if (changed != changes.end()) value.text = changed->second;
+        }
+        QString location;
+        for (const auto& value : values_after)
+            if (value.key == QLatin1String("Location")) location = value.text;
+        const auto root = deviceRoot();
+        const auto lower = location.toLower();
+        const bool is_mp3 = lower.endsWith(QLatin1String(".mp3"));
+        const bool is_mp4 = lower.endsWith(QLatin1String(".m4a")) ||
+                            lower.endsWith(QLatin1String(".m4v")) ||
+                            lower.endsWith(QLatin1String(".mp4")) ||
+                            lower.endsWith(QLatin1String(".mov"));
+        if (!root || location.isEmpty()) {
+            tag_note = text("Kein Dateipfad; nur die Datenbank wurde geschrieben.",
+                            "No file path; only the database was written.");
+        } else if (!is_mp3 && !is_mp4) {
+            tag_note = text("Datei-Tags schreibt der Port nur für MP3 und MP4.",
+                            "The port writes file tags for MP3 and MP4 only.");
+        } else {
+            auto relative = location;
+            relative.replace(QLatin1Char(':'), QLatin1Char('/'));
+            while (relative.startsWith(QLatin1Char('/'))) relative.remove(0, 1);
+            const auto file = *root / fs_path(relative);
+            std::error_code exists_error;
+            if (!std::filesystem::is_regular_file(file, exists_error) || exists_error) {
+                tag_note = text("Die Musikdatei fehlt; nur die Datenbank wurde geschrieben.",
+                                "The media file is missing; only the database was written.");
+            } else {
+                std::ifstream in(file, std::ios::binary);
+                std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),
+                                                std::istreambuf_iterator<char>());
+                const auto tags_for_file = file_tags_from_fields(values_after);
+                std::vector<std::uint8_t> tagged_bytes;
+                bool tagged_changed = false;
+                if (is_mp3) {
+                    const auto tagged = write_id3v2_tag(bytes, tags_for_file);
+                    tagged_bytes = tagged.bytes;
+                    tagged_changed = tagged.changed;
+                } else {
+                    const auto tagged = write_mp4_tags(bytes, tags_for_file);
+                    tagged_bytes = tagged.bytes;
+                    tagged_changed = tagged.changed;
+                    if (!tagged_changed && !tagged.note.empty())
+                        tag_note = QString::fromStdString(tagged.note);
+                }
+                if (!tagged_changed) {
+                    if (tag_note.isEmpty())
+                        tag_note = text("Keine Datei-Tags zu schreiben.",
+                                        "No file tags to write.");
+                } else {
+                    auto temp = file;
+                    temp += ".tags.tmp";
+                    {
+                        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+                        out.write(reinterpret_cast<const char*>(tagged_bytes.data()),
+                                  static_cast<std::streamsize>(tagged_bytes.size()));
+                    }
+                    std::error_code rename_error;
+                    std::filesystem::rename(temp, file, rename_error);
+                    if (rename_error) {
+                        std::error_code cleanup;
+                        std::filesystem::remove(temp, cleanup);
+                        tag_note = text("Die Datei-Tags konnten nicht geschrieben werden.",
+                                        "The file tags could not be written.");
+                    } else {
+                        media_size = static_cast<std::uint64_t>(tagged_bytes.size());
+                    }
+                }
+            }
+        }
+    }
+
+    TrackEditOptions options;
+    options.media_size = media_size;
+    const auto applied = apply_track_fields(*snapshot_->database, track_row, changes, options);
+    if (!applied.warnings.empty()) {
+        QStringList warnings;
+        for (const auto& warning : applied.warnings) warnings << warning;
+        QMessageBox::information(this, text("Titel bearbeiten", "Edit track"),
+                                 warnings.join(QLatin1Char('\n')));
+    }
+    if (!applied.content_changed) return false;
+
+    // One guarded database write, the same path the other editors use.
+    const auto root = deviceRoot();
+    if (!root) return false;
+    setBusy(true);
+    try {
+        const auto device = ipod::inspect_device(*root);
+        ipod::RemovalCommitRequest request;
+        request.database = applied.bytes;
+        (void)ipod::commit_removal(device, request);
+    } catch (const std::exception& failure) {
+        setBusy(false);
+        QMessageBox::warning(this, text("Titel bearbeiten", "Edit track"),
+                             QString::fromUtf8(failure.what()));
+        return false;
+    }
+    setBusy(false);
+    auto message = text("%1 Feld(er) geschrieben.", "%1 field(s) written.")
+                       .arg(static_cast<qulonglong>(applied.changed_fields));
+    if (!tag_note.isEmpty()) message += QStringLiteral("  ") + tag_note;
+    statusBar()->showMessage(message, 8000);
+    openDatabase(path(snapshot_->source_path));
+    return true;
+}
+
+
 void Window::ejectDevice() {
     const auto root = deviceRoot();
     if (!root) {
@@ -3089,6 +3987,493 @@ bool Window::applyLibrarySync(const LibrarySyncActions& actions, QString* error)
         openDatabase(path(snapshot_->source_path));
     }
     return true;
+}
+
+namespace {
+
+// The playlist folder entries of the settings file (media_folders.py:20-32).
+std::vector<MediaFolderEntry> playlist_folder_entries(const QJsonArray& stored) {
+    std::vector<MediaFolderEntry> roots;
+    for (const auto& entry : normalize_media_folder_entries(stored))
+        if (entry.mediaTypes.contains(QStringLiteral("playlists"))) roots.push_back(entry);
+    return roots;
+}
+
+// Maps the PC media paths of the discovered playlists to device track ids by
+// file name: the device stores ":iPod_Control:Music:F00:Name.mp3", the playlist
+// file names the PC file. A name that matches more than one device track is
+// ambiguous and stays unmapped rather than guessing.
+std::map<std::string, std::uint32_t> playlist_source_map(
+    const ipod::DatabaseContent& database, const std::vector<std::string>& media_paths) {
+    std::map<std::string, std::uint32_t> result;
+    if (media_paths.empty()) return result;
+    // Device file name -> track id; ambiguous names are dropped.
+    std::map<std::string, std::uint32_t> by_name;
+    std::set<std::string> ambiguous;
+    for (const auto& track : database.tracks) {
+        std::string location;
+        for (const auto& object : track.metadata)
+            if (object.type && *object.type == 2 && object.text) { location = *object.text; break; }
+        if (location.empty()) continue;
+        const auto colon = location.find_last_of(':');
+        const auto name = colon == std::string::npos ? location : location.substr(colon + 1);
+        if (name.empty()) continue;
+        const auto value = database.field(track.chunk, "track_id");
+        if (!value || !std::holds_alternative<std::uint64_t>(*value)) continue;
+        const auto id = static_cast<std::uint32_t>(std::get<std::uint64_t>(*value));
+        if (by_name.find(name) != by_name.end()) ambiguous.insert(name);
+        by_name[name] = id;
+    }
+    for (const auto& path : media_paths) {
+        const auto slash = path.find_last_of("\\/");
+        const auto name = slash == std::string::npos ? path : path.substr(slash + 1);
+        if (ambiguous.count(name)) continue;
+        const auto found = by_name.find(name);
+        if (found != by_name.end()) result[path] = found->second;
+    }
+    return result;
+}
+
+} // namespace
+
+void Window::refreshPlaylistSyncControls() {
+    const auto root = deviceRoot();
+    const bool usable = root && snapshot_ && snapshot_->database && !snapshot_->host_index &&
+                        transfer_ && !transfer_->progress().active();
+    if (playlist_sync_scope_) playlist_sync_scope_->setEnabled(usable);
+    if (playlist_sync_button_) playlist_sync_button_->setEnabled(usable);
+    auto* hint = findChild<QLabel*>(QStringLiteral("playlistSyncHint"));
+    if (!hint) return;
+    if (!usable) {
+        hint->setText(text("Die Playlist-Vorschau braucht ein geöffnetes Gerät.",
+                           "The playlist preview needs an open device."));
+        return;
+    }
+    const auto roots = playlist_folder_entries(settings_store_.mediaFolders());
+    if (roots.empty()) {
+        hint->setText(text("Keine Ordner mit dem Medientyp „Playlists“ konfiguriert.",
+                           "No folders with the \"playlists\" media type configured."));
+        return;
+    }
+    if (playlist_sync_restrict_)
+        hint->setText(text("%1 Ordner mit Playlists konfiguriert — Auswahl: %2 Playlist(s).",
+                           "%1 folder(s) with playlists configured — selection: %2 playlist(s).")
+                          .arg(static_cast<qulonglong>(roots.size()))
+                          .arg(static_cast<qulonglong>(playlist_sync_selection_.size())));
+    else
+        hint->setText(text("%1 Ordner mit Playlists konfiguriert.",
+                           "%1 folder(s) with playlists configured.")
+                          .arg(static_cast<qulonglong>(roots.size())));
+}
+
+bool Window::showPlaylistSyncDialog(const SyncPlaylistPlan& plan) {
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("playlistSyncDialog"));
+    dialog.setWindowTitle(text("Playlist-Vorschau", "Playlist preview"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(12, 8, 12, 8); layout->setSpacing(6);
+    auto* summary = new QLabel(text("Der Plan ändert %1 Playlist(s).",
+                                    "The plan changes %1 playlist(s).")
+                                   .arg(static_cast<qulonglong>(plan.count())));
+    summary->setObjectName(QStringLiteral("playlistSyncSummary"));
+    summary->setTextFormat(Qt::PlainText); summary->setWordWrap(true);
+    summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(summary);
+    QStringList lines;
+    if (!plan.toAdd.empty()) {
+        lines << text("Hinzufügen:", "Add:");
+        for (const auto& row : plan.toAdd)
+            lines << QStringLiteral("  + %1 (%2)")
+                         .arg(QString::fromStdString(row.title))
+                         .arg(static_cast<qulonglong>(row.items.size()));
+    }
+    if (!plan.toEdit.empty()) {
+        lines << text("Bearbeiten:", "Edit:");
+        for (const auto& row : plan.toEdit)
+            lines << QStringLiteral("  ~ %1 (%2)")
+                         .arg(QString::fromStdString(row.title))
+                         .arg(static_cast<qulonglong>(row.items.size()));
+    }
+    if (!plan.toRemove.empty()) {
+        lines << text("Entfernen:", "Remove:");
+        for (const auto& row : plan.toRemove)
+            lines << QStringLiteral("  - %1").arg(QString::fromStdString(row.title));
+    }
+    auto* rows = new QPlainTextEdit(lines.join(QLatin1Char('\n')));
+    rows->setObjectName(QStringLiteral("playlistSyncRows"));
+    rows->setReadOnly(true); rows->setMinimumSize(520, 240);
+    layout->addWidget(rows, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* apply = new QPushButton(text("Jetzt anwenden", "Apply now"));
+    apply->setObjectName(QStringLiteral("playlistSyncApply"));
+    buttons->addButton(apply, QDialogButtonBox::AcceptRole);
+    bool confirmed = false;
+    connect(apply, &QPushButton::clicked, &dialog, [&dialog, &confirmed]() {
+        confirmed = true;
+        dialog.accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
+    return confirmed;
+}
+
+void Window::applyPlaylistSyncScope(SyncPlaylistPlannerInput* input) const {
+    if (!input || !playlist_sync_restrict_) return;
+    input->restrictToSelection = true;
+    input->selectedPlaylistSourceKeys = playlist_sync_selection_;
+}
+
+bool Window::showPlaylistSelectionDialog(const SyncPlaylistDiscovery& discovery) {
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("playlistSyncSelectDialog"));
+    dialog.setWindowTitle(text("Playlists auswählen", "Choose playlists"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(12, 8, 12, 8); layout->setSpacing(6);
+    auto* summary = new QLabel(text("Nur die angehakten Playlist-Dateien werden geplant. "
+                                    "Ein bereits auf dem Gerät liegender Eintrag bleibt "
+                                    "unangetastet, solange seine Datei gefunden wird.",
+                                    "Only the checked playlist files are planned. A row "
+                                    "already on the device stays untouched as long as its "
+                                    "file is still found."));
+    summary->setObjectName(QStringLiteral("playlistSyncSelectSummary"));
+    summary->setTextFormat(Qt::PlainText); summary->setWordWrap(true);
+    layout->addWidget(summary);
+    auto* list = new QListWidget;
+    list->setObjectName(QStringLiteral("playlistSyncSelectList"));
+    list->setMinimumSize(540, 300);
+    // Without a remembered answer everything starts checked, like the reference
+    // selective browser, which begins with the whole tree selected.
+    const bool remembered = playlist_sync_restrict_;
+    for (const auto& playlist : discovery.playlists) {
+        const auto key = QString::fromStdString(playlist.source_path);
+        // The path is a stable key: absolute, lower-cased, backslash-separated.
+        // The last two components still name the file and its folder.
+        const auto parts = key.split(QLatin1Char('\\'), Qt::SkipEmptyParts);
+        const auto tail = parts.size() >= 2
+                              ? parts.mid(parts.size() - 2).join(QLatin1Char('\\'))
+                              : key;
+        auto* item = new QListWidgetItem(QStringLiteral("%1  —  %2")
+                                             .arg(QString::fromStdString(playlist.title), tail));
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setData(Qt::UserRole, key);
+        item->setToolTip(key);
+        item->setCheckState(!remembered || playlist_sync_selection_.count(playlist.source_path)
+                                ? Qt::Checked
+                                : Qt::Unchecked);
+        list->addItem(item);
+    }
+    layout->addWidget(list, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* all = new QPushButton(text("Alle", "All"));
+    all->setObjectName(QStringLiteral("playlistSyncSelectAll"));
+    buttons->addButton(all, QDialogButtonBox::ResetRole);
+    auto* none = new QPushButton(text("Keine", "None"));
+    none->setObjectName(QStringLiteral("playlistSyncSelectNone"));
+    buttons->addButton(none, QDialogButtonBox::ResetRole);
+    auto* accept = new QPushButton(text("Übernehmen", "Use selection"));
+    accept->setObjectName(QStringLiteral("playlistSyncSelectAccept"));
+    buttons->addButton(accept, QDialogButtonBox::AcceptRole);
+    const auto set_all = [list](Qt::CheckState state) {
+        for (int row = 0; row < list->count(); ++row) list->item(row)->setCheckState(state);
+    };
+    connect(all, &QPushButton::clicked, list, [set_all]() { set_all(Qt::Checked); });
+    connect(none, &QPushButton::clicked, list, [set_all]() { set_all(Qt::Unchecked); });
+    connect(accept, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) return false;
+    playlist_sync_selection_.clear();
+    for (int row = 0; row < list->count(); ++row) {
+        const auto* item = list->item(row);
+        if (item->checkState() == Qt::Checked)
+            playlist_sync_selection_.insert(item->data(Qt::UserRole).toString().toStdString());
+    }
+    playlist_sync_restrict_ = true;
+    return true;
+}
+
+SyncPlaylistDiscovery Window::scanPlaylists(const std::vector<MediaFolderEntry>& roots) {
+    // planning_stages.py:159-205 reports the playlist scan in two steps; a large
+    // library needs a cancel button instead of a frozen window.
+    SyncPlaylistDiscovery discovery;
+    if (playlist_scan_active_) return discovery;
+    playlist_scan_active_ = true;
+    std::stop_source stop;
+    QProgressDialog dialog(text("Playlists werden gelesen…", "Reading playlist files…"),
+                           text("Abbrechen", "Cancel"), 0, 100, this);
+    dialog.setObjectName(QStringLiteral("playlistSyncProgress"));
+    dialog.setWindowTitle(text("Playlist-Sync", "Playlist sync"));
+    dialog.setWindowModality(Qt::WindowModal);
+    dialog.setMinimumDuration(400);
+    dialog.setAutoClose(false);
+    dialog.setAutoReset(false);
+    connect(&dialog, &QProgressDialog::canceled, &dialog, [&stop]() { stop.request_stop(); });
+    discovery = discover_sync_playlist_files(
+        roots, true, stop.get_token(),
+        [&dialog](std::string_view, std::size_t done, std::size_t total) {
+            if (dialog.wasCanceled()) return;
+            dialog.setMaximum(total == 0 ? 1 : static_cast<int>(total));
+            dialog.setValue(static_cast<int>(done));
+            // The dialog draws and the cancel button reacts only if the loop
+            // gives the event system a turn.
+            QCoreApplication::processEvents();
+        });
+    playlist_scan_active_ = false;
+    return discovery;
+}
+
+void Window::showPlaylistSyncReview() {
+    if (playlist_scan_active_) return;
+    const auto root = deviceRoot();
+    if (!root || !snapshot_ || !snapshot_->database || snapshot_->host_index) {
+        statusBar()->showMessage(text("Kein Gerät geöffnet.", "No device open."), 6000);
+        return;
+    }
+    const auto roots = playlist_folder_entries(settings_store_.mediaFolders());
+    if (roots.empty()) {
+        QMessageBox::information(this, text("Playlist-Sync", "Playlist sync"),
+                                 text("Keine Ordner mit dem Medientyp „Playlists“ konfiguriert.",
+                                      "No folders with the \"playlists\" media type configured."));
+        return;
+    }
+    const auto discovery = scanPlaylists(roots);
+    if (discovery.incomplete)
+        statusBar()->showMessage(
+            text("Der Ordner-Scan wurde abgebrochen; die Vorschau zeigt nur den gelesenen Teil.",
+                 "The folder scan was cancelled; the preview only shows what was read."),
+            8000);
+    if (discovery.playlists.empty()) {
+        QMessageBox::information(this, text("Playlist-Sync", "Playlist sync"),
+                                 text("Keine Playlist-Dateien gefunden.",
+                                      "No playlist files found."));
+        return;
+    }
+    // The scope decides whether every discovered playlist is planned or only
+    // the checked ones (sync_session.py:354-365 builds the same restriction from
+    // the selective-sync selection). A cancelled checklist plans nothing.
+    const bool selection_only = playlist_sync_scope_ && playlist_sync_scope_->currentIndex() == 1;
+    if (selection_only) {
+        if (!showPlaylistSelectionDialog(discovery)) return;
+        if (playlist_sync_selection_.empty()) {
+            QMessageBox::information(this, text("Playlist-Sync", "Playlist sync"),
+                                     text("Keine Playlist ausgewählt.",
+                                          "No playlist selected."));
+            return;
+        }
+    } else {
+        playlist_sync_restrict_ = false;
+        playlist_sync_selection_.clear();
+    }
+    const auto existing = read_device_playlists(*snapshot_->database);
+    SyncPlaylistPlannerInput input;
+    input.discovery = &discovery;
+    input.existingPlaylists = existing;
+    input.sourcePathToDbTrackId = playlist_source_map(*snapshot_->database, discovery.media_paths);
+    for (const auto& path : discovery.media_paths) input.validSourcePaths.insert(path);
+    applyPlaylistSyncScope(&input);
+    const auto plan = build_sync_playlist_plan(input);
+    if (plan.empty()) {
+        QMessageBox::information(this, text("Playlist-Sync", "Playlist sync"),
+                                 text("Alle Playlists sind aktuell; nichts zu tun.",
+                                      "All playlists are up to date; nothing to do."));
+        return;
+    }
+    if (!showPlaylistSyncDialog(plan)) return;
+    QString apply_error;
+    if (!applyPlaylistSync(&apply_error) && !apply_error.isEmpty())
+        QMessageBox::warning(this, text("Playlist-Sync", "Playlist sync"), apply_error);
+}
+
+bool Window::applyPlaylistSync(QString* error) {
+    if (error) error->clear();
+    if (playlist_scan_active_) {
+        if (error) *error = text("Der Ordner-Scan läuft noch.", "The folder scan is still running.");
+        return false;
+    }
+    const auto root = deviceRoot();
+    if (!root || !snapshot_ || !snapshot_->database || snapshot_->host_index) {
+        if (error) *error = text("Kein Gerät geöffnet.", "No device open.");
+        return false;
+    }
+    if (transfer_->progress().active() || busy_) {
+        if (error) *error = text("Es läuft bereits eine Übertragung.",
+                                 "A transfer is already running.");
+        return false;
+    }
+    // Re-discover and re-plan: the device may have changed since the preview.
+    const auto roots = playlist_folder_entries(settings_store_.mediaFolders());
+    if (roots.empty()) {
+        if (error) *error = text("Keine Ordner mit dem Medientyp „Playlists“ konfiguriert.",
+                                 "No folders with the \"playlists\" media type configured.");
+        return false;
+    }
+    const auto discovery = scanPlaylists(roots);
+    const auto existing = read_device_playlists(*snapshot_->database);
+    SyncPlaylistPlannerInput input;
+    input.discovery = &discovery;
+    input.existingPlaylists = existing;
+    input.sourcePathToDbTrackId = playlist_source_map(*snapshot_->database, discovery.media_paths);
+    for (const auto& path : discovery.media_paths) input.validSourcePaths.insert(path);
+    applyPlaylistSyncScope(&input);
+    const auto plan = build_sync_playlist_plan(input);
+    if (plan.empty()) {
+        if (error) *error = text("Der Plan ändert nichts.", "The plan changes nothing.");
+        return false;
+    }
+    // Build the database draft.
+    SyncPlaylistCommitInput commit_input;
+    commit_input.database = snapshot_->database.get();
+    commit_input.plan = &plan;
+    commit_input.databaseId = static_cast<std::uint32_t>(snapshot_->database->index.database_id);
+    commit_input.timestampUnix = static_cast<std::int64_t>(std::time(nullptr));
+    commit_input.deviceTime = read_device_time(*root, snapshot_->source_path);
+    for (const auto& dataset : snapshot_->database->index.datasets)
+        if (dataset.type == 3) { commit_input.mirrorIntoDataset3 = true; break; }
+    const auto draft = build_sync_playlist_commit(commit_input);
+    if (!draft) {
+        if (error) *error = text("Der Datenbank-Entwurf konnte nicht gebaut werden.",
+                                 "The database draft could not be built.");
+        return false;
+    }
+    // Commit the database draft; no payload files travel with a playlist-only
+    // change, so the removal path applies with an empty device list.
+    setBusy(true);
+    try {
+        const auto device = ipod::inspect_device(*root);
+        ipod::RemovalCommitRequest request;
+        request.database = draft->database;
+        (void)ipod::commit_removal(device, request);
+    } catch (const std::exception& failure) {
+        setBusy(false);
+        if (error) *error = QString::fromUtf8(failure.what());
+        return false;
+    }
+    setBusy(false);
+    statusBar()->showMessage(text("%1 hinzugefügt, %2 bearbeitet, %3 entfernt.",
+                                 "%1 added, %2 edited, %3 removed.")
+                                .arg(static_cast<qulonglong>(draft->added.size()))
+                                .arg(static_cast<qulonglong>(draft->edited.size()))
+                                .arg(static_cast<qulonglong>(draft->removed.size())), 6000);
+    openDatabase(path(snapshot_->source_path));
+    return true;
+}
+
+void Window::showTagNormalization() {
+    const auto root = deviceRoot();
+    if (!root || !snapshot_ || !snapshot_->database || snapshot_->host_index) {
+        statusBar()->showMessage(text("Kein Gerät geöffnet.", "No device open."), 6000);
+        return;
+    }
+    // The profile of the open device: family and generation come from SysInfo,
+    // SQLite from the iTunes Library.itlp directory, shuffle from the family.
+    const auto device = ipod::inspect_device(*root);
+    const auto family = device.model ? device.model->family : std::string{};
+    const auto generation = device.model ? device.model->generation : std::string{};
+    std::error_code directory_error;
+    const bool uses_sqlite = std::filesystem::is_directory(
+        *root / "iPod_Control" / "iTunes" / "iTunes Library.itlp", directory_error) && !directory_error;
+    const bool is_shuffle = family.find("shuffle") != std::string::npos;
+    const auto profile = ipod_tag_profile(family, generation, uses_sqlite, is_shuffle);
+    const auto scanned = read_tag_scan_tracks(*snapshot_->database);
+    const auto suggestion = suggest_ipod_library_tag_fixes(scanned, profile);
+    // The sidebar row shows the counts the reference would show.
+    sidebar_->setTagFixesAvailable(!scanned.empty());
+    sidebar_->setTagFixCount(static_cast<int>(suggestion.changed_field_count()),
+                             static_cast<int>(suggestion.changed_track_count()));
+    if (suggestion.changes_by_index.empty()) {
+        QMessageBox::information(this, text("Tags normalisieren", "Normalize tags"),
+                                 text("Keine iPod-spezifischen Tag-Korrekturen gefunden.",
+                                      "No iPod-specific tag fixes were found."));
+        return;
+    }
+    if (!showTagNormalizationDialog(suggestion)) return;
+    // Apply the accepted changes as one database draft.
+    const auto applied = apply_ipod_tag_fixes(*snapshot_->database, scanned, suggestion);
+    if (!applied.draft.content_changed) {
+        statusBar()->showMessage(text("Der Plan ändert nichts.", "The plan changes nothing."), 6000);
+        return;
+    }
+    setBusy(true);
+    try {
+        const auto info = ipod::inspect_device(*root);
+        ipod::RemovalCommitRequest request;
+        request.database = applied.draft.bytes;
+        (void)ipod::commit_removal(info, request);
+    } catch (const std::exception& failure) {
+        setBusy(false);
+        QMessageBox::warning(this, text("Tags normalisieren", "Normalize tags"),
+                             QString::fromUtf8(failure.what()));
+        return;
+    }
+    setBusy(false);
+    statusBar()->showMessage(text("%1 Feld(er) in %2 Titel(n) normalisiert.",
+                                 "%1 field(s) in %2 track(s) normalized.")
+                                .arg(static_cast<qulonglong>(suggestion.changed_field_count()))
+                                .arg(static_cast<qulonglong>(suggestion.changed_track_count())), 6000);
+    openDatabase(path(snapshot_->source_path));
+}
+
+bool Window::showTagNormalizationDialog(const TagFixSuggestion& suggestion) {
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("tagNormalizeDialog"));
+    dialog.setWindowTitle(text("Tags normalisieren", "Normalize iPod Tags"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(12, 8, 12, 8); layout->setSpacing(6);
+    auto* summary = new QLabel(text("Profil: %1 — %2 Änderung(en) an %3 Titel(n).",
+                                    "Profile: %1 — %2 edit(s) across %3 track(s).")
+                                   .arg(QString::fromStdString(suggestion.profile.label))
+                                   .arg(static_cast<qulonglong>(suggestion.changed_field_count()))
+                                   .arg(static_cast<qulonglong>(suggestion.changed_track_count())));
+    summary->setObjectName(QStringLiteral("tagNormalizeSummary"));
+    summary->setTextFormat(Qt::PlainText); summary->setWordWrap(true);
+    summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(summary);
+    // Every edit with track position, field key and the new value.
+    QStringList lines;
+    for (const auto& [index, changes] : suggestion.changes_by_index) {
+        for (const auto& [field, value] : changes.text) {
+            const auto key = tag_field_key(field);
+            lines << QStringLiteral("#%1 %2 = %3")
+                         .arg(static_cast<qulonglong>(index + 1))
+                         .arg(QString::fromUtf8(key.data(), static_cast<int>(key.size())))
+                         .arg(QString::fromStdString(value));
+        }
+        if (changes.compilation_flag.has_value())
+            lines << QStringLiteral("#%1 compilation_flag = 1").arg(static_cast<qulonglong>(index + 1));
+    }
+    auto* rows = new QPlainTextEdit(lines.join(QLatin1Char('\n')));
+    rows->setObjectName(QStringLiteral("tagNormalizeRows"));
+    rows->setReadOnly(true); rows->setMinimumSize(520, 280);
+    layout->addWidget(rows, 1);
+    if (!suggestion.warnings.empty()) {
+        QStringList warnings;
+        for (const auto& warning : suggestion.warnings) warnings << QString::fromStdString(warning);
+        auto* warning_label = new QLabel(warnings.join(QStringLiteral(" · ")));
+        warning_label->setObjectName(QStringLiteral("tagNormalizeWarnings"));
+        warning_label->setTextFormat(Qt::PlainText); warning_label->setWordWrap(true);
+        warning_label->setEnabled(false);
+        layout->addWidget(warning_label);
+    }
+    auto* note = new QLabel(text("Die Änderungen werden als eine Datenbank-Schreibung übernommen "
+                                 "(Sicherung inklusive).",
+                                 "The edits are written as one database commit (backup included)."));
+    note->setObjectName(QStringLiteral("tagNormalizeNote"));
+    note->setTextFormat(Qt::PlainText); note->setWordWrap(true); note->setEnabled(false);
+    layout->addWidget(note);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* apply = new QPushButton(text("Jetzt anwenden", "Apply now"));
+    apply->setObjectName(QStringLiteral("tagNormalizeApply"));
+    buttons->addButton(apply, QDialogButtonBox::AcceptRole);
+    bool confirmed = false;
+    connect(apply, &QPushButton::clicked, &dialog, [&dialog, &confirmed]() {
+        confirmed = true;
+        dialog.accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
+    return confirmed;
 }
 
 std::optional<LibrarySyncOutcome> Window::librarySyncPreview(QString* error) {

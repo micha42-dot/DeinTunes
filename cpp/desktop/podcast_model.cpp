@@ -27,6 +27,36 @@ QString podcast_date_label(std::int64_t unix_seconds) {
     return QDateTime::fromSecsSinceEpoch(unix_seconds, QTimeZone::UTC).toString(QStringLiteral("yyyy-MM-dd"));
 }
 
+QString podcast_plain_description(const std::string& html) {
+    // A feed description is small HTML: drop the tags, decode the entities that
+    // actually appear and collapse the whitespace (podcasts/text.py).
+    const auto raw = QString::fromStdString(html);
+    QString text;
+    text.reserve(raw.size());
+    bool in_tag = false;
+    for (const auto character : raw) {
+        if (character == QLatin1Char('<')) {
+            in_tag = true;
+            continue;
+        }
+        if (character == QLatin1Char('>')) {
+            in_tag = false;
+            // A tag becomes a space so "<p>a</p><p>b</p>" does not glue together.
+            text.append(QLatin1Char(' '));
+            continue;
+        }
+        if (!in_tag) text.append(character);
+    }
+    text.replace(QLatin1String("&amp;"), QLatin1String("&"));
+    text.replace(QLatin1String("&lt;"), QLatin1String("<"));
+    text.replace(QLatin1String("&gt;"), QLatin1String(">"));
+    text.replace(QLatin1String("&quot;"), QLatin1String("\""));
+    text.replace(QLatin1String("&apos;"), QLatin1String("'"));
+    text.replace(QLatin1String("&#39;"), QLatin1String("'"));
+    text.replace(QLatin1String("&nbsp;"), QLatin1String(" "));
+    return text.simplified();
+}
+
 QString podcast_duration_label(std::uint32_t seconds) {
     if (seconds == 0) return {};
     const auto hours = seconds / 3600, minutes = (seconds % 3600) / 60, rest = seconds % 60;

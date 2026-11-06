@@ -45,6 +45,16 @@ HostImportResult import_media_folder(const std::filesystem::path& index,
                                      std::stop_token stop = {},
                                      const std::vector<std::string>& media_types = {"music"});
 
+// Adds explicit files to the PC index. Each file joins the collection of its own
+// folder — the same key a folder import of that folder produces — so a later
+// folder import extends that collection instead of creating a second one, and
+// the file import never shortens it. Files from several folders land in several
+// collections; `configuration` names the first, which is the one to open.
+HostImportResult import_media_files(const std::filesystem::path& index,
+                                    const std::vector<std::filesystem::path>& files,
+                                    std::stop_token stop = {},
+                                    const std::vector<std::string>& media_types = {"music"});
+
 // Maintenance of an existing PC index, mirroring the retained MediaIndex API.
 // Paths use the same key as the writer (index_path_key).
 // MediaIndex.set_checked: 0/1 in the `unchecked` column.

@@ -2,6 +2,7 @@
 // Protected device write path. Reference: retained iOpenPod hash58 writer.
 #include "deintunes/ipod/device_write.hpp"
 #include "deintunes/ipod/hash58.hpp"
+#include "deintunes/ipod/hash72.hpp"
 #include "binary.hpp"
 #include <algorithm>
 #include <array>
@@ -162,6 +163,36 @@ Bytes read_bytes(const std::filesystem::path& file, std::uintmax_t limit) {
         throw std::runtime_error("Cannot read database completely");
     return bytes;
 }
+
+// The database has to carry the device's own signature before it reaches disk.
+// The signature covers the bytes as they are written, so it runs after the
+// iTunesCDB compression.
+void sign_for_device(const DeviceInfo& device, std::vector<std::uint8_t>& database,
+                     std::stop_token stop) {
+    if (device.hashing_scheme == 1) {
+        sign_hash58(database, device.identity.firewire_id);
+        if (!verify_hash58(database, device.identity.firewire_id))
+            throw std::logic_error("HASH58 signature verification failed");
+        return;
+    }
+    if (device.hashing_scheme == 2) {
+        const Hash72Info info{device.hash72_uuid, device.hash72_random, device.hash72_iv};
+        sign_hash72(database, info, stop);
+        if (!verify_hash72(database, info, stop))
+            throw std::logic_error("HASH72 signature verification failed");
+    }
+}
+
+// A scheme the port cannot sign has to stop before anything is written.
+void refuse_unsigned(const DeviceInfo& device) {
+    if (device.hashing_scheme == 3)
+        throw std::runtime_error(
+            "This device needs HASHAB signing, which is not ported; refusing to write");
+    if (device.hashing_scheme == 2 && !device.has_hash72_info)
+        throw std::runtime_error(
+            "This device needs HASH72 signing, but iPod_Control/Device/HashInfo is missing "
+            "or unreadable; refusing to write");
+}
 } // namespace
 
 DeviceInfo inspect_device(const std::filesystem::path& root, std::uintmax_t max_bytes) {
@@ -192,6 +223,22 @@ DeviceInfo inspect_device(const std::filesystem::path& root, std::uintmax_t max_
             if (std::any_of(bytes->begin(), bytes->end(), [](auto byte) { return byte != 0; }))
                 info.identity.firewire_id = *bytes;
     }
+    // The HASH72 signing material is a plain file on the device, not a USB query
+    // (device/info.py:1356-1374): "HASHv0", uuid, random part, IV, then optional
+    // trailing bytes.
+    const auto hash_info = info.device_dir / "HashInfo";
+    error.clear();
+    if (std::filesystem::is_regular_file(hash_info, error) && !error) {
+        const auto material = read_bytes(hash_info, 64 * 1024);
+        const std::string_view magic{"HASHv0"};
+        if (material.size() >= 54 &&
+            std::equal(magic.begin(), magic.end(), material.begin())) {
+            std::copy_n(material.begin() + 6, 20, info.hash72_uuid.begin());
+            std::copy_n(material.begin() + 26, 12, info.hash72_random.begin());
+            std::copy_n(material.begin() + 38, 16, info.hash72_iv.begin());
+            info.has_hash72_info = true;
+        }
+    }
     const auto plain = info.itunes_dir / "iTunesDB";
     const auto compressed = info.itunes_dir / "iTunesCDB";
     if (std::filesystem::is_regular_file(plain, error) && !error) info.database_path = plain;
@@ -206,6 +253,24 @@ DeviceInfo inspect_device(const std::filesystem::path& root, std::uintmax_t max_
         info.database_version = detail::read_le<std::uint32_t>(bytes, 16);
         info.platform = detail::read_le<std::uint16_t>(bytes, 32);
         info.hashing_scheme = detail::read_le<std::uint16_t>(bytes, 48);
+        // A HASH72 device whose HashInfo file is gone can still be written when
+        // its database already carries a valid signature: the material is inside
+        // that signature (device/info.py:1376-1390). A compressed envelope is not
+        // decoded here, so the fallback only covers a plain iTunesDB.
+        if (info.hashing_scheme == 2 && !info.has_hash72_info && !info.compressed) {
+            try {
+                if (const auto recovered =
+                        extract_hash72_info(bytes, std::array<std::uint8_t, 20>{}, {})) {
+                    info.hash72_uuid = recovered->uuid;
+                    info.hash72_random = recovered->random_part;
+                    info.hash72_iv = recovered->iv;
+                    info.has_hash72_info = true;
+                }
+            } catch (const std::exception&) {
+                // A database without a usable signature simply keeps no material,
+                // and the writer refuses it later with a clear message.
+            }
+        }
     }
     return info;
 }
@@ -253,9 +318,7 @@ TransferCommitResult commit_transfer(const DeviceInfo& device, const TransferCom
     if (request.database.empty()) throw std::invalid_argument("A commit needs a database draft");
     if (!device.has_database || device.database_path.empty())
         throw std::invalid_argument("The device has no database to replace");
-    if (device.hashing_scheme == 2 || device.hashing_scheme == 3)
-        throw std::runtime_error("This device needs HASH72/HASHAB signing, which still requires the host USB "
-                                 "device identity; refusing to write");
+    refuse_unsigned(device);
     if (device.hashing_scheme == 1 && device.identity.firewire_id.empty())
         throw std::runtime_error("HASH58 device without a usable FirewireGuid in SysInfo");
     // The draft must be a complete, parseable database before anything is touched.
@@ -301,11 +364,7 @@ TransferCommitResult commit_transfer(const DeviceInfo& device, const TransferCom
     // Compress first, then sign: the signature must cover the bytes on disk.
     Bytes database = request.database;
     if (device.compressed) database = encode_itunescdb(database, 1, 512ULL * 1024 * 1024, stop);
-    if (device.hashing_scheme == 1) {
-        sign_hash58(database, device.identity.firewire_id);
-        if (!verify_hash58(database, device.identity.firewire_id))
-            throw std::logic_error("HASH58 signature verification failed");
-    }
+    sign_for_device(device, database, stop);
     if (device.compressed) {
         auto decoded = decode_itunes_database(database, 512ULL * 1024 * 1024, stop);
         (void)read_database(std::move(decoded.bytes), stop);
@@ -437,9 +496,7 @@ PlayCountCommitResult commit_play_counts(const DeviceInfo& device,
                                          const DeviceTimeContext& time, std::stop_token stop) {
     if (!device.has_database)
         throw std::invalid_argument("This device has no database to commit Play Counts into");
-    if (device.hashing_scheme == 2 || device.hashing_scheme == 3)
-        throw std::runtime_error("This device needs HASH72/HASHAB signing, which still requires the host USB "
-                                 "identity; Play Counts cannot be committed");
+    refuse_unsigned(device);
     constexpr std::uintmax_t limit = 512ULL * 1024 * 1024;
     PlayCountCommitResult result;
     result.hashing_scheme = device.hashing_scheme;
@@ -467,11 +524,7 @@ PlayCountCommitResult commit_play_counts(const DeviceInfo& device,
     if (!rewritten.content_changed) return result;
     auto bytes = std::move(rewritten.bytes);
     if (device.compressed) bytes = encode_itunescdb(bytes, 1, limit, stop);
-    if (device.hashing_scheme == 1) {
-        sign_hash58(bytes, device.identity.firewire_id);
-        if (!verify_hash58(bytes, device.identity.firewire_id))
-            throw std::logic_error("HASH58 signature verification failed");
-    }
+    sign_for_device(device, bytes, stop);
     if (device.compressed) {
         auto decoded = decode_itunes_database(bytes, limit, stop);
         (void)read_database(std::move(decoded.bytes), stop);
@@ -519,9 +572,7 @@ PlayCountCommitResult commit_play_counts(const DeviceInfo& device,
 RemovalCommitResult commit_removal(const DeviceInfo& device, const RemovalCommitRequest& request,
                                     std::stop_token stop) {
     if (!device.has_database) throw std::invalid_argument("This device has no database to update");
-    if (device.hashing_scheme == 2 || device.hashing_scheme == 3)
-        throw std::runtime_error("This device needs HASH72/HASHAB signing, which still requires the host USB "
-                                 "identity; tracks cannot be removed");
+    refuse_unsigned(device);
     if (request.device_locations.empty()) throw std::invalid_argument("Removal needs at least one device file");
     if (request.database.empty()) throw std::invalid_argument("Removal needs a database draft");
     DeviceLock lock(device.ipod_control);
@@ -542,11 +593,7 @@ RemovalCommitResult commit_removal(const DeviceInfo& device, const RemovalCommit
     constexpr std::uintmax_t limit = 512ULL * 1024 * 1024;
     Bytes database = request.database;
     if (device.compressed) database = encode_itunescdb(database, 1, limit, stop);
-    if (device.hashing_scheme == 1) {
-        sign_hash58(database, device.identity.firewire_id);
-        if (!verify_hash58(database, device.identity.firewire_id))
-            throw std::logic_error("HASH58 signature verification failed");
-    }
+    sign_for_device(device, database, stop);
     if (device.compressed) {
         auto decoded = decode_itunes_database(database, limit, stop);
         (void)read_database(std::move(decoded.bytes), stop);

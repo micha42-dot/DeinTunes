@@ -145,9 +145,13 @@ Video, Nano 3G/4G) vollständig. Offen bleiben:
    angelegt), das Entfernen ebenfalls (507 → 506, alle 506 verbliebenen Tracks
    byte-identisch). Offen bleiben die Sichtprüfung am Gerät und der echte
    Unmount beim Auswerfen; die Ablehnungspfade sind getestet.
-2. **HASH72/HASHAB** — Nano 5G/6G/7G und Shuffle brauchen die USB-Geräte-UUID
-   beziehungsweise den HASHAB-Schlüssel; der Schreibweg weist sie derzeit
-   ausdrücklich ab.
+2. **HASH72/HASHAB** — HASH72 schreibt der Port seit §38: das Signaturmaterial
+   liegt in `iPod_Control/Device/HashInfo` auf dem Gerät, nicht hinter einer
+   USB-Abfrage. Offen bleibt **HASHAB** für den Shuffle — und zwar nicht wegen
+   eines Schlüssels: die Referenz führt ein **WASM-Blob** aus
+   (`itunesdb_writer/wasm/calcHashAB.wasm`, aus `dstaley/hashab`, The Unlicense),
+   einen White-Box-AES. Der Quelltext liegt nicht bei, nur ein Prüfvektor
+   (`tests/hashab-vectors.json`). Siehe §39.
 3. **Weitere Funktionen** — Cover-Vorschau, Kapitel-Metadaten, das Schreiben
    neuer Cover (Bilddatei → Geräteformate → neue Shards plus ArtworkDB, im Titel
    über `artwork_id_ref` verknüpft, JPEG/PNG über Qt dekodiert), Video-Import in
@@ -589,17 +593,24 @@ Vier Einträge des Menüs sind jetzt echte Funktionen statt Platzhalter:
 - **Speicherverwaltung…** (`podsyncHeader.py:107`): `desktop/storage_report.*`
   meldet Komponente/Größe/Grenze/Details wie `databaseStorageBrowser.py:112-156`
   — klassische Datei, sechs `.itdb` bei SQLite-Geräten, Artwork- und Foto-Shards,
-  freier Platz. Nur lesend; die Chunk-Aufteilung der Referenz ist nicht portiert
-  und steht als Hinweis dabei.
+  freier Platz. Die Byte-Aufteilung der klassischen Datenbank ist seit §29
+  portiert (`desktop/storage_breakdown.*`).
 - **Geräte-Backups…** (`podsyncHeader.py:105`): `desktop/backup_store.*` kopiert
   `iTunesDB`/`iTunesCDB`/`ArtworkDB`/`Photo Database` nach
   `<Einstellungen>/backups/<Gerät>/<Zeitstempel>/` samt atomarem `snapshot.json`.
   Kein content-addressable Speicher, kein Wiederherstellen, kein Löschen.
 
-Bewusst offen bleiben „Schnell-Buttons in Zeilen“ (Delegate), „Tags
-normalisieren…“ (ohne Tag-Schreiber nur Attrappe), der vollständige
-Sync-Schreiber (nächstes Paket) sowie ein Gruppenbaum für Podcastreihen und eine
-aboübergreifende „Neueste Podcasts“-Liste (zweites Podcastmodell).
+Von dieser Liste sind die Schnell-Buttons in Zeilen (§29), „Tags
+normalisieren…“ (§24, §27) und der vollständige Sync-Schreiber (§20, §25)
+inzwischen gebaut, ebenso der Gruppenbaum mit der aboübergreifenden
+„Neueste Podcasts“-Liste (§30).
+
+Ein Punkt dieser Liste war falsch eingeordnet: „Tags normalisieren…“ schreibt in
+der Referenz **keine** Datei-Tags (ID3/MP4), sondern nur iPod-Datenbankfelder —
+so ist es auch hier portiert. Datei-Tags schreibt allein der **Track-Editor**
+(`gui/widgets/trackEditorDialog.py` mit `application/jobs.py:1676-1760`, über
+mutagen). Der ist im Port nicht vorhanden und damit auch kein Rest dieses
+Pakets, sondern ein eigenes.
 
 Abnahme: Qt-Suite 52/52 (`device-discovery`, `storage-report`, `backup-store`
 neu), Kernsuite 31/31; der Fenstertest prüft die Sortierumschaltung, die
@@ -803,4 +814,642 @@ werden" hatte zwei Ursachen, beide in `CMakeLists.txt` behoben:
 Abnahme: `ctest` mit reinem System32-PATH → 54/54 in 14 s; direkter Start von
 `sync-playlist-files-tests.exe` (Exit 0) und `qt-window-tests.exe`
 (Erfolgsmeldung im Log, nur eine harmlose Font-Warnung).
+
+### 24. iPod-Tag-Normalisierung (Datenbank-Metadaten, nicht Datei-Tags)
+
+Der Menüpunkt „Tags normalisieren…“ meint nicht ID3-/MP4-Datei-Tags, sondern die
+**Metadaten im iPod-Datenbank-Index**. Das Dialogfeld heißt in der Referenz
+`IpodLibraryTagFixDialog` und arbeitet auf Track-Dictionaries. Portiert ist die
+Vorschlags-Schicht in `desktop/tag_normalizer.{hpp,cpp}`.
+
+- **Feld-Abbildung**: `TagField` bildet die zwölf Scan-Felder der Referenz
+  (`_IPOD_TAG_SCAN_FIELDS`) auf die MHOD-Typen aus `generated_fields.hpp` ab:
+  Titel 1, Album 3, Artist 4, Composer 12, Album Artist 22, Sort Artist 23,
+  Sort Title 27, Sort Album 28, Sort Album Artist 29, Sort Composer 30,
+  Sort Show 31. `compilation_flag` hat keinen MHOD-Typ; es ist das Header-Byte
+  bei Offset 30.
+- **Textbereinigung** (`clean_tag_text`): Steuerzeichen entfernen, Weißraum
+  zusammenfassen, Ränder trimmen — dieselbe Regel wie `_clean_text`.
+- **Regeln** (`suggest_ipod_library_tag_fixes`): Textbereinigung für jedes
+  Profil; danach nur bei Nicht-Shuffle-Profilen Kompilations-Erkennung
+  (`Various Artists` + Flag), explizite Kompilations-Normalisierung,
+  Featured-Artist-Verschiebung aus dem Artist- ins Titel-Feld, Album-Artist-
+  Vereinheitlichung, eindeutige Album-Titel bei Kollisionen (`Album (Artist)`)
+  und Sort-Konsistenz (`The Beatles` → `Beatles, The`).
+- **Profil-Gates**: `supports_album_artist_reliably` (SQLite oder touch)
+  überspringt die Artist-zentrierten Regeln; `is_shuffle` überspringt alle
+  Strukturregeln und lässt nur die Textbereinigung laufen. Beide Gates
+  erzeugen die Warnungen der Referenz.
+- **Datenbank-Scan** (`read_tag_scan_tracks`): liest die zwölf Felder je Track in
+  Quellreihenfolge. Zwei MHODs desselben Typs gelten als mehrdeutig und bleiben
+  leer, statt zu raten — derselbe Vertrag wie in `desktop_library.cpp`.
+
+Abnahme: `ctest` → 55/55, davon `tag-normalization-rules` neu; der Test prüft
+Textbereinigung, Feld-Abbildung, Profile (Cover Flow, SQLite, Shuffle),
+Kompilations-Erkennung, Featured-Artists, Album-Artist-Vereinheitlichung,
+Album-Kollisionen, Sort-Konsistenz, Warnungen und den echten Datenbank-Scan
+inklusive Mehrdeutigkeits-Regel.
+
+Noch offen in diesem Bereich: die Anwendung der Vorschläge auf einen
+Datenbank-Entwurf (Commit-Schicht) und der Dialog selbst. Datei-Tags
+(ID3/MP4) bleiben ein separates, hier nicht begonnenes Thema.
+
+### 25. Playlist-Sync in der Oberfläche
+
+Die Erkennung, Planung und Commit-Schicht aus §21/§22 sind jetzt auch in der
+Sync-Seite verdrahtet. Unter der Bibliotheks-Sync-Zeile steht eine eigene
+Playlist-Sync-Zeile (`playlistSyncScope`, `playlistSyncReview`,
+`playlistSyncHint`).
+
+- **`refreshPlaylistSyncControls`** spiegelt die Bibliotheks-Zeile: der Knopf
+  ist nur bei geöffneter Gerätedatenbank nutzbar; der Hinweis nennt die Zahl der
+  konfigurierten Playlist-Ordner (Medientyp `playlists`).
+- **`showPlaylistSyncReview`** sammelt die Playlist-Ordner aus
+  `settings.json`, ruft `discover_sync_playlist_files`, liest die Gerätezeilen
+  mit `read_device_playlists` und baut den Plan mit
+  `build_sync_playlist_plan`. Die Zuordnung PC-Pfad → Geräte-Track-ID entsteht
+  über den Dateinamen: das Gerät speichert
+  `:iPod_Control:Music:F00:Name.mp3`, die Playlist nennt die PC-Datei. Ein
+  Name, der auf mehrere Geräte-Tracks passt, bleibt unzugeordnet statt zu raten.
+- **`showPlaylistSyncDialog`** zeigt Hinzufügen/Bearbeiten/Entfernen mit
+  Titel und Trackzahl; „Jetzt anwenden“ bestätigt.
+- **`applyPlaylistSync`** plant erneut (das Gerät kann sich seit der Vorschau
+  geändert haben), baut mit `build_sync_playlist_commit` den Datenbank-Entwurf
+  und schreibt ihn über `commit_removal` mit leerer Nutzdatei-Liste — der Pfad
+  für eine reine Playlist-Änderung. Ein Dataset 3 wird gespiegelt, wenn das
+  Gerät es trägt. Danach wird die Datenbank neu geladen.
+
+Abnahme: `ctest` → 55/55; der Port baut ohne Warnungen (`-Werror`). Der
+Playlist-Sync ist damit von der Erkennung bis zum Geräte-Schreiben geschlossen.
+
+Noch offen bleibt der Inhalt der Playlists selbst (der Commit schreibt Mitglieder,
+aber keine neuen Tracks — die kommen aus dem Bibliotheks-Sync). Der
+Fortschrittsdialog für große Playlists ist seit §32 gebaut.
+
+### 26. Backup: Wiederherstellen und Löschen
+
+§16 hat das Wiederherstellen und Löschen als bewusst offen geführt; beides ist
+jetzt portiert (`backup_store.cpp`).
+
+- **`restore_device_backup`** liest das Manifest, prüft jede Zeile gegen die vier
+  Snapshot-Dateien (`k_device_files`) und kopiert sie dann einzeln zurück. Jede
+  Datei wird neben ihr Ziel gestaged (`*.restore.tmp`) und atomar umbenannt: ein
+  abgebrochener Lauf lässt die ersetzte Gerätedatei unangetastet. Zeilen, die
+  nicht in der Liste der Gerätedateien stehen, werden ignoriert — ein Manifest
+  kann eine Wiederherstellung nie aus dem Gerätebaum herauslenken.
+- **`delete_device_backup`** entfernt das Snapshot-Verzeichnis rekursiv. Der
+  Bezeichner ist ein reiner Verzeichnisname; Schrägstriche und `..` werden
+  abgewiesen, damit kein Pfad aus `<backups>/<gerät>` ausbrechen kann. Beide
+  Funktionen teilen sich denselben Suchpfad (`find_snapshot`): genau eine
+  Verzeichnisebene unter einem Geräteordner, mit lesbarem `snapshot.json`.
+
+Abnahme: `ctest` → 55/55; `backup-store-tests` prüft Snapshot, Manifest, Liste,
+Wiederherstellung (Datei wird verändert, dann zurückgesetzt), Löschen und die
+Ablehnungen (unbekannte ID, Pfad-Ausbruch, doppeltes Löschen).
+
+### 27. Tags normalisieren: Commit-Schicht und Dialog
+
+§24 hat die Vorschlags-Schicht beschrieben und Commit plus Dialog als offen
+geführt; beides ist jetzt gebaut.
+
+- **`apply_ipod_tag_fixes`** (`tag_normalizer.cpp`) setzt einen
+  `TagFixSuggestion` in einen Datenbank-Entwurf um. Für jede geänderte Zeile
+  wird das MHIT-Record über den Quell-Offset gelesen, ein vorhandenes MHOD des
+  Feldtyps wird **an Ort und Stelle** ersetzt (die Reihenfolge bleibt), ein
+  fehlendes wird angehängt. Ein Feld, das zu leer bereinigt wurde, hinterlässt
+  kein MHOD. `compilation_flag` wird als Header-Byte bei Offset 30 gesetzt.
+  Alle Ersetzungen gehen als eine `rewrite_database_records`-Transaktion in den
+  Entwurf; Quelldatenbank und Datei bleiben unberührt.
+- **„Tags normalisieren…"** (`Window::showTagNormalization`) ist aktiviert,
+  sobald eine Gerätedatenbank offen ist. Es liest Profil (Familie/Generation aus
+  SysInfo, SQLite über `iTunes Library.itlp`, Shuffle über die Familie), scannt
+  die Tracks, füllt die Sidebar-Zählung (`setTagFixesAvailable`/`setTagFixCount`)
+  und zeigt den Review-Dialog mit jeder Änderung (`#Zeile Feld = Wert`) und den
+  Profil-Warnungen. „Jetzt anwenden" schreibt den Entwurf über `commit_removal`
+  (Sicherung inklusive) und lädt die Datenbank neu.
+
+Abnahme: `ctest` → 55/55; `tag-normalization-rules` prüft zusätzlich den
+Commit-Entwurf: eine unsaubere Zeile wird bereinigt, ein unverändertes Feld
+bleibt, und ein leerer Vorschlag schreibt nichts.
+
+### 28. „Nur Auswahl": die Auswahlquelle für den Playlist-Sync
+
+§25 hat den zweiten Eintrag des Scope-Menüs ohne Auswahlquelle gelassen; jetzt
+hat er eine.
+
+- **`showPlaylistSelectionDialog`** zeigt die gefundenen Playlist-Dateien als
+  Checkliste (Titel und Datei, der volle stabile Pfad als Tooltip), dazu
+  „Alle“/„Keine“/„Übernehmen“. Ohne gemerkte Antwort ist alles angehakt; nach
+  einer Antwort startet die Liste mit genau dieser Auswahl.
+- **`applyPlaylistSyncScope`** überträgt die Auswahl auf den Planer
+  (`restrictToSelection` + `selectedPlaylistSourceKeys`). Die Trennung von Flag
+  und Menge ist nötig, weil **eine leere Auswahl eine echte Antwort ist**:
+  `plan.empty()` und damit „nichts zu tun“ statt „alles“. Der Dialog meldet das
+  vorher als „Keine Playlist ausgewählt.“
+- Der Scope-Wechsel zurück auf „Alle Playlists“ löscht die gemerkte Auswahl,
+  damit kein alter enger Satz weiterwirkt; der Hinweis unter der Zeile nennt die
+  Zahl der gewählten Playlists, solange die Auswahl gilt.
+- Die Vorschau (`showPlaylistSyncReview`) fragt die Checkliste **vor** dem
+  Planen, die Anwendung (`applyPlaylistSync`) plant mit derselben gespeicherten
+  Auswahl erneut.
+
+Wie die Referenz (`sync_playlist_planner.py:95-126`) beschränkt sich die
+Auswahl auf **Hinzufügen und Bearbeiten**. Die Entfernen-Liste hängt weiter an
+`discovery.source_playlist_ids`, also an allen gefundenen Dateien: eine nicht
+ausgewählte Playlist, deren Datei noch existiert, wird nicht entfernt.
+
+Abnahme: `ctest` → 55/55; `sync-playlist-files-tests` prüft zusätzlich, dass
+eine leere Auswahl nichts plant und nichts entfernt — die Zusicherung, die den
+Flag rechtfertigt.
+
+### 29. Speicher-Aufschlüsselung und Feld-Inspektion
+
+§16 hat zwei Einträge offen geführt, die in der Referenz **eine** Funktion sind:
+die Chunk-Aufteilung des Speicherberichts und die „Inspect…“-Knöpfe in dessen
+Zeilen. Beides ist jetzt portiert (`desktop/storage_breakdown.*`), gelesen aus
+`application/database_storage.py`.
+
+- **`build_classic_storage_tree`** läuft die Chunk-Kette der logischen Datenbank
+  ab (`mhbd` → `mhsd` → `mhlt`/`mhla` → `mhit` → `mhod`) und summiert je
+  Container Kopfbytes, Nutzlast und Anzahl. Die Knoten tragen die Kennungen der
+  Referenz (`classic_database`, `chunk_header`, `mhod_group`, `mhod`, `unknown`,
+  `error`) und ihre Beschriftungen aus `identifier_readable_map` /
+  `mhod_type_map` — englisch in beiden Sprachen, wie im Original.
+- **Gruppierung wie im Original**: Geschwister werden über ihre *Beschriftung*
+  zusammengefasst, nicht über ihre Identität. Alle Tracks einer Liste landen
+  deshalb in einem Knoten „Track Item“ mit Zähler, nicht in tausend Knoten. Das
+  ist der Grund, warum der Baum bei einer vollen Bibliothek brauchbar bleibt.
+- **Zwei bewusste Abweichungen**: Die Rekursion ist bei Tiefe 64 gedeckelt, damit
+  eine kaputte Datei den Stack nicht sprengt, und eine zu kleine oder unlesbare
+  Datei liefert einen `error`-Knoten statt einer Ausnahme.
+- **`read_storage_field_values`** listet alle Werte eines kürzbaren Feldes
+  (Typen 7, 8, 10, 13, 14, 18, 20, 21, 24, 25) mit ihren Nutzbytes. UTF-16LE
+  wird ohne Ausrichtungsannahme dekodiert; ein abschließendes NUL fällt weg.
+- **Dialog**: Der Speicherbericht hat eine fünfte Spalte „Aktion“. Unter der
+  Zeile „iTunesDB“ hängen die Aufschlüsselungszeilen; kürzbare MHOD-Zeilen tragen
+  dort „Inspizieren…“, das die Werte zeigt. Seit §31
+  kann derselbe Dialog sie auch kürzen.
+
+Abnahme: `ctest` → 56/56, neu `storage-byte-breakdown`; der Test baut eine
+Mini-iTunesDB (ein Dataset, eine Trackliste, zwei Tracks mit Titel und Kommentar)
+und prüft Beschriftungen, die kürzbaren Typen, die Knotensummen samt
+`Unattributed bytes`, die gelesenen Feldwerte und die beiden Fehlerknoten.
+
+### 30. Podcast-Gruppenbaum und „Neueste Podcasts“
+
+§16 hat einen Gruppenbaum für Podcastreihen und eine aboübergreifende
+„Neueste Podcasts“-Liste als offen geführt. Beides ist jetzt ein Modell:
+`desktop/podcast_tree_model.*`, gelesen aus `gui/widgets/podcastTree.py`
+(`set_rows`, `_populate_group`) und `podsyncHeader.py:201-202`.
+
+- **`PodcastPresentation::shows`** ist der Gruppenbaum: eine Zeile je Abo, die
+  Folgen entstehen **erst beim Aufklappen** (`canFetchMore`/`fetchMore`, wie
+  `_populate_group`). Eine Bibliothek mit tausend Folgen kostet deshalb nichts,
+  solange sie zugeklappt ist.
+- **`PodcastPresentation::latest`** ist die zweite Liste: alle Folgen aller Abos,
+  nach Datum absteigend, mit stabilem Sortieren — die Reihenfolge der Referenz
+  (`sort(1, DescendingOrder)`). Beide Ansichten teilen sich ein Modell, weil sie
+  dieselben Zeilen nur anders gruppieren.
+- **Jede Zeile nennt ihren Katalogplatz** (`PodcastTreeModel::Location`:
+  `feed`/`episode`) im internen Zeiger des Modellindex. Der Fenstercode braucht
+  deshalb keinen zweiten Datensatz: er liest die Position und setzt die beiden
+  Tabellen des Docks. Ein Index beschreibt damit einen **Ort**, keine Referenz.
+- **Die Seite zeigt den Baum, das Dock behält die Tabellen.** Alle bestehenden
+  Aktionen (laden, senden, entfernen, Ablage anwenden) arbeiten weiter auf den
+  Dock-Tabellen; ein Klick im Baum spiegelt dorthin. Die Folgezeile wird dabei
+  über den Filter zurückgerechnet, weil das Dock nur das gewählte Abo listet.
+- **Erhaltung wie im Original**: ein Refresh baut das Modell neu, merkt sich aber
+  vorher die aufgeklappten Abos und klappt sie wieder auf (`PodcastTree.set_rows`
+  tut dasselbe). „Podcastreihen“, „Neueste Podcasts“ und „Nur ungespielte Folgen“
+  schalten das Modell mit; die Sprache erreicht Kopfzeile und Statusspalte.
+
+Nicht portiert bleibt die **Widget**form der Beschreibungszeile
+(`_DescriptionView`, `podcastTree.py:15-58`): die Referenz setzt dort ein eigenes
+Textfeld in die Zeile. Der Port zeigt die Inhaltsangabe als **eine gespannte
+Zeile** im Baum (§37).
+
+Abnahme: `ctest` → 57/57, neu `podcast-show-tree`; der Fenstertest öffnet ein
+Abo und prüft, dass die Seite genau eine Abo-Zeile zeigt und ihre drei Folgen
+erst nach dem Aufklappen erscheinen.
+
+### 31. Speicherfelder kürzen
+
+§29 hat die Feld-Inspektion bewusst nur lesend gebaut und das Kürzen der
+Referenz als offen ausgewiesen. Jetzt ist es portiert:
+`desktop/storage_trim.*`, gelesen aus `database_storage.py:247-299`
+(`truncate_track_mhod_values`, `_truncate_text_to_bytes`) über
+`jobs.py:2856-2930` (`DatabaseStorageTrimWorker`).
+
+- **`truncate_utf16_to_bytes`** behält die längste Folge ganzer Zeichen, deren
+  UTF-16LE-Nutzlast in die Grenze passt. Die Referenz schneidet Bytes und geht
+  zurück, bis das Präfix dekodiert; in UTF-16 ist das dasselbe wie „ein hohes
+  Surrogat ohne Partner fällt weg". Ein Grenzwert von 0 leert das Feld.
+- **`plan_storage_trim`** läuft über den Katalog und sammelt je Track den einen
+  Wert des Feldes, dazu die Tracks, bei denen nur noch die `lyrics_flag` steht
+  (MHOD 10): die Referenz räumt diese Flagge ohne Text mit auf. Byte-Bilanzen
+  kommen aus dem echten Schreiber (`write_mhod_text`), nicht aus einer Annahme
+  über den Kopf.
+- **`apply_storage_trim`** ersetzt das MHOD an Ort und Stelle, entfernt es bei
+  leerem Text, setzt bei Typ 10 die Flagge auf 0 und schreibt alles als **einen**
+  `rewrite_database_records`-Entwurf. Die Quelle bleibt unberührt.
+- **Dialog**: unter den Werten steht jetzt eine Byte-Grenze (0 = „Feld
+  entfernen") mit einer Vorschau „N Wert(e) betroffen: X → Y" und dem Knopf
+  „Kürzen…". Nach der Rückfrage schreibt `applyStorageTrim` den Entwurf über
+  `commit_removal` (Sicherung inklusive) und lädt die Datenbank neu.
+
+Ein bewusster Unterschied zur Referenz: sie kürzt über die `TrackInfo`-Felder
+im Speicher, der Port über den Katalog und nennt das Record selbst. Dadurch
+braucht der Plan keinen zweiten Datenbestand, und der Test kann den geschriebenen
+Entwurf wieder einlesen.
+
+Abnahme: `ctest` → 58/58, neu `storage-field-trim`; der Test prüft die
+Byte-Grenze samt Surrogatpaar, einen Plan über lange, kurze und verwaiste
+Lyrics, die Fortsetzung der `lyrics_flag`, dass eine andere Feldart derselben
+Regel folgt, dass ein Titel gar nicht kürzbar ist und dass eine Quelle ohne
+Änderung nichts schreibt.
+
+### 32. Fortschritt beim Playlist-Scan
+
+§25 hat einen eigenen Fortschrittsdialog für große Playlists als offen geführt.
+
+- **`discover_sync_playlist_files`** kennt jetzt einen Fortschrittssenken-Parameter
+  (`SyncPlaylistProgress`): „scan" meldet jede gelesene Datei, „entries" jede
+  aufgelöste Referenz — dieselben zwei Schritte, die
+  `planning_stages.py:159-205` an sein Panel meldet.
+- **Der Gesamtwert ist echt.** Dafür werden die Dateien erst geparst und dann
+  aufgelöst, statt beides in einem Durchlauf zu tun: die Zahl der Einträge steht
+  fest, bevor der erste Pfad geprüft wird. Ohne diesen Schritt wäre der
+  Fortschritt eine Schätzung pro Datei.
+- **`Window::scanPlaylists`** legt den `QProgressDialog` darüber, mit
+  „Abbrechen" auf einem `std::stop_source` — die Erkennung hält an und markiert
+  das Ergebnis als `incomplete`. Die Vorschau sagt das dann in der Statuszeile.
+  Die `QProgressDialog::setMinimumDuration(400)` sorgt dafür, dass kleine
+  Bibliotheken und Tests gar keinen Dialog sehen.
+- **Ein Wächter gegen Doppelstart**: der Dialog pumpt die Ereignisschleife, also
+  kann ein zweiter Klick auf „Playlist-Vorschau…" während des Scans eintreffen.
+  `playlist_scan_active_` weist ihn ab, statt einen zweiten Scan zu starten.
+
+Abnahme: `ctest` → 58/58; `sync-playlist-files-tests` prüft zusätzlich, dass
+jede Datei und jeder Eintrag genau einmal gemeldet wird, dass die Summe der
+Einträge vor dem Auflösen feststeht und dass ein abgebrochener Scan als
+`incomplete` ohne geparste Playlist zurückkommt.
+
+### 33. Track-Editor: der Datenkern
+
+Der **Track-Editor** ist das nächste Paket: die Referenz schreibt dort
+Datenbankfelder **und** Datei-Tags (`gui/widgets/trackEditorDialog.py`, 3018
+Zeilen; `application/jobs.py:1656-1760`). Ein Paket dieser Größe beginnt mit
+seinem Datenkern, und der steht jetzt: `desktop/track_editor.*`.
+
+- **`track_field_specs`** bildet `build_track_field_specs` nach: erst die 28
+  Zeichenkettenfelder (`_STRING_FIELDS`) mit ihrer MHOD-Nummer, Gruppe und
+  Langtext-Markierung, dann die Kopfzeilenfelder, die der Track **wirklich**
+  trägt. Ein Name, der beides ist (`filetype`), behält seinen
+  Zeichenketten-Eintrag — genau wie die `seen`-Sperre der Referenz.
+- **Bearbeitbarkeit** folgt `_SAFE_EDITABLE_FIELDS`: alles, was dort nicht
+  steht, wird angezeigt und nicht geschrieben. `Location` und `filetype` sind
+  damit lesbar, aber gesperrt; Kennungen, Größen und technische Felder ebenso.
+  Ein roher Bytebereich (`ByteRange`) ist `literal` und nie editierbar.
+- **`humanize`** ersetzt `_humanize_key`: die Tabelle `_LABEL_OVERRIDES` zuerst
+  (§37), dann Unterstriche zu Leerzeichen, jedes Wort groß und die Kürzel
+  `id`/`db`/`eq`/`bpm` in Versalien.
+- **`read_track_fields`** liefert je Feld den Wert: Zeichenketten aus dem MHOD,
+  Zahlen und Flaggen aus dem Record-Kopf, gerendert wie im Editor.
+- **`apply_track_fields`** schreibt **einen** Entwurf. Ein Zeichenkettenfeld
+  ersetzt sein MHOD, leerer Text entfernt es; ein Kopffeld geht durch den Setter,
+  dessen Art den Namen akzeptiert (die Setter prüfen gegen das Schema, also
+  gewinnt der erste, der nicht wirft). Unbekannte Felder, gesperrte Felder und
+  Werte, die das Feld nicht annimmt, kommen als Warnung zurück statt zu werfen.
+  Die Quelldatenbank bleibt unberührt.
+
+Abnahme: `ctest` → 59/59, neu `track-editor-fields`; der Test prüft die
+Feldreihenfolge und Gruppen, die humanisierten Beschriftungen samt Kürzel, die
+gelesenen Werte, einen Entwurf mit zwei Änderungen, die Kopffelder für Jahr,
+Flagge und ein vorzeichenbehaftetes Feld, das Entfernen eines geleerten MHOD und
+die drei Ablehnungen (unbekannt, gesperrt, unverändert).
+
+**Nicht portiert und bewusst:** der Dialog selbst und der Datei-Tag-Schreiber
+(ID3/MP4 über mutagen). Beides ist der nächste Schritt dieses Pakets und hängt an
+diesem Kern.
+
+### 34. Track-Editor: der Dialog
+
+Der Dialog aus §33 steht jetzt und hängt vollständig am dortigen Datenkern.
+
+- **„Titel bearbeiten…"** (`editTrackInfo`) sitzt im Gerätemenü neben „Titel vom
+  iPod entfernen…" und folgt derselben Freigabe: nur bei offener
+  Gerätedatenbank **und** gewählter Zeile. Ein PC-Index bietet ihn nie an.
+- **Die Zeile wird über die Track-ID gefunden** (`find_track_row`), nicht durch
+  Rückrechnen eines Proxy-Index. Damit ist es gleichgültig, ob der Nutzer den
+  Titel über den Baum, die Suche oder eine Playlist geöffnet hat.
+- **Der Dialog** zeigt je Feld eine Zeile: gesperrte Felder als grauen Text,
+  Flaggen als Schalter, alles andere als Eingabefeld (Langtextfelder breiter).
+  Gruppen sind fett überschrieben, ein Filterfeld blendet nach Schlüssel aus.
+- **Beim Übernehmen** wandern nur die Felder in den Entwurf, deren Wert sich
+  wirklich geändert hat. Warnungen des Kerns (unbekannt, gesperrt, unpassender
+  Wert) erscheinen als Hinweis; geschrieben wird über `commit_removal`, danach
+  wird die Datenbank neu geladen.
+
+Bewusst offen bleibt der **Datei-Tag-Schreiber** (ID3/MP4). Die Referenz nutzt
+dafür mutagen und schreibt beim Speichern zusätzlich die Medien-Datei
+(`application/jobs.py:1656-1760`); der Port ändert bisher nur die Datenbank. Das
+ist der letzte Teil dieses Pakets.
+
+Abnahme: `ctest` → 59/59; der Fenstertest prüft, dass der Eintrag ohne Gerät und
+ohne Auswahl gesperrt ist und mit gewählter Gerätezeile freigegeben wird.
+
+### 35. Datei-Tags: der ID3v2-Schreiber
+
+Der letzte Baustein des Pakets ist der Schreiber, den die Referenz über mutagen
+nutzt (`application/jobs.py:1656-1760`). Portiert ist die **ID3v2-Seite** für
+MP3/WAV/AIFF: `desktop/file_tags.*`.
+
+- **`FileTagSet`** sind die zehn Werte, die die Referenz in die Datei kopiert:
+  Titel, Interpret, Album, Album-Interpret, Genre, Komponist, Kommentar, Jahr,
+  Track-Nummer/Anzahl, Disc-Nummer/Anzahl. `file_tags_from_fields` füllt sie aus
+  den Werten des Editors — dieselben, die auch die Datenbank bekommt.
+- **`write_id3v2_tag`** schreibt **ID3v2.3**: ein vorhandener Kopf wird ersetzt,
+  die Frame-Größen sind dort einfache 32-Bit-Werte und das Jahr steht in `TYER`
+  statt `TDRC`. Text geht als UTF-16 mit Byte-Order-Mark (Encoding-Byte 1) raus —
+  das liest jeder iPod-Ära-Player; die Referenz lässt mutagen UTF-8 schreiben.
+- **Fremde Frames bleiben.** Der Schreiber besitzt elf IDs (`TIT2`, `TPE1`,
+  `TALB`, `TPE2`, `TCON`, `TCOM`, `TYER`, `TDRC`, `TRCK`, `TPOS`, `COMM`); alles
+  andere wird übernommen, mitgezählt (`frames_kept`) und in der Reihenfolge
+  belassen. Ein zweiter Lauf ersetzt die eigenen Frames, statt sie zu stapeln.
+- **Die Audiodaten werden nie berührt:** hinter dem alten Tag wird byteweise
+  kopiert, ein Polster von 1024 Bytes hält den nächsten Schreibvorgang klein.
+- **Ein Tag, den der Port nicht lesen kann** (ID3v2.2 mit seinen
+  Sechs-Byte-Köpfen, oder ein unsynchronisierter/extended Kopf), bleibt
+  **unangetastet**: lieber nichts tun als Frames verlieren, die man nicht kennt.
+- **`read_id3v2_text_frames`** liest die geschriebenen Frames zurück; der Test
+  prüft damit jeden Wert und nicht nur die Byte-Zahl.
+
+Abnahme: `ctest` → 60/60, neu `file-tag-writer`; der Test prüft den Tag-Satz
+eines Titels, die zehn Frames, den ID3-Kopf, die unversehrten Audiodaten, den
+erhaltenen Fremd-Frame, den zweiten Lauf ohne Doppel-Frames, die Null-Wirkung
+eines leeren Satzes und das unangetastete ID3v2.2-Tag.
+
+**Zur Verdrahtung:** §36 hat sie nachgeholt. Der Grund, sie zunächst nicht zu
+machen, war die **Dateigröße**: ein Tag im Datei-Kopf ändert sie, während das
+Feld `size` im MHIT den alten Wert behält — die Integritätsprüfung des Ports
+(`device-integrity`) hätte genau das als Abweichung gemeldet. Beides gehört
+deshalb in einen Schritt, und so ist es jetzt gebaut.
+
+### 36. Datei-Tags verdrahtet: Datei und `size` in einem Schritt
+
+Der Track-Editor schreibt jetzt beides.
+
+- **`TrackEditOptions::media_size`**: der Entwurf schreibt neben den Feldern auch
+  das MHIT-Feld `size`. Es ist in `_SAFE_EDITABLE_FIELDS` bewusst nicht
+  enthalten — es ist keine Nutzereingabe, sondern die Folge einer Dateiänderung.
+  Deshalb kommt es über die Option und nicht über das Änderungs-Map.
+- **Reihenfolge: erst die Datei, dann die Datenbank.** Der Dialog schreibt das
+  neue Tag atomar (`*.tags.tmp` + `rename`), und **nur wenn das gelungen ist**
+  bekommt der Entwurf die neue Größe. Scheitert der Dateischreibvorgang, bleibt
+  die Datenbank unangetastet — es entsteht kein halber Zustand, den die
+  Integritätsprüfung später als Fehler melden müsste.
+- **Die Datenbank bleibt die Quelle der Wahrheit.** Fehlt die Musikdatei, ist sie
+  kein MP3 oder lässt sie sich nicht schreiben, erscheint das als Hinweis in der
+  Statuszeile und die Felder werden trotzdem geschrieben.
+- **MP3 und MP4.** ID3v2.3 für MP3, ilst-Atome für MP4/M4A/M4V/MOV; andere
+  Formate bekommen nur die Datenbank (§37).
+
+Abnahme: `ctest` → 60/60; `track-editor-fields` prüft zusätzlich, dass eine
+Größenangabe im Entwurf landet, dass sie **allein** schon einen Entwurf
+rechtfertigt und dass sie nicht als Feldänderung gezählt wird.
+
+### 37. Die drei letzten Punkte: MP4-Tags, Beschriftungen, Beschreibungszeile
+
+- **MP4-Schreiber** (`file_tags.cpp`, `write_mp4_tags`): Die Referenz schreibt für
+  MP4/M4A die ilst-Atome über mutagen (`jobs.py:1749-1800`). Der Port macht das
+  selbst: `moov/udta/meta/ilst` werden gesucht, die zehn eigenen Atome
+  (`©nam`, `©ART`, `©alb`, `aART`, `©gen`, `©wrt`, `©day`, `trkn`, `disk`,
+  `©cmt`) ersetzt, fremde Atome übernommen. Fehlt die Kette `udta`/`meta`/`ilst`,
+  wird sie mit einem passenden `hdlr` angelegt; die Größen aller Container werden
+  von innen nach außen neu gerechnet. `trkn`/`disk` sind binär (Nummer/Anzahl),
+  Text ist UTF-8 im `data`-Atom. Was der Port nicht versteht — kein `moov`, ein
+  64-Bit-Atom —, bleibt unangetastet und wird benannt.
+- **`_LABEL_OVERRIDES`** (`track_editor.cpp`): die 26 Sonderbeschriftungen der
+  Referenz, verbatim, vor der Worthülle. Ein Eintrag ist dort deutsch
+  („Zusätzlicher Gerätezähler") und bleibt es.
+- **Beschreibungszeile im Podcast-Baum** (`podcast_tree_model.*`): Eine Folge mit
+  Inhaltsangabe bietet ein Kind an, das erst beim Aufklappen entsteht
+  (`podcastTree.py:149-167`) und die **eine** gespannte Zeile füllt
+  (`setFirstColumnSpanned`). Der Text kommt aus `podcast_plain_description`:
+  Tags weg, Entitäten zurück, Leerraum zusammengezogen. Die Zeile ist
+  **nicht selektierbar** — sie zeigt etwas an, sie ist kein Ziel für Aktionen.
+- **Der Editor kennt jetzt beide Wege**: `.mp3` → ID3v2.3, `.m4a`/`.m4v`/`.mp4`/
+  `.mov` → ilst. Alles andere bekommt die Datenbank ohne Dateischreiben, und die
+  Statuszeile sagt es.
+
+Abnahme: `ctest` → 60/60; `file-tag-writer` prüft zusätzlich den MP4-Rundlauf
+(zehn Atome, `trkn`/`disk` als „3/12" und „1/2"), den erhaltenen Fremdatom, den
+zweiten Lauf ohne Doppel-Atome, die Ablehnung einer Datei ohne `moov` und die
+unversehrten Medienbytes; `podcast-show-tree` prüft die Beschreibungszeile samt
+Klartext, Elternteil, Position und Sperre; `track-editor-fields` prüft eine
+Beschriftungs-Ausnahme („File Format").
+
+### 38. HASH72-Geräte werden beschreibbar
+
+Der Schreibweg hat HASH72-Geräte (Nano 5G/6G/7G, Classic 6G) mit der Begründung
+abgewiesen, dafür brauche es „die Host-USB-Geräte-Identität". **Das war falsch.**
+Die Referenz holt das Signaturmaterial aus einer **Datei auf dem Gerät**:
+
+| Quelle | Inhalt |
+|---|---|
+| `iPod_Control/Device/HashInfo` | „HASHv0", dann UUID (20), Zufallsteil (12), IV (16), optionaler Rest (`device/info.py:1356-1374`) |
+| vorhandene Signatur | Rückfall, wenn die Datei fehlt: Zufallsteil und IV stecken in der Signatur und lassen sich mit `extract_hash72_info` zurückrechnen (`device/info.py:1376-1390`) |
+
+- **`DeviceInfo`** trägt jetzt `hash72_uuid`, `hash72_random`, `hash72_iv` und
+  `has_hash72_info`. `inspect_device` liest die Datei; fehlt sie und ist die
+  Datenbank unverschlüsselt, versucht es den Rückfall — einmalig, nur für
+  HASH72-Geräte ohne Material, und ein Fehlschlag bleibt ein „kein Material"
+  statt einer Ausnahme.
+- **`sign_for_device`** ersetzt drei kopierte HASH58-Blöcke: HASH58 wie bisher,
+  HASH72 mit `sign_hash72` + `verify_hash72`. Signiert wird **nach** der
+  iTunesCDB-Komprimierung, denn die Signatur deckt die Bytes auf der Platte.
+- **`refuse_unsigned`** ersetzt drei kopierte Ablehnungen und nennt jetzt den
+  echten Grund: HASHAB ist nicht portiert, HASH72 ohne Material wird abgewiesen.
+
+Abnahme: `ctest` → 60/60; `device-write-tests` prüft jetzt: eine HASH72-Datei
+ohne `HashInfo` wird **abgewiesen**, mit `HashInfo` wird sie **signiert und
+verifiziert**, dasselbe für eine **komprimierte** `iTunesCDB` (der echte
+Nano-Fall), und nach dem Löschen der `HashInfo` wird das Material aus der
+eigenen Signatur zurückgewonnen und ein weiterer Commit signiert.
+
+**Offen bleibt HASHAB** (Shuffle): `itunesdb_writer/hashab.py` ist nicht
+portiert — es fehlt die Krypto selbst, nicht die Identität.
+
+### 39. „Dateien zur Mediathek hinzufügen…" — und warum HASHAB nicht dazukam
+
+**HASHAB ist keine Portierungsaufgabe, sondern eine Beschaffungsfrage.** Die
+Referenz rechnet nicht: sie lädt `itunesdb_writer/wasm/calcHashAB.wasm` über
+wasmtime und ruft `compute_hashab(sha1, uuid)` auf. Das Modul stammt aus
+`dstaley/hashab` (The Unlicense) und ist ein **White-Box-AES**: vier Phasen,
+190-Byte-Schlüsselmaterial, 57-Byte-Signatur an `0xAB`. Im Baum liegt nur das
+Binärmodul und **ein** Prüfvektor. Eine Portierung bräuchte entweder die
+Upstream-Quellen (Lizenz erlaubt es, Vendor-Entscheidung nötig) oder eine
+WASM-Laufzeit als Abhängigkeit. Beides ist eine Entscheidung, keine Fleißarbeit —
+deshalb steht es hier und nicht im Code.
+
+**Gebaut ist stattdessen der Datei-Import**, der letzte graue Eintrag im
+Dateimenü:
+
+- **`import_media_files`** (`host_index_writer.*`) schreibt ausdrücklich gewählte
+  Dateien in den PC-Index. Jede Datei tritt der Sammlung **ihres eigenen Ordners**
+  bei — demselben Schlüssel, den ein Ordner-Import dieses Ordners erzeugt. Damit
+  gilt: ein späterer Ordner-Import erweitert dieselbe Sammlung, statt eine zweite
+  anzulegen, und ein Datei-Import **verkürzt nie** eine bestehende Sammlung
+  (die Pfadliste wird zusammengeführt, nicht ersetzt).
+- **Mehrere Ordner in einer Auswahl** landen in mehreren Sammlungen; geöffnet
+  wird die erste, die Statuszeile nennt die Gesamtzahl. Das ist die ehrliche
+  Variante: eine Sammlung ist pro Ordner definiert, und das zu verwischen hätte
+  den Index mehrdeutig gemacht.
+- **„Dateien zur Mediathek hinzufügen…"** (`addLibraryFiles`) ist freigeschaltet:
+  Dateidialog mit Medienfilter, dann derselbe Worker wie der Ordner-Import
+  (`importSources`: leere Dateiliste = Ordner scannen, sonst Dateien hinzufügen).
+  Während eines Laufs sind beide Einträge gesperrt.
+
+Abnahme: `ctest` → 60/60; `host-import-tests` prüft, dass eine Datei in der
+Sammlung ihres Ordners landet (gleicher Schlüssel wie der Ordner-Import), dass
+eine zweite Auswahl diese Sammlung **erweitert** statt ersetzt, dass eine Datei
+aus einem anderen Ordner ihre eigene Sammlung bekommt, und dass eine Auswahl
+ohne Mediendatei abgelehnt wird; der Fenstertest prüft, dass der Eintrag
+freigeschaltet ist.
+
+
+## 40. Lokale Mediathek sichern / übernehmen (`library_backup.*`)
+
+„Lokale Mediathek sichern / übernehmen…" (`podsyncHeader.py:46`) war der letzte
+gesperrte Eintrag im Datei-Menü. Die Referenz (`application/library_backup.py`)
+packt ihre Metadatendateien in ein ZIP mit `manifest.json`, kopiert die
+SQLite-Dateien über die Backup-API und **merkt** eine Wiederherstellung nur vor;
+angewandt wird sie beim nächsten Start, bevor irgendein Store seine Datenbank
+öffnet. Genau dieses Vormerken ist der Kern: die Stores des laufenden Fensters
+halten ihre Verbindungen offen, ein Ersetzen im Betrieb wäre das Rezept für eine
+korrupte Datenbank.
+
+Der Port übernimmt das Verhalten, nicht das Format: statt ZIP ein Verzeichnis pro
+Sicherung unter `<Einstellungen>/backups/library/<Zeitstempel>/` mit
+`manifest.json` — dieselbe Konvention wie die Geräte-Backups (`backup_store.*`),
+damit es im Port nur *eine* Sicherungsform gibt.
+
+- **`library_metadata_files`** nennt fünf Dateien: `settings.json` und
+  `sync-policies.sqlite3` im Einstellungsordner, `media-index.sqlite3`,
+  `playlists.sqlite3` und `playback.sqlite3` im Mediathekordner. Fehlende Dateien
+  werden übersprungen — ein Store, den es noch nicht gibt, ist keine Lücke.
+- **SQLite-Kopien über `VACUUM INTO`**, nicht als Byte-Kopie: mit einem
+  Write-Ahead-Log ist eine Byte-Kopie nicht konsistent, `VACUUM INTO` ist es. Der
+  Test liest die Kopie und findet die Zeile darin.
+- **Eine halbe Sicherung wird wieder gelöscht**, statt als Kandidat stehen zu
+  bleiben. Zwei Sicherungen in derselben Sekunde bekommen `-2`, `-3`, … — sonst
+  würde die zweite das Manifest der ersten überschreiben und die Dateien mischen.
+- **`schedule_library_restore`** schreibt `.pending-restore.json`. Die Kennung muss
+  ein Verzeichnisname sein (keine Trenner, kein `..`), sonst wird sie abgelehnt.
+- **`apply_pending_library_restore`** läuft in `main.cpp` *vor* dem Fenster: jede
+  Datei wird neben ihr Ziel gestaged und per `rename` ersetzt, veraltete
+  `-wal`/`-shm`-Dateien fallen weg, erst danach verschwindet die Markierung. Ein
+  Manifest kann nur Namen aus `library_metadata_files` schreiben und nichts
+  darüber hinaus. Nach einer Wiederherstellung wird `settings.load()` wiederholt,
+  damit eine zurückgeholte `settings.json` auch gilt.
+- **Dialog** (`libraryMaintenance`): Liste der Sicherungen, „Sicherung anlegen",
+  „Übernehmen" (nur vormerken, mit Hinweis auf den nächsten Start), „Ordner
+  öffnen". „Übernehmen" ist gesperrt, solange eine Wiederherstellung aussteht.
+
+Abnahme: `ctest` → 61/61; `library-backup-tests` prüft Sicherung (nur vorhandene
+Dateien, lesbare SQLite-Kopie, Manifest), Listung bei zwei Sicherungen in
+derselben Sekunde, Ablehnung von Pfad-Kennungen und unbekannten Kennungen, und
+dass `apply_pending_library_restore` eine zwischenzeitlich zerstörte Datenbank
+zurückholt, die Markierung entfernt und beim zweiten Start nichts mehr tut. Der
+Fenstertest prüft, dass der Menüeintrag ohne geöffnetes Gerät freigeschaltet ist.
+
+## 41. Intelligente Playlists authorieren (`smart_rules.*`, `playlist_rules_dialog.*`)
+
+„Intelligente Playlist…" (`podsyncHeader.py:40`) und „Regeln bearbeiten…" (`:52`)
+waren die letzten beiden gesperrten Einträge. Die Referenz hat dafür den
+größten Dialog der Anwendung (`gui/widgets/playlistEditor.py`, 2148 Zeilen:
+`SmartRuleRow`, `SmartRuleGroup`, `SmartPlaylistEditor`), gespeist aus den
+Tabellen in `itunesdb_shared/mhod_defs.py:422-750`. Der Port teilt das wie
+§33/§34 in eine **Datenseite** und einen **Dialog**.
+
+### Datenseite (`smart_rules.hpp`)
+
+- **`smart_fields()`** ist die Auswahlliste des Editors in der Reihenfolge von
+  `_FIELD_OPTION_IDS` (50 Felder, mit den deutschen Labels aus
+  `_FIELD_LABEL_OVERRIDES`), und trägt pro Feld Typ
+  (`SPL_FIELD_TYPE_MAP`), `authorable` (`SPL_AUTHORABLE_FIELD_IDS`) und
+  `choice` (`SPL_CHOICE_FIELD_IDS`). Podcast, TV-Show und Staffel sind
+  auswertbar, aber **nicht** authorierbar; Video-/Albumwertung, iCloud-Status und
+  die „Favorite/Suggest Less"-Felder ebenso — sie erscheinen ausgegraut, statt
+  Playlists zu erzeugen, deren Mitgliedschaft der Port nicht berechnen kann.
+- **`smart_actions(field)`** entscheidet in der Reihenfolge der Referenz: erst
+  0x85 (Ort), dann Auswahlfelder, dann der Feldtyp. Ein unbekanntes Feld bekommt
+  die Integer-Liste (`case _`) — genau das Verhalten von
+  `_actions_for_field`.
+- **Wertumrechnung** wie `playlistEditor.py:246-302`: Wertung als Sterne
+  (Schritte von 20, Obergrenze `+9`), Größe in MB, `from_date` als negative Zahl,
+  `from_value / from_units` als zweite Darstellung des relativen Datums,
+  Mac-Zeitstempel ↔ Unix.
+- **`SmartRule` / `SmartRuleGroup`** halten das JSON-Payload
+  (`field_id`, `action_id`, `string_value`, `from_value`…`to_date`) und **jede
+  Schlüsselgruppe, die der Port nicht interpretiert** (`unk052`…`unk068`, bei
+  Gruppen `group_marker`/`header_bytes`), verbatim — ein Speichern verliert also
+  keine Geräte-Evidenz. Abgeleitete Anzeigeschlüssel (`field`, `action`,
+  `field_type`, `units_name`, `*_stars`) werden beim Einlesen verworfen und nicht
+  wieder geschrieben.
+- **Verschachtelung**: eine Gruppe steht als `{"group": {…}, "field_id": 0,
+  "action_id": 1, …}` in der Liste. Der Port behält die **Dokumentreihenfolge**
+  (Kindliste statt zwei getrennter Vektoren) und legt die Identitätsfelder in den
+  Wrapper, wo `rules_from_parsed` sie liest. Tiefe ist auf 32 begrenzt.
+- **`smart_playlist_dependencies` / `smart_playlist_cycle`**: die Referenz
+  verweigert Regelwerke mit Zirkelbezug (`local_playlists.py:186-205`); der Port
+  erkennt ihn, bevor er speichert. Eine fehlende Playlist ist *kein* Zirkel.
+- **`smart_playlist_preset`** sind die drei Vorlagen aus
+  `local_playlists.py:220-232` (Meistgehörte Titel, Zuletzt geladene Podcasts,
+  Längste Titel — die Namen bleiben wie in der Referenz deutsch).
+- **`smart_rule_text` / `smart_rules_summary`** sind `format_smart_rule` /
+  `format_smart_rules_summary`; sie speisen die Zusammenfassung im Dialog.
+
+### Dialog (`playlist_rules_dialog.hpp`)
+
+- **`SmartRuleRowWidget`** = Feld, Aktion und die Wert-Widgets des Feldtyps
+  (Textfeld, Auswahl, Zahl, „bis"-Bereich, Datum, relativer Zeitraum, Ja/Nein
+  ohne Wert). Ein Feldwechsel baut die Wertzone neu und **setzt die Wertzellen
+  zurück** wie `get_rule_data` (`same_rule_kind`); ein unbekannter `action_id`
+  bleibt als Eintrag erhalten, statt still zu verschwinden.
+- **`SmartRuleGroupWidget`** ist der rekursive UND/ODER-Block mit „Regel
+  hinzufügen", „Gruppe hinzufügen" und (außer der Wurzel) „Gruppe entfernen".
+  Eine entfernte Gruppe meldet sich beim Elternteil ab, damit keine Zeiger in
+  der Reihenfolge zurückbleiben.
+- **`SmartPlaylistDialog`** ergänzt Titel, Grenze (Wert, Einheit, Sortierung),
+  „Live aktualisieren", „Nur markierte Titel" und die Zusammenfassung. „OK" ist
+  gesperrt, solange kein Titel da ist. `payload()` gibt das vollständige
+  Playlist-Payload zurück und **behält** alles, was der Dialog nicht zeigt
+  (`playlist_id`, `sort_order`, `local_paths`, `local_order`) — eine bearbeitete
+  Playlist behält also ihre Id.
+- **Fenster**: `openSmartPlaylistEditor` ist der gemeinsame Rumpf für „Neu ▸
+  Intelligente Playlist…", die drei Vorlagen und „Regeln bearbeiten…" (Auswahl
+  der gespeicherten intelligenten Playlists). Vor dem Speichern läuft der
+  Zirkeltest über alle gespeicherten Playlists; danach schreibt
+  `PlaylistStore::save` das Payload.
+
+Bewusste Abweichungen: Die Vorlagen-Namen bleiben in beiden Sprachen deutsch
+(so hält es die Referenz), und der Editor zeigt Feld- und Aktionsnamen auf
+Deutsch, die Zusammenfassung dagegen auf Englisch (so liefert es
+`format_smart_rule`). Das **Auswerten** einer gespeicherten intelligenten
+Playlist beim Sync ist nicht Teil dieses Schritts — es braucht den
+JSON-zu-`SmartRules`-Weg von `spl_evaluator.spl_update_from_parsed` und die
+Zeilenabbildung `local_playlists.library_rows`.
+
+Abnahme: `ctest` → 63/63; `smart-playlist-rules` prüft Vokabular (50 Felder,
+Authorierbarkeit, Aktionen je Typ, Auswahlwerte, Grenzen, Datumseinheiten),
+Umrechnungen, JSON-Rundreise inklusive unbekannter Schlüssel und
+verschachtelter Gruppe, Voreinstellungen, Abhängigkeiten/Zirkel, Vorlagen und
+die Textformate; `smart-playlist-editor` prüft den Dialog offscreen: gespeichertes
+Payload bleibt erhalten (`playlist_id`, `sort_order`, Grenzen), neue Regeln
+landen im Payload, „OK" bleibt ohne Titel gesperrt, Gruppe und zweite Regel
+erscheinen, und eine Wertungsspanne wird als Sterne angezeigt und als
+20er-Schritte zurückgeschrieben. Der Fenstertest prüft, dass beide Menüeinträge
+und die drei Vorlagen freigeschaltet sind.
+
 

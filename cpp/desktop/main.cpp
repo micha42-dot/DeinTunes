@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
+#include "library_backup.hpp"
 #include "podcast_fetch.hpp"
 #include "window.hpp"
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -10,6 +12,7 @@
 #include <QTimer>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 
 namespace {
 
@@ -45,6 +48,28 @@ int main(int argc, char** argv) {
     // command line does not (settings_persistence.py:80-146).
     deintunes::desktop::qt::SettingsStore settings;
     settings.load();
+    // A scheduled metadata restore is applied before any store opens its
+    // database (library_backup.py:127-174 does the same at start-up).
+    {
+        const auto to_path = [](const QString& value) {
+            return std::filesystem::path(value.toStdWString());
+        };
+        const auto settings_directory =
+            to_path(settings.directory().isEmpty()
+                        ? deintunes::desktop::qt::default_settings_directory()
+                        : settings.directory());
+        const auto portable = qEnvironmentVariable("PODSYNC_NATIVE_DATA_DIR");
+        const auto library_directory =
+            to_path(portable.isEmpty() ? QDir::homePath() + "/iOpenPod/library"
+                                       : portable + "/data/library");
+        QString restore_error;
+        if (deintunes::desktop::qt::apply_pending_library_restore(
+                deintunes::desktop::qt::library_backup_root(settings_directory), settings_directory,
+                library_directory, &restore_error))
+            settings.load(); // a restored settings.json wins over the one read above
+        else if (!restore_error.isEmpty())
+            std::fprintf(stderr, "library restore: %s\n", qUtf8Printable(restore_error));
+    }
     const auto language = parser.isSet("language") ? parser.value("language") : settings.language();
     if (language != "de" && language != "en") parser.showHelp(2);
     if (parser.isSet("pc-index") && !parser.positionalArguments().isEmpty()) parser.showHelp(2);

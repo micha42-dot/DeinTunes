@@ -341,6 +341,113 @@ HostImportResult import_media_folder(const std::filesystem::path& index, const s
     }
     return result;
 }
+HostImportResult import_media_files(const std::filesystem::path& index,
+                                    const std::vector<std::filesystem::path>& files,
+                                    std::stop_token stop,
+                                    const std::vector<std::string>& media_types) {
+    const auto wants_audio =
+        std::find(media_types.begin(), media_types.end(), "music") != media_types.end();
+    const auto wants_video =
+        std::find(media_types.begin(), media_types.end(), "video") != media_types.end();
+    // Each file belongs to the collection of its own folder.
+    std::map<std::filesystem::path, std::vector<std::filesystem::path>> by_folder;
+    for (const auto& file : files) {
+        if (stop.stop_requested())
+            throw ipod::DatabaseError(ipod::DatabaseErrorCode::cancelled, 0, "Import cancelled");
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(file, error) || error) continue;
+        const auto suffix = QString::fromStdString(utf8(file.extension()));
+        if (!(wants_audio && audio_extension(suffix)) &&
+            !(wants_video && video_extension(suffix)))
+            continue;
+        by_folder[file.parent_path()].push_back(file);
+    }
+    if (by_folder.empty()) fail("The selection holds no supported media file");
+
+    HostImportResult total;
+    for (auto& [folder, list] : by_folder) {
+        std::sort(list.begin(), list.end());
+        // The schema setup mirrors import_media_folder: both writers share these
+        // tables, so the two must stay identical.
+        Connection connection;
+        connection.database.setDatabaseName(QString::fromStdString(utf8(index)));
+        if (!connection.database.open())
+            fail("Cannot open PC index for writing: " +
+                 connection.database.lastError().text().toStdString());
+        {
+            QSqlQuery query(connection.database);
+            exec(query, "PRAGMA journal_mode=WAL");
+            exec(query, "CREATE TABLE IF NOT EXISTS tracks (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, "
+                        "stamp TEXT NOT NULL, metadata TEXT NOT NULL, added REAL NOT NULL, "
+                        "plays INTEGER NOT NULL DEFAULT 0)");
+            exec(query, "CREATE TABLE IF NOT EXISTS snapshots (configuration TEXT PRIMARY KEY, paths TEXT NOT NULL)");
+            exec(query, "PRAGMA table_info(tracks)");
+            std::set<QString> columns;
+            while (query.next()) columns.insert(query.value(1).toString());
+            for (const auto& name : {QStringLiteral("last_played"), QStringLiteral("unchecked")})
+                if (!columns.contains(name))
+                    exec(query, "ALTER TABLE tracks ADD COLUMN " + name + " INTEGER NOT NULL DEFAULT 0");
+        }
+        const auto configuration = configuration_key(folder, false, media_types);
+        if (total.configuration.empty()) total.configuration = configuration;
+        if (!connection.database.transaction()) fail("Cannot start the PC index transaction");
+        try {
+            const auto now = static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0;
+            QSqlQuery upsert(connection.database);
+            if (!upsert.prepare("INSERT INTO tracks(path,stamp,metadata,added) VALUES(?,?,?,?) "
+                                "ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,metadata=excluded.metadata"))
+                fail("Cannot prepare the PC track statement");
+            // The collection keeps what it had: adding files never shrinks it.
+            QStringList merged;
+            {
+                QSqlQuery existing(connection.database);
+                existing.prepare("SELECT paths FROM snapshots WHERE configuration=?");
+                existing.addBindValue(QString::fromStdString(configuration));
+                if (existing.exec() && existing.next()) {
+                    const auto parsed =
+                        QJsonDocument::fromJson(existing.value(0).toString().toUtf8()).array();
+                    for (const auto& entry : parsed) merged.append(entry.toString());
+                }
+            }
+            total.candidates += list.size();
+            for (const auto& file : list) {
+                if (stop.stop_requested())
+                    throw ipod::DatabaseError(ipod::DatabaseErrorCode::cancelled, 0, "Import cancelled");
+                try {
+                    const auto facts = ipod::probe_media_file(file);
+                    const auto tags = ipod::read_media_tags(file);
+                    const auto text = QString::fromStdString(index_path_key(file));
+                    upsert.addBindValue(text);
+                    upsert.addBindValue(QString::fromStdString(file_stamp(file)));
+                    upsert.addBindValue(QString::fromUtf8(metadata_json(file, folder, facts, tags)));
+                    upsert.addBindValue(now);
+                    if (!upsert.exec()) fail("Cannot write PC track: " + upsert.lastError().text().toStdString());
+                    if (!merged.contains(text)) merged.append(text);
+                    ++total.tracks_written;
+                } catch (const ipod::DatabaseError&) {
+                    throw; // cancellation must abort the whole import
+                } catch (const std::exception&) {
+                    ++total.skipped;
+                }
+            }
+            QJsonArray paths;
+            for (const auto& entry : merged) paths.append(entry);
+            QSqlQuery snapshot(connection.database);
+            if (!snapshot.prepare("INSERT OR REPLACE INTO snapshots VALUES(?,?)"))
+                fail("Cannot prepare the PC snapshot statement");
+            snapshot.addBindValue(QString::fromStdString(configuration));
+            snapshot.addBindValue(QString::fromUtf8(QJsonDocument(paths).toJson(QJsonDocument::Compact)));
+            if (!snapshot.exec()) fail("Cannot write the PC snapshot: " + snapshot.lastError().text().toStdString());
+            if (!connection.database.commit()) fail("Cannot commit the PC index import");
+        } catch (...) {
+            connection.database.rollback();
+            throw;
+        }
+    }
+    return total;
+}
+
+
 
 namespace {
 

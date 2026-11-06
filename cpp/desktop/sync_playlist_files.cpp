@@ -207,7 +207,8 @@ bool is_managed_sync_playlist_id(std::uint64_t playlist_id) {
 }
 
 SyncPlaylistDiscovery discover_sync_playlist_files(const std::vector<MediaFolderEntry>& roots,
-                                                   bool include_video, std::stop_token stop) {
+                                                   bool include_video, std::stop_token stop,
+                                                   const SyncPlaylistProgress& progress) {
     // discover_sync_playlist_files of sync_playlist_files.py:71-130.
     SyncPlaylistDiscovery discovery;
     bool incomplete = false;
@@ -216,25 +217,47 @@ SyncPlaylistDiscovery discover_sync_playlist_files(const std::vector<MediaFolder
     discovery.source_playlist_ids.reserve(files.size());
     for (const auto& file : files)
         discovery.source_playlist_ids.push_back(sync_playlist_file_id_from_key(file.key));
-    std::set<std::string> seen_media;
-    for (const auto& file : files) {
+
+    // The files are parsed first so the entry count is known before the first
+    // reference is resolved: a large library gets a real total, not a per-file
+    // guess (planning_stages.py:159-205 reports the same two steps).
+    struct ParsedFile {
+        std::vector<std::string> raw_paths;
+        bool parsed = false;
+    };
+    std::vector<ParsedFile> parsed(files.size());
+    std::size_t total_entries = 0;
+    for (std::size_t index = 0; index < files.size(); ++index) {
         if (stop.stop_requested()) {
             discovery.incomplete = true;
             break;
         }
-        std::vector<std::string> raw_paths;
+        if (progress) progress("scan", index + 1, files.size());
         try {
-            raw_paths = parse_playlist(file.path);
+            parsed[index].raw_paths = parse_playlist(files[index].path);
+            parsed[index].parsed = true;
+            total_entries += parsed[index].raw_paths.size();
         } catch (const std::exception&) {
             // A file that cannot be parsed is skipped; the rest of the scan goes on.
-            continue;
         }
+    }
+
+    std::set<std::string> seen_media;
+    std::size_t resolved_entries = 0;
+    for (std::size_t index = 0; index < files.size(); ++index) {
+        const auto& file = files[index];
+        if (stop.stop_requested()) {
+            discovery.incomplete = true;
+            break;
+        }
+        if (!parsed[index].parsed) continue;
         SyncPlaylistFile playlist;
         playlist.source_path = file.key;
         playlist.playlist_id = sync_playlist_file_id_from_key(file.key);
         playlist.title = sync_playlist_title_from_path(file.path);
-        playlist.total_entries = raw_paths.size();
-        for (const auto& raw_path : raw_paths) {
+        playlist.total_entries = parsed[index].raw_paths.size();
+        for (const auto& raw_path : parsed[index].raw_paths) {
+            if (progress) progress("entries", ++resolved_entries, total_entries);
             if (!is_media_path(path_from_utf8(raw_path), include_video)) {
                 ++playlist.skipped_entries;
                 continue;

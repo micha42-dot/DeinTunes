@@ -5,13 +5,19 @@
 #include "deintunes/ipod/prefs_plist.hpp"
 #include "podcast_catalog.hpp"
 #include "podcast_model.hpp"
+#include "podcast_tree_model.hpp"
+#include "storage_trim.hpp"
+#include "track_editor.hpp"
 #include "library_sync.hpp"
 #include "library_sync_exec.hpp"
+#include "sync_playlist_planner.hpp"
+#include "tag_normalizer.hpp"
 #include "settings_store.hpp"
 #include "sidebar.hpp"
 #include "sync_policy.hpp"
 #include "transfer.hpp"
 #include <QAbstractTableModel>
+#include <QJsonObject>
 #include <QMainWindow>
 #include <QPixmap>
 #include <QTimer>
@@ -20,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <stop_token>
 #include <thread>
 #include <utility>
@@ -103,6 +110,12 @@ public:
     // Imports `folder` into the PC media index on a worker thread and opens the
     // resulting collection. The menu action only picks the folder.
     void importFolder(const QString& folder);
+    // "Dateien zur Mediathek hinzufügen…": the picked files join the collection
+    // of their own folder (podsyncHeader.py:43).
+    void importFiles(const QStringList& files);
+    // Both import entries share one worker: an empty file list means the folder
+    // is scanned, a list means those files are added to their folder's collection.
+    void importSources(const QStringList& files, const QString& folder);
     bool importing() const { return import_running_; }
     bool busy() const { return busy_; }
     QString lastError() const { return last_error_; }
@@ -165,6 +178,18 @@ private:
     // index), fills both tables and enables the actions that need a selection.
     void syncPodcasts();
     void refreshPodcastViews();
+    // Loads one show's episodes into the dock's episode table and keeps a valid
+    // current row. Shared by the full refresh and a pick in the page tree.
+    void applyPodcastFeedSelection(int feed_row);
+    // Enables the actions that need a feed or an episode selection.
+    void updatePodcastActions();
+    // The page's grouped tree: reopens the shows that were expanded before the
+    // refresh (PodcastTree.set_rows keeps its expansion the same way).
+    void restorePodcastTreeExpansion(const std::set<int>& feed_rows);
+    // A picked tree row drives the dock's two tables, so every existing action
+    // keeps working from the new view.
+    void selectPodcastTreeRow(const QModelIndex& index);
+
     void pollPodcasts();
     void subscribePodcast();
     void refreshPodcast();
@@ -188,6 +213,10 @@ private:
     // Removes the selected device track: plans the draft, asks for consent and
     // commits database plus payload file. Disabled without a device or selection.
     void removeSelectedTrack();
+    // "Titel bearbeiten…": the reference's track editor (trackEditorDialog.py).
+    // The dialog writes one database draft; file tags stay out for now.
+    void editSelectedTrack();
+    bool showTrackEditor(std::uint32_t track_id);
     // "Auswahl löschen…" (podsyncHeader.py:296-311 delete_selection): the open
     // view decides — a device track is removed from the iPod, a PC track leaves
     // the library index. The files themselves stay.
@@ -211,8 +240,15 @@ private:
     void commitSettings();
     // Local playlists of the reference store (application/local_playlists.py):
     // "Neu ▸ Playlist…" creates a regular playlist, "Playlist löschen…" removes
-    // one after asking; the rule editor is not ported.
+    // one after asking, "Intelligente Playlist…" and "Regeln bearbeiten…" open
+    // the rule editor (playlist_rules_dialog.hpp).
     void createPlaylist();
+    void createSmartPlaylist();
+    void createSmartPlaylistFromPreset(const QString& preset);
+    void editPlaylistRules();
+    // The shared body of the three entries: opens the editor with `payload`
+    // (empty for a new playlist) and stores the result.
+    void openSmartPlaylistEditor(const QJsonObject& payload);
     void deletePlaylist();
     // "Zähler bei Podcastreihen" (podsyncHeader.py:208-214): sets the counter of
     // the subscription rows; the caller stores the choice.
@@ -223,8 +259,17 @@ private:
     // "Speicherverwaltung…" (podsyncHeader.py:100): read-only report of the
     // database files (databaseStorageBrowser.py).
     void showStorageManagement();
+    // database_storage.py:170-244: every stored value of one truncatable field,
+    // plus the byte limit that shortens them.
+    void showStorageFieldInspection(std::uint32_t mhod_type);
+    // database_storage.py:247-299 — writes one trimmed field as a guarded
+    // database draft. The dialog above only prepares the plan.
+    bool applyStorageTrim(std::uint32_t mhod_type, const StorageTrimPlan& plan,
+                          QString* error = nullptr);
+
     // "Geräte-Backups…" (podsyncHeader.py:105): snapshot list with "Backup Now"
     // (backupBrowser.py, backup_store.hpp).
+    void showLibraryMaintenance();
     void showDeviceBackups();
     // Number of stored playlists; 0 when the store cannot be read.
     int localPlaylistCount();
@@ -282,6 +327,31 @@ private:
     // them with the open device and shows the review (sync_policy.py +
     // syncSummary.py). Read-only; applying it is the next slice.
     void showLibrarySyncReview();
+    // Playlist sync row of the sync page: discovers the playlist files of the
+    // configured folders, plans add/edit/remove against the open device and
+    // commits the resulting database draft (sync_playlist_planner.py +
+    // sync_executor.py _apply_playlist_commit_actions).
+    void refreshPlaylistSyncControls();
+    void showPlaylistSyncReview();
+    bool applyPlaylistSync(QString* error = nullptr);
+    bool showPlaylistSyncDialog(const SyncPlaylistPlan& plan);
+    // Reads the configured playlist folders behind a cancellable progress
+    // dialog (planning_stages.py:159-205 reports the same two steps). A cancelled
+    // scan keeps what it found and comes back marked incomplete.
+    SyncPlaylistDiscovery scanPlaylists(const std::vector<MediaFolderEntry>& roots);
+    // "Nur Auswahl": the checklist of discovered playlist files. Confirming
+    // stores the checked source paths for the next plan; the dialog is only
+    // shown when the scope combo asks for a selection.
+    bool showPlaylistSelectionDialog(const SyncPlaylistDiscovery& discovery);
+    // Narrows a planner input to the stored selection. An empty selection is a
+    // real answer ("nothing chosen") and therefore needs the flag, not a size
+    // check.
+    void applyPlaylistSyncScope(SyncPlaylistPlannerInput* input) const;
+    // "Tags normalisieren…" of the device tools: scans the open library, shows
+    // the reference's iPod tag fixes and writes the accepted ones as one guarded
+    // database draft (gui/widgets/ipodTagNormalizer.py, ipodTagFixDialog.py).
+    void showTagNormalization();
+    bool showTagNormalizationDialog(const TagFixSuggestion& suggestion);
     // Fills the photo page (albums, tiles) and the inspector, following
     // gui/widgets/photoBrowser.py. Read-only.
     void refreshPhotoPage();
@@ -375,7 +445,9 @@ private:
         *device_menu_ = nullptr, *device_tools_menu_ = nullptr, *view_local_menu_ = nullptr,
         *view_device_menu_ = nullptr, *new_menu_ = nullptr, *podcast_view_menu_ = nullptr,
         *playlist_menu_ = nullptr, *marked_menu_ = nullptr, *help_menu_ = nullptr,
-        *theme_menu_ = nullptr, *language_menu_ = nullptr, *podcast_menu_ = nullptr;
+        *theme_menu_ = nullptr, *language_menu_ = nullptr, *podcast_menu_ = nullptr,
+        // The three smart playlist templates below "Neu ▸" (localPlaylists.py:365).
+        *preset_menu_ = nullptr;
     // The bar lives in the header, not in QMainWindow's menu area
     // (podsyncHeader.py:31-33, window_layout.py:16).
     QMenuBar* header_menus_ = nullptr;
@@ -389,7 +461,7 @@ private:
         *next_track_ = nullptr, *select_device_ = nullptr, *rescan_device_ = nullptr,
         *manual_transfer_ = nullptr, *playlist_transfer_ = nullptr, *backups_ = nullptr,
         *storage_manage_ = nullptr, *tag_normalize_ = nullptr, *photos_ = nullptr,
-        *open_logs_ = nullptr;
+        *track_edit_ = nullptr, *open_logs_ = nullptr;
     std::array<QAction*, kMediaCategoryCount> view_local_actions_{}, view_device_actions_{};
     // "Podcastreihen"/"Neueste Podcasts": one presentation at a time
     // (podsyncHeader.py:201-202).
@@ -412,6 +484,17 @@ private:
     QPushButton* library_sync_button_ = nullptr;
     // Baseline of the "session" mode for this app run; never persisted.
     SessionInventory library_session_;
+    // Playlist sync row of the sync page.
+    QComboBox* playlist_sync_scope_ = nullptr;
+    QPushButton* playlist_sync_button_ = nullptr;
+    // The remembered "Nur Auswahl" answer. `playlist_sync_restrict_` is false
+    // while the scope is "all playlists"; an empty selection with the flag set
+    // plans nothing, which is a valid choice.
+    bool playlist_sync_restrict_ = false;
+    std::set<std::string> playlist_sync_selection_;
+    // True while the folder scan runs: the progress dialog pumps the event loop,
+    // so a second click must not start a second scan.
+    bool playlist_scan_active_ = false;
     // "Nur ungespielte Folgen" (localPodcastBrowser.py:53-55) filters both
     // episode tables without touching the catalogue.
     PodcastEpisodeFilter* podcast_episode_filter_ = nullptr;
@@ -440,6 +523,10 @@ private:
     std::unique_ptr<PodcastCatalog> podcasts_ = std::make_unique<PodcastCatalog>();
     PodcastFeedModel* podcast_feeds_ = nullptr;
     PodcastEpisodeModel* podcast_episodes_ = nullptr;
+    // The grouped browse view of the podcast page (podcastTree.py). The dock
+    // keeps the two tables; both read the same catalogue.
+    PodcastTreeModel* podcast_tree_ = nullptr;
+    QTreeView* podcast_tree_view_ = nullptr;
     QDockWidget* podcast_dock_ = nullptr;
     QTableView* podcast_feed_table_ = nullptr;
     QTableView* podcast_episode_table_ = nullptr;

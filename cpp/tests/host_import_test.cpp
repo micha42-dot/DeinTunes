@@ -133,6 +133,44 @@ void checks() {
     require(second.configuration == first.configuration, "The collection key changed between runs");
     require(read_host_index(index, first.configuration)->tracks.size() == 3, "A second import duplicated rows");
 
+    // ── explicit files join the collection of their own folder ──
+    const auto singles = temp.path / "single.sqlite3";
+    const auto picked = import_media_files(singles, {music / "Episode.mp3"},
+                                           {}, {"music", "video"});
+    require(picked.candidates == 1 && picked.tracks_written == 1,
+            "The file import did not write the picked file");
+    require(picked.configuration == configuration_key(music, false, {"music", "video"}),
+            "The file import used another collection than a folder import would");
+    require(read_host_index(singles, picked.configuration)->tracks.size() == 1,
+            "The file import is not readable");
+
+    // A second selection extends that collection instead of replacing it.
+    const auto more = import_media_files(singles, {music / "Movie.m4v"}, {},
+                                         {"music", "video"});
+    require(more.configuration == picked.configuration, "The second selection changed the key");
+    require(read_host_index(singles, more.configuration)->tracks.size() == 2,
+            "The second selection replaced the collection instead of extending it");
+
+    // A file from another folder lands in that folder's own collection.
+    const auto collected = import_media_files(
+        singles, {music / "Episode.mp3", music / "cd1" / "Song.mp3"}, {}, {"music", "video"});
+    require(collected.candidates == 2 && collected.tracks_written == 2,
+            "The mixed selection did not import both files");
+    require(collected.configuration == configuration_key(music, false, {"music", "video"}),
+            "A mixed selection did not name its first collection");
+    require(read_host_index(singles, configuration_key(music / "cd1", false, {"music", "video"}))
+                ->tracks.size() == 1,
+            "The file from the second folder did not join its own collection");
+
+    // A selection without media is refused instead of writing an empty collection.
+    bool refused_selection = false;
+    try {
+        (void)import_media_files(singles, {music / "notes.txt"}, {}, {"music", "video"});
+    } catch (const std::exception&) {
+        refused_selection = true;
+    }
+    require(refused_selection, "A selection without media files was accepted");
+
     // Cancellation happens before the index is created and leaves nothing behind.
     const auto other = temp.path / "other.sqlite3";
     std::stop_source stop;
@@ -231,7 +269,8 @@ int main(int argc, char** argv) {
     }
     try {
         checks();
-        std::cout << "Validated PC index import: folder scan, tags, categories, upsert and cancellation\n";
+        std::cout << "Validated PC index import: folder scan, explicit file collections, tags, "
+                     "categories, upsert, merge and cancellation\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -3,6 +3,7 @@
 #include "deintunes/ipod/database_compression.hpp"
 #include "deintunes/ipod/eject.hpp"
 #include "deintunes/ipod/hash58.hpp"
+#include "deintunes/ipod/hash72.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include <algorithm>
 #include <array>
@@ -200,11 +201,68 @@ void checks() {
     require(bare_info.identity.firewire_id.empty(), "Missing SysInfo produced a device identity");
     rejects([&] { commit_transfer(bare_info, request); }, "HASH58 without FirewireGuid was accepted");
 
-    // HASH72/HASHAB still need the host USB identity.
+    // A HASH72 device signs with the material it carries in
+    // iPod_Control/Device/HashInfo; without that file the write is refused.
     auto hash72 = make_device(temp.path / "h72", fixture_database(2));
+    const auto hash72_bare = inspect_device(hash72.root);
+    require(hash72_bare.hashing_scheme == 2, "HASH72 scheme was not read");
+    require(!hash72_bare.has_hash72_info,
+            "A device without HashInfo reported signing material");
+    rejects([&] { commit_transfer(hash72_bare, request); },
+            "HASH72 without HashInfo was written");
+
+    // With the material the same commit signs the database for that device.
+    Bytes material(54, 0);
+    const std::string_view hash_magic{"HASHv0"};
+    std::copy(hash_magic.begin(), hash_magic.end(), material.begin());
+    for (std::size_t index = 6; index < 54; ++index)
+        material[index] = static_cast<std::uint8_t>(index);
+    write_bytes(hash72.root / "iPod_Control" / "Device" / "HashInfo", material);
     const auto hash72_info = inspect_device(hash72.root);
-    require(hash72_info.hashing_scheme == 2, "HASH72 scheme was not read");
-    rejects([&] { commit_transfer(hash72_info, request); }, "HASH72 device was written");
+    require(hash72_info.has_hash72_info, "The HashInfo material was not read");
+    auto hash72_request = request;
+    hash72_request.device_locations = {":iPod_Control:Music:F02:H72.mp3"};
+    const auto hash72_result = commit_transfer(hash72_info, hash72_request);
+    require(hash72_result.hashing_scheme == 2, "HASH72 commit result is wrong");
+    const auto committed_hash72 = read_file(hash72.database);
+    const Hash72Info signing{hash72_info.hash72_uuid, hash72_info.hash72_random,
+                             hash72_info.hash72_iv};
+    require(verify_hash72(committed_hash72, signing), "HASH72 database is not signed");
+
+    // The real Nano case: a compressed iTunesCDB that still carries HASH72.
+    auto hash72_cdb = make_device(temp.path / "h72cdb", encode_itunescdb(fixture_database(2)));
+    write_bytes(hash72_cdb.root / "iPod_Control" / "Device" / "HashInfo", material);
+    const auto hash72_cdb_info = inspect_device(hash72_cdb.root);
+    require(hash72_cdb_info.compressed && hash72_cdb_info.has_hash72_info,
+            "The compressed HASH72 device was not recognised");
+    auto hash72_cdb_request = request;
+    hash72_cdb_request.device_locations = {":iPod_Control:Music:F03:H72CDB.mp3"};
+    const auto hash72_cdb_result = commit_transfer(hash72_cdb_info, hash72_cdb_request);
+    require(hash72_cdb_result.compressed && hash72_cdb_result.hashing_scheme == 2,
+            "The compressed HASH72 commit result is wrong");
+    const auto committed_cdb = read_file(hash72_cdb.database);
+    const Hash72Info cdb_signing{hash72_cdb_info.hash72_uuid, hash72_cdb_info.hash72_random,
+                                 hash72_cdb_info.hash72_iv};
+    require(verify_hash72(committed_cdb, cdb_signing),
+            "The compressed HASH72 database is not signed");
+    require(decode_itunes_database(committed_cdb).source_was_compressed,
+            "The committed HASH72 envelope is not compressed");
+
+    // A device whose HashInfo file is gone keeps working when its database still
+    // carries a valid signature: the material is extracted from it.
+    std::filesystem::remove(hash72.root / "iPod_Control" / "Device" / "HashInfo");
+    const auto hash72_recovered = inspect_device(hash72.root);
+    require(hash72_recovered.has_hash72_info,
+            "The signing material was not recovered from the signature");
+    auto recovered_request = request;
+    recovered_request.device_locations = {":iPod_Control:Music:F04:H72R.mp3"};
+    const auto recovered_result = commit_transfer(hash72_recovered, recovered_request);
+    require(recovered_result.hashing_scheme == 2, "The recovered commit result is wrong");
+    const Hash72Info recovered_info{hash72_recovered.hash72_uuid,
+                                    hash72_recovered.hash72_random,
+                                    hash72_recovered.hash72_iv};
+    require(verify_hash72(read_file(hash72.database), recovered_info),
+            "The recovered commit is not signed");
 
     // A compressed device gets a signed iTunesCDB envelope.
     auto compressed_bytes = encode_itunescdb(fixture_database(1));
@@ -434,7 +492,7 @@ int main() {
         play_count_checks();
         removal_checks();
         eject_checks();
-        std::cout << "Validated device inspection, exclusive lock, HASH58 signing, atomic database "
+        std::cout << "Validated device inspection, exclusive lock, HASH58 and HASH72 signing, atomic database "
                      "replacement, Play Counts folding/clearing, removal, safe eject refusals, backup and "
                      "rejection paths\n";
         return 0;

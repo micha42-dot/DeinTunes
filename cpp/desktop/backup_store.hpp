@@ -43,4 +43,19 @@ BackupOutcome create_device_backup(const std::filesystem::path& device_root,
 // Entries without a manifest are skipped instead of being guessed.
 QVector<BackupSnapshot> list_device_backups(const std::filesystem::path& backup_directory);
 
+// Restores the database files of `snapshot_id` onto `device_root`. Every file is
+// staged next to its target and replaced atomically, so a failed copy leaves the
+// file it replaces untouched. `snapshot_id` must name a directory directly below
+// `<backup_directory>/<device>`; anything else is refused.
+BackupOutcome restore_device_backup(const std::filesystem::path& device_root,
+                                    const std::filesystem::path& backup_directory,
+                                    const QString& snapshot_id);
+
+// Deletes one snapshot directory. The tree is only removed when `snapshot_id`
+// names a direct child of a device directory below `backup_directory`; a
+// missing snapshot, a missing manifest or a path that escapes the tree is
+// refused and fills `error`.
+bool delete_device_backup(const std::filesystem::path& backup_directory,
+                          const QString& snapshot_id, QString* error = nullptr);
+
 } // namespace deintunes::desktop::qt

@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <algorithm>
 #include <system_error>
+#include <vector>
 
 namespace deintunes::desktop::qt {
 namespace {
@@ -63,6 +64,29 @@ bool write_manifest(const std::filesystem::path& target, const QJsonObject& mani
     std::error_code error;
     std::filesystem::rename(temp, file, error);
     return !error;
+}
+
+// The snapshot directory with `id` below any device directory, or empty. The id
+// is one directory name and never a path, so no snapshot can escape the tree.
+std::filesystem::path find_snapshot(const std::filesystem::path& backup_directory, const QString& id) {
+    if (id.isEmpty() || id.contains(QLatin1Char('/')) || id.contains(QLatin1Char('\\')) ||
+        id.contains(QStringLiteral("..")))
+        return {};
+    std::error_code error;
+    if (!std::filesystem::is_directory(backup_directory, error) || error) return {};
+    std::filesystem::directory_iterator device_it(backup_directory, error);
+    const std::filesystem::directory_iterator end;
+    while (!error && device_it != end) {
+        std::error_code sub_error;
+        if (device_it->is_directory(sub_error) && !sub_error) {
+            const auto candidate = device_it->path() / fs_path(id);
+            if (std::filesystem::is_regular_file(candidate / "snapshot.json", sub_error) && !sub_error)
+                return candidate;
+        }
+        error.clear();
+        device_it.increment(error);
+    }
+    return {};
 }
 
 } // namespace
@@ -203,6 +227,92 @@ QVector<BackupSnapshot> list_device_backups(const std::filesystem::path& backup_
         return left.created > right.created;
     });
     return snapshots;
+}
+
+BackupOutcome restore_device_backup(const std::filesystem::path& device_root,
+                                    const std::filesystem::path& backup_directory,
+                                    const QString& snapshot_id) {
+    BackupOutcome outcome;
+    if (device_root.empty()) {
+        outcome.error = QStringLiteral("No device is open.");
+        return outcome;
+    }
+    const auto snapshot_dir = find_snapshot(backup_directory, snapshot_id);
+    if (snapshot_dir.empty()) {
+        outcome.error = QStringLiteral("The backup was not found.");
+        return outcome;
+    }
+    QFile manifest_file(path_text(snapshot_dir / "snapshot.json"));
+    if (!manifest_file.open(QIODevice::ReadOnly)) {
+        outcome.error = QStringLiteral("The manifest could not be read.");
+        return outcome;
+    }
+    const auto manifest = QJsonDocument::fromJson(manifest_file.readAll()).object();
+    const auto entries = manifest.value(QStringLiteral("files")).toArray();
+    if (entries.isEmpty()) {
+        outcome.error = QStringLiteral("The backup contains no files.");
+        return outcome;
+    }
+    for (const auto& value : entries) {
+        const auto relative = value.toObject().value(QStringLiteral("path")).toString();
+        if (relative.isEmpty()) continue;
+        // Only the four snapshot files may be restored; a manifest never
+        // redirects a restore outside the device's metadata files.
+        bool known = false;
+        for (const auto* device_file : k_device_files)
+            if (relative == QString::fromLatin1(device_file)) { known = true; break; }
+        if (!known) continue;
+        const auto source = snapshot_dir / fs_path(relative);
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(source, error) || error) {
+            outcome.error = QStringLiteral("The backup file %1 is missing.").arg(relative);
+            return outcome;
+        }
+        // Stage next to the target and replace atomically; a failed copy leaves
+        // the device file it replaces untouched.
+        const auto target = device_root / fs_path(relative);
+        std::filesystem::create_directories(target.parent_path(), error);
+        auto temp = target;
+        temp += fs_path(QStringLiteral(".restore.tmp"));
+        std::filesystem::copy_file(source, temp, std::filesystem::copy_options::overwrite_existing, error);
+        if (error) {
+            outcome.error = QStringLiteral("Could not stage %1.").arg(relative);
+            return outcome;
+        }
+        std::filesystem::rename(temp, target, error);
+        if (error) {
+            std::error_code cleanup;
+            std::filesystem::remove(temp, cleanup);
+            outcome.error = QStringLiteral("Could not replace %1.").arg(relative);
+            return outcome;
+        }
+    }
+    outcome.ok = true;
+    outcome.snapshot.id = snapshot_id;
+    outcome.snapshot.label = manifest.value(QStringLiteral("label")).toString();
+    outcome.snapshot.created = manifest.value(QStringLiteral("created")).toString();
+    outcome.snapshot.bytes = static_cast<quint64>(manifest.value(QStringLiteral("bytes")).toInteger());
+    outcome.snapshot.size = format_storage_size(outcome.snapshot.bytes);
+    outcome.snapshot.files = entries.size();
+    outcome.snapshot.directory = path_text(snapshot_dir);
+    return outcome;
+}
+
+bool delete_device_backup(const std::filesystem::path& backup_directory,
+                          const QString& snapshot_id, QString* error) {
+    if (error) error->clear();
+    const auto snapshot_dir = find_snapshot(backup_directory, snapshot_id);
+    if (snapshot_dir.empty()) {
+        if (error) *error = QStringLiteral("The backup was not found.");
+        return false;
+    }
+    std::error_code remove_error;
+    std::filesystem::remove_all(snapshot_dir, remove_error);
+    if (remove_error) {
+        if (error) *error = QStringLiteral("The backup could not be deleted.");
+        return false;
+    }
+    return true;
 }
 
 } // namespace deintunes::desktop::qt

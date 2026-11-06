@@ -172,7 +172,9 @@ void checks() {
     require(window.lastError().isEmpty() && table->model()->rowCount() == 5 && heartbeats > 0, "Viewer did not load real rows asynchronously");
     auto eject_action = window.findChild<QAction*>("ejectDevice");
     auto remove_action = window.findChild<QAction*>("removeTrack");
-    require(eject_action && remove_action && !eject_action->isEnabled() && !remove_action->isEnabled(),
+    auto edit_track_action = window.findChild<QAction*>("editTrackInfo");
+    require(eject_action && remove_action && edit_track_action && !eject_action->isEnabled() &&
+                !remove_action->isEnabled() && !edit_track_action->isEnabled(),
             "A loose database offered device actions");
     require(window.findChild<QAction*>("deviceIntegrity") &&
                 !window.findChild<QAction*>("deviceIntegrity")->isEnabled(),
@@ -441,6 +443,14 @@ void checks() {
                 "An open device does not offer iTunes protection");
         require(window.findChild<QAction*>("deviceInfo")->isEnabled(),
                 "An open device does not offer device information");
+        // The track editor follows the selection, like the removal does.
+        auto* device_table = window.findChild<QTableView*>(QStringLiteral("trackTable"));
+        require(device_table != nullptr && !edit_track_action->isEnabled(),
+                "The track editor must need a selected track");
+        device_table->setCurrentIndex(device_table->model()->index(0, 0));
+        settle(window);
+        require(edit_track_action->isEnabled(),
+                "A selected device track must offer the editor");
         // ── library sync row: stored mode, preview, honest refusals ─────────
         auto* library_mode = window.findChild<QComboBox*>("librarySyncMode");
         auto* library_review = window.findChild<QPushButton*>("librarySyncReview");
@@ -639,10 +649,21 @@ void checks() {
     }
     QMetaObject::invokeMethod(playlist_menu, "aboutToShow");
     require(delete_playlist->isEnabled(), "Deleting a playlist stays disabled with a stored one");
-    require(!window.findChild<QAction*>("newSmartPlaylist")->isEnabled(),
-            "The unported rule editor is offered");
+    require(window.findChild<QAction*>("newSmartPlaylist") != nullptr &&
+                window.findChild<QAction*>("newSmartPlaylist")->isEnabled(),
+            "The smart playlist editor is not offered");
+    require(window.findChild<QAction*>("playlistRules") != nullptr &&
+                window.findChild<QAction*>("playlistRules")->isEnabled(),
+            "Editing stored playlist rules is not offered");
     require(window.findChild<QAction*>("musicFolders")->isEnabled(),
             "Choosing music folders is not offered");
+    require(window.findChild<QAction*>("addLibraryFiles") != nullptr &&
+                window.findChild<QAction*>("addLibraryFiles")->isEnabled(),
+            "Adding single files to the library is not offered");
+    // Local library backups work without an open device (library_backup.hpp).
+    require(window.findChild<QAction*>("libraryMaintenance") != nullptr &&
+                window.findChild<QAction*>("libraryMaintenance")->isEnabled(),
+            "The local library backup is not offered");
     // ── settings page (settings_store.hpp) ─────────────────────────────────
     auto* settings_language = window.findChild<QComboBox*>("settingsLanguage");
     auto* settings_theme = window.findChild<QComboBox*>("settingsTheme");
@@ -683,8 +704,12 @@ void checks() {
     // Reference structure: New and Podcasts below Datei, Verwaltung below iPod,
     // both library submenus with the seven categories (podsyncHeader.py:36-90).
     auto* new_menu = window.findChild<QMenu*>("newMenu");
-    require(new_menu && new_menu->actions().size() == 2,
+    // Two playlist entries plus the template submenu (localPlaylists.py:363-367).
+    require(new_menu && new_menu->actions().size() == 3,
             "The New submenu of the file menu is missing");
+    auto* presets = window.findChild<QMenu*>("smartPlaylistPresets");
+    require(presets && presets->actions().size() == 3,
+            "The smart playlist templates are not offered");
     require(window.findChild<QMenu*>("fileMenu")->findChild<QMenu*>("podcastMenu"),
             "The podcast menu is not nested in the file menu");
     auto* device_menu = window.findChild<QMenu*>("deviceMenu");
@@ -777,10 +802,22 @@ void checks() {
                 "The presentation entries kept both modes checked");
         require(episode_table->model()->index(0, 0).data().toString() == "Folge 1",
                 "The feed order was not restored");
-        // The podcast page lists the same subscriptions and episodes as the dock.
-        require(window.findChild<QTableView*>("podcastPageFeeds")->model()->rowCount() == 1,
+        // The podcast page shows the same catalogue as a grouped tree: one show
+        // row whose three episodes appear when it is expanded (podcastTree.py).
+        auto* page_tree = window.findChild<QTreeView*>(QStringLiteral("podcastPageTree"));
+        require(page_tree != nullptr && page_tree->model() != nullptr,
+                "The podcast page tree is missing");
+        require(page_tree->model()->rowCount() == 1,
                 "The podcast page does not list the stored subscription");
-        require(window.findChild<QTableView*>("podcastPageEpisodes")->model()->rowCount() == 3,
+        const auto show_row = page_tree->model()->index(0, 0);
+        require(page_tree->model()->canFetchMore(show_row),
+                "A show must offer its episodes when expanded");
+        page_tree->expand(show_row);
+        settle(window);
+        // The view fetches the children when its deferred layout runs; ask the
+        // model too, so the check does not depend on painting.
+        page_tree->model()->fetchMore(show_row);
+        require(page_tree->model()->rowCount(show_row) == 3,
                 "The podcast page does not list the stored episodes");
         // The window is in English here, so the stored state is shown as such.
         require(episode_table->model()->index(0, 3).data().toString() == "downloaded",
@@ -806,6 +843,6 @@ void checks() {
 }
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
-    try { checks(); std::cout << "Validated Qt model invariants, real DB loading, virtual rows, filters, playlists, Unicode, themes, sidebar pages, failures and lifecycle\n"; return 0; }
+    try { checks(); std::cout << "Validated Qt model invariants, real DB loading, virtual rows, filters, playlists, Unicode, themes, sidebar pages, the podcast tree, failures and lifecycle\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

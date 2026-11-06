@@ -13,6 +13,9 @@ namespace deintunes::desktop::qt {
 QString podcast_status_label(const std::string& status, bool english);
 // "yyyy-MM-dd" for a feed timestamp, empty when it carries none.
 QString podcast_date_label(std::int64_t unix_seconds);
+// The text of a feed description: tags removed, the usual entities decoded and
+// whitespace collapsed (podcasts/text.py:description_text).
+QString podcast_plain_description(const std::string& html);
 // "12:34" or "1:02:03" for a duration, empty when it carries none.
 QString podcast_duration_label(std::uint32_t seconds);
 // podcastBrowser.py:_episode_is_listened: an explicit mark wins, otherwise a

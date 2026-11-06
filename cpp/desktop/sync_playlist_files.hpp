@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -72,12 +73,21 @@ struct SyncPlaylistDiscovery {
     bool incomplete = false;
 };
 
+// Reports the scan of the configured playlist folders. `stage` is "scan" while
+// the files are read and "entries" while their references are resolved; `done`
+// counts towards `total`. Reference: planning_stages.py:159-205, which reports
+// the same two steps to its progress panel.
+using SyncPlaylistProgress =
+    std::function<void(std::string_view stage, std::size_t done, std::size_t total)>;
+
 // sync_playlist_files.py:71-130 — scans the roots whose media types include
 // "playlists", parses every supported playlist file and resolves its entries to
 // existing files. Entries that are streams, of an unsupported media type or
 // missing on disk are counted as skipped. A file that cannot be parsed is
 // skipped; the rest of the scan continues. `include_video` admits video entries.
+// A cancelled `stop` keeps what was scanned and marks the result incomplete.
 SyncPlaylistDiscovery discover_sync_playlist_files(const std::vector<MediaFolderEntry>& roots,
-                                                   bool include_video, std::stop_token stop = {});
+                                                   bool include_video, std::stop_token stop = {},
+                                                   const SyncPlaylistProgress& progress = {});
 
 } // namespace deintunes::desktop::qt

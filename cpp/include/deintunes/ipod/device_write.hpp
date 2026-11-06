@@ -4,6 +4,7 @@
 #include "device_models.hpp"
 #include "media_transfer.hpp"
 #include "playcounts.hpp"
+#include <array>
 #include <filesystem>
 #include <string>
 
@@ -20,6 +21,13 @@ struct DeviceInfo {
     // entry. Never guessed from the capacity or the database version.
     std::optional<DeviceModel> model;
     std::uint16_t hashing_scheme = 0; // 0 none, 1 HASH58, 2 HASH72, 3 HASHAB
+    // The HASH72 signing material from iPod_Control/Device/HashInfo. It is a
+    // plain file on the device, not a USB query (device/info.py:1356-1374);
+    // `has_hash72_info` stays false when the file is missing or unreadable.
+    std::array<std::uint8_t, 20> hash72_uuid{};
+    std::array<std::uint8_t, 12> hash72_random{};
+    std::array<std::uint8_t, 16> hash72_iv{};
+    bool has_hash72_info = false;
     std::uint32_t database_version = 0;
     std::uint16_t platform = 0;
     bool compressed = false; // iTunesCDB envelope (mhbd flag 2)
