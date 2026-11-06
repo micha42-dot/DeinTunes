@@ -6,6 +6,7 @@
 #include "playlist_store.hpp"
 #include "backup_store.hpp"
 #include "library_backup.hpp"
+#include "chapter_timeline.hpp"
 #include "playlist_rules_dialog.hpp"
 #include "smart_rules.hpp"
 #include "design.hpp"
@@ -3424,12 +3425,15 @@ bool Window::showTrackEditor(std::uint32_t track_id) {
     body_layout->setContentsMargins(8, 8, 8, 8);
     body_layout->setSpacing(4);
 
-    // A row keeps the editor whose value the dialog collects on accept.
+    // A row keeps the editor whose value the dialog collects on accept. A
+    // chapter row keeps the timeline widget and the list it started from.
     struct Row {
         QString key;
         QString initial;
         QWidget* editor = nullptr;
         QWidget* container = nullptr;
+        ChapterTimelineEditor* chapters = nullptr;
+        std::vector<ipod::Chapter> chapters_before;
     };
     std::vector<Row> rows;
     QString current_group;
@@ -3452,11 +3456,22 @@ bool Window::showTrackEditor(std::uint32_t track_id) {
         name->setMinimumWidth(180);
         row_layout->addWidget(name);
         QWidget* editor = nullptr;
+        ChapterTimelineEditor* timeline = nullptr;
+        std::vector<ipod::Chapter> chapters_before;
         if (!spec.editable) {
             auto* locked = new QLabel(value.text.isEmpty() ? QStringLiteral("—") : value.text);
             locked->setEnabled(false);
             locked->setTextInteractionFlags(Qt::TextSelectableByMouse);
             editor = locked;
+        } else if (spec.kind == TrackFieldKind::chapters) {
+            // trackEditorDialog.py:1046-1360: the timeline is a table of its own.
+            timeline = new ChapterTimelineEditor(
+                [this](const char* german, const char* english) {
+                    return text(german, english);
+                });
+            chapters_before = read_track_chapters(*snapshot_->database, track_row);
+            timeline->set_chapters(chapters_before);
+            editor = timeline;
         } else if (spec.kind == TrackFieldKind::flag) {
             auto* box = new QCheckBox;
             box->setChecked(value.text == QStringLiteral("1"));
@@ -3468,7 +3483,8 @@ bool Window::showTrackEditor(std::uint32_t track_id) {
         }
         row_layout->addWidget(editor, 1);
         body_layout->addWidget(container);
-        rows.push_back({value.key, value.text, editor, container});
+        rows.push_back({value.key, value.text, editor, container, timeline,
+                        std::move(chapters_before)});
     }
     body_layout->addStretch(1);
     area->setWidget(body);
@@ -3498,7 +3514,30 @@ bool Window::showTrackEditor(std::uint32_t track_id) {
             continue;
         if (text != row.initial) changes[row.key] = text;
     }
-    if (changes.empty()) return false;
+
+    // A chapter timeline is a list, not a text value: it is collected here and
+    // travels in the same draft as the text changes.
+    std::optional<std::vector<ipod::Chapter>> chapters;
+    for (const auto& row : rows) {
+        if (row.chapters == nullptr) continue;
+        QString error;
+        auto edited = row.chapters->chapters(&error);
+        if (!error.isEmpty()) {
+            // The reference refuses the whole dialog instead of dropping a row.
+            QMessageBox::warning(this, text("Kapitel nicht übernommen",
+                                            "Chapters were not applied"),
+                                 error);
+            return false;
+        }
+        const auto same =
+            edited.size() == row.chapters_before.size() &&
+            std::equal(edited.begin(), edited.end(), row.chapters_before.begin(),
+                       [](const ipod::Chapter& left, const ipod::Chapter& right) {
+                           return left.start_ms == right.start_ms && left.title == right.title;
+                       });
+        if (!same) chapters = std::move(edited);
+    }
+    if (changes.empty() && !chapters) return false;
 
     // The reference writes the same values into the media file (jobs.py:1656-1760).
     // The port does that for MP3; a tag changes the file size, so the database
