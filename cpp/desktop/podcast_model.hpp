@@ -3,8 +3,10 @@
 #pragma once
 #include "podcast_feed.hpp"
 #include <QAbstractTableModel>
+#include <QIcon>
 #include <QSortFilterProxyModel>
 #include <QString>
+#include <functional>
 #include <vector>
 
 namespace deintunes::desktop::qt {
@@ -43,6 +45,9 @@ public:
     void badgeMode(PodcastBadge mode);
     PodcastBadge badgeMode() const { return badge_; }
     const PodcastFeed* feed(int row) const;
+    // The show's artwork for the first column (podcastBrowser.py paints the feed icon
+    // left of the title; podcastTree.py:176 gives the episodes the show's icon).
+    std::function<QIcon(const PodcastFeed&)> artwork_for;
 private:
     bool english_ = false;
     PodcastBadge badge_ = PodcastBadge::unplayed;

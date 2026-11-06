@@ -1453,3 +1453,960 @@ erscheinen, und eine Wertungsspanne wird als Sterne angezeigt und als
 und die drei Vorlagen freigeschaltet sind.
 
 
+## 42. Kapitel-Zeitstrahl im Titel-Editor (`chapter_timeline.*`, `track_editor.*`)
+
+Der Titel-Editor kannte `chapter_data` bisher **gar nicht**: der Schlüssel stand
+in den importierten Tabellen (`group_of`, `humanize`, `is_safe_editable`), aber
+es gab keine Zeile dafür — das MHOD 17 einer Hörbuch-/Podcast-Datei war unsichtbar
+und damit auch nicht bearbeitbar. Der Codec war längst da
+(`read_chapter_data`/`write_chapter_data` im MHOD-Codec), es fehlte die Datenseite
+und das Widget.
+
+**Datenseite (`track_editor.*`)**
+
+- **`TrackFieldKind::chapters`** ist der fünfte Zeilentyp neben text/number/flag/literal.
+- **`read_track_chapters`** liest die `chap`-Atome unter dem `sean`-Wurzelknoten:
+  Startzeit aus dem Atom, Titel aus dem `name`-Kind (der Titel steht **nicht** am
+  `chap`-Atom — genau daran ist der erste Testlauf gescheitert), sortiert nach
+  Start. Eine Timeline, die der Codec nicht lesen kann, bleibt unsichtbar statt
+  eine Feldliste zu sprengen.
+- **Die Zeile erscheint nur, wenn die Spur ein MHOD 17 hat** — wie in der
+  Referenz, wo der Schlüssel aus dem geparsten Track-Dict kommt. Sie hat keinen
+  eigenen `mhod_type`, weil der Zeitstrahl das ganze Objekt ersetzt.
+- **`TrackEditOptions::chapters`** trägt die neue Liste in denselben Draft:
+  unverändert ⇒ keine Änderung; leer ⇒ MHOD entfernt; sonst wird das Objekt
+  ersetzt. Die **Präambel** eines vorhandenen Zeitstrahls bleibt erhalten (nur
+  eine neue Timeline bekommt Nullen), weil dort Gerätebytes stehen, die der Port
+  nicht erfinden darf.
+- **Ein Textwert für `chapter_data` wird abgelehnt** ("edited as a timeline"),
+  damit niemand versehentlich Text über den Zeitstrahl schreibt.
+- **`format_chapter_time` / `parse_chapter_time`** sind
+  `_format_chapter_time_for_editor` / `_parse_chapter_time_text`: `0:00`,
+  `1:23.5`, `1:02:03.500`, `83s`, `62500ms`, rohe Millisekunden, `0x…`; negative
+  Werte, `1:60` und Text werden mit Meldung abgelehnt.
+
+**Widget (`chapter_timeline.*`)**
+
+Eine Tabelle (Start, Titel) mit „Kapitel hinzufügen" (startet bei der letzten
+Startzeit, damit die Reihenfolge gültig bleibt), „Kapitel entfernen" (alle
+markierten Zeilen) und „Nach Zeit sortieren". `chapters()` liefert die Liste und
+verlangt **aufsteigend und ohne Dubletten**; das Sortieren prüft die Reihenfolge
+bewusst nicht (`collect(error, false)`), sonst könnte es sich selbst nicht
+reparieren. Der Dialog sammelt den Zeitstrahl getrennt von den Textwerten und
+schickt ihn als `options.chapters` mit; ein ungültiger Eintrag verhindert das
+Speichern der ganzen Änderung, wie in der Referenz.
+
+Abnahme: `ctest` → 64/64; `track-editor-fields` prüft Lesen, Zeile, Ablehnung als
+Text, Unverändert-bleibt-unverändert, Schreiben mit erhaltener Präambel,
+Entfernen der Timeline und den Zeittext in beide Richtungen;
+`chapter-timeline-editor` prüft offscreen das Laden, die Zeitdarstellung, die
+Dubletten-Ablehnung, das Sortieren und das Entfernen der markierten Zeile.
+
+## 43. Feldgruppen, Lesesperren und Tooltips (`track_field_help.*`)
+
+Der Editor hatte weder die vollständigen Gruppen der Referenz noch ihre
+Erklärungen. Beides ist reine Tabelle, aber es ändert, was der Benutzer sieht:
+
+- **`group_of` ist jetzt vollständig** (`_GROUP_OVERRIDES`, 299-406): die
+  Identifier-, Store-, Artwork-, Dates-, File-, Metadata- und Video-Felder landen
+  dort, wo die Referenz sie zeigt. Vorher fielen sie alle nach „Advanced" — eine
+  stille Abweichung, die niemand bemerkt hätte, der die Referenz nicht daneben
+  legt. `bpm` steht in der Referenz zweimal (Playback **und** Metadata); Python
+  nimmt den letzten Eintrag, der Port deshalb Metadata.
+- **`track_field_read_only`** ist `_READ_ONLY_FIELDS` (45 Schlüssel: Location,
+  filetype, size, bitrate, artwork_*, store_*, source_*, podcast_flag …) und
+  **`track_field_structural`** ist `_is_structural_key` (`unk*`, `hash_*`,
+  `sort_mhod_indicators`). **`track_field_editable`** ist die Schnittmenge:
+  `_SAFE_EDITABLE_FIELDS` minus Lesesperren minus Struktur — genau
+  `_is_field_editable`. Damit ist `size` auch dann nicht editierbar, wenn ein
+  späterer Eintrag es versehentlich in die erlaubte Menge aufnähme.
+- **`track_field_help` / `track_field_read_only_reason` / `track_field_tooltip`**
+  sind `_FIELD_HELP` (50 Texte, englisch wie in der Referenz — der eine deutsche
+  Eintrag bleibt deutsch), `_READ_ONLY_REASON_BY_KEY` plus die Regeln aus
+  `_read_only_reason_for_key` (strukturell → „unknown or raw structural",
+  Identifiers/Store/Artwork → „generated or preserved by the database writer",
+  sonst „computed from the media file or another database"). Der Tooltip zeigt
+  Hilfe **und** Sperrgrund in einem Text („Help\nRead-only: reason.").
+
+Abnahme: `ctest` → 64/64; `track-editor-fields` prüft die Gruppenzuordnung
+(Identifiers/File/Artwork/Dates/Store/Metadata/Chapters/Advanced, inklusive der
+`bpm`-Doppelung), Lesesperren und Strukturschlüssel, `_is_field_editable` und die
+vier Tooltip-Varianten (Hilfe allein, Hilfe + Grund, Grund allein, eigener Grund
+für Location).
+
+
+## 44. Intelligente Playlists auswerten (`smart_selection.*`)
+
+§41 hat den Editor gebaut, aber eine gespeicherte intelligente Playlist blieb
+inhaltlich leer: `local_paths` wurde nie gefüllt, weil die Auswertung fehlte. Die
+Referenz wertet an drei Stellen aus
+(`application/local_playlists.py:40-48/150-183`, `sync/spl_evaluator.py`); der
+Port schließt die Lücke beim **Speichern** — genau dort, wo
+`LocalPlaylistStore.save(data, rows)` in der Referenz die Treffer in
+`local_paths` schreibt.
+
+Der wichtigste Punkt dabei: **es gibt keinen zweiten Evaluator.** Der Port hatte
+die Auswertung längst (`include/deintunes/ipod/smart_evaluation.hpp`:
+`evaluate_smart_playlist_detailed` mit `SmartTrack`, `SmartPreferences`,
+`SmartRules`); was fehlte, war die Brücke von JSON zu diesen Strukturen und von
+den Treffern zurück zu Dateipfaden.
+
+- **`smart_preferences_of` / `smart_rules_of`** sind `prefs_from_parsed` /
+  `rules_from_parsed`: Textregeln über `set_smart_rule_text` (UTF-16), Zahlen- und
+  Datumsregeln über `set_smart_rule_numeric` — letzteres normalisiert ein
+  relatives Datum selbst in die Markerform, die das Gerät erwartet.
+- **Eine Gruppe** muss `field = 0`, `action = 1`, `marker = 0x01000000` tragen.
+  Der Struct-Default für `field` ist **2**, nicht 0 — daran ist der zweite
+  Testlauf gescheitert ("Unknown nested smart rule marker").
+- **`track_of`** (in `select_smart_playlist`) füllt nur, was der PC-Index
+  wirklich hat: Titel, Album, Künstler, Genre, Dauer, Medienart, Aufnahmedatum,
+  Cover-Referenz und „markiert". **Alles andere wird als `mark_unavailable`
+  markiert**, damit eine Regel auf ein nicht indiziertes Feld (z. B. Wertung)
+  *laut* abgelehnt wird, statt still nichts zu treffen — dieselbe Haltung wie der
+  Evaluator selbst. Playlist-Verweise (Feld 0x28) brauchen die
+  Mitgliedschaftstabelle und werden ohne sie abgelehnt.
+- **Zeilen ohne Dateipfad fallen raus**, bevor die Ids vergeben werden: eine
+  lokale Playlist kann nur Dateien enthalten, die es gibt.
+- **Das Fenster** wertet nach dem Speichern aus, wenn ein PC-Index geöffnet ist,
+  schreibt `local_paths` ins Payload und nennt die Trefferzahl in der
+  Statuszeile. Ohne Index bleibt die Playlist unverändert (kein stilles Leeren).
+  Ein Fehler wird *gemeldet*, die Regeln bleiben gespeichert — eine Playlist ist
+  auch dann gültig, wenn der Port ihre Mitgliedschaft gerade nicht berechnen kann.
+- **`applicable == false`** meldet „diese Playlist wird nicht von Regeln
+  bestimmt": ohne Regelobjekt oder bei abgeschalteten Regeln (`check_rules`
+  false) sind die **gespeicherten Pfade** die Liste, so wie
+  `local_playlists.py:155-160` es hält. Der Aufrufer fasst `local_paths` dann
+  nicht an; das ist kein Fehler, sondern der dritte Zustand neben „berechnet" und
+  „nicht berechenbar".
+
+Nicht Teil dieses Schritts: die **Live-Aktualisierung in der Bibliotheksansicht**
+(`live_update` in `localPlaylists.py:269-278`) und die Reihenfolge nach
+`sort_order`; der Port ordnet nach der Limit-Sortierung des Evaluators.
+
+Abnahme: `ctest` → 65/65; `smart-playlist-selection` prüft Text-, Zahlen- und
+verschachtelte ODER-Regeln gegen einen synthetischen PC-Index, den Ausschluss
+von Zeilen ohne Dateipfad, die Ablehnung eines nicht indizierten Feldes
+(Wertung) und einer Playlist-Referenz ohne Mitgliedschaft, das Refusieren eines
+Payloads ohne Regeln bzw. mit abgeschalteten Regeln und die Umrechnung der
+Voreinstellungen (Grenze, Nur-markierte).
+
+
+## 45. Bekannte Grenze: HASHAB (Shuffle) bleibt schreibgeschützt
+
+Der einzige Punkt, an dem der Port eine Funktion der Referenz **nicht** anbietet,
+und das ist eine Entscheidung, keine Lücke im Code:
+
+- **Was fehlt.** Ein Shuffle signiert seine iTunesDB mit HASHAB (White-Box-AES
+  über `dstaley/hashab`). Im Baum liegt dafür ausschließlich
+  `itunesdb_writer/wasm/calcHashAB.wasm` und **ein** Testvektor — keine Quellen,
+  keine Tabellen. Ohne Quellen wäre jede Portierung Raten gegen einen einzigen
+  Prüfwert; ein falscher Signaturwert macht die Datenbank unlesbar, und das ist
+  ein Datenverlust, kein Schönheitsfehler.
+- **Was der Port tut.** `commit_transfer`/`commit_removal` prüfen
+  `DeviceInfo::hashing_scheme` und **verweigern** den Schreibvorgang bei
+  `3` (HASHAB) mit „This device needs HASHAB signing, which is not ported;
+  refusing to write" (`src/device_write.cpp:188-190`). Der Fehler läuft durch die
+  normale Fehlerbehandlung des Fensters, es wird also nichts halb geschrieben.
+  HASH58 (1) und HASH72 (2) sind schreibbar, HASH72 wird nach dem Signieren
+  **verifiziert** (`verify_hash72`), damit ein stiller Fehlschlag auffällt.
+- **Was nötig wäre.** Entweder die Upstream-Quellen (Unlicense) unter
+  `vendor/hashab/` mit einem dünnen C++-Wrapper, oder eine WASM-Laufzeit
+  (z. B. wasm3, MIT) plus Lade- und Aufrufpfad für den vorhandenen Blob. Beides
+  ist eine bewusste Entscheidung über eine neue Abhängigkeit — deshalb steht es
+  hier statt im Code.
+- **Folge für Benutzer.** Shuffles werden erkannt, gelesen und in der Oberfläche
+  angezeigt; nur Schreiben wird abgelehnt, mit Begründung. Alle anderen
+  Geräteklassen sind nicht betroffen.
+
+
+## 46. Was ein Praxistest am 2026-11-06 gefunden hat
+
+Drei Befunde, die kein Unit-Test zeigt und die erst auffallen, wenn man die App
+gegen ein **feindliches Datenverzeichnis** startet
+(`PODSYNC_NATIVE_DATA_DIR` = Ordner mit kaputter `settings.json` und
+`.pending-restore.json` mit `"id": "../evil"`):
+
+1. **Die App überlebt beides** — sie startet, liest die kaputten Settings nicht,
+   fasst die Dateien nicht an. Das war die gute Nachricht.
+2. **`stderr` ist für den Benutzer unsichtbar.** `qt_add_executable(... WIN32 ...)`
+   baut ein GUI-Subsystem-Binary; `std::fprintf(stderr, …)` landet nirgends, auch
+   nicht in einer umgeleiteten PowerShell. Die §40-Meldung „Wiederherstellung
+   fehlgeschlagen" war damit **stumm** — der Port hat den Fehler korrekt erkannt
+   und ihn nur niemandem erzählt. Jetzt zeigt `main.cpp` ihn in der Statuszeile
+   **und** als Meldungsfenster (de/en nach `--language`), direkt nach `show()`.
+3. **Ein unbrauchbarer Marker blockierte das Feature dauerhaft.** Der Marker ist
+   das Einzige, was „Übernehmen" im Sicherungsdialog sperrt
+   (`has_pending_library_restore`). Ein Marker mit ungültigem Namen oder mit
+   einem längst gelöschten Snapshot wurde zwar abgelehnt, blieb aber liegen —
+   also blieb der Knopf für immer grau. Jetzt gilt: **was nie erfüllbar ist, wird
+   verworfen und gemeldet** (`"… names an invalid backup; it was dropped."` bzw.
+   `"… is unreadable (the backup is gone); it was dropped."`); ein Fehler
+   *während* der Wiederherstellung behält den Marker für den nächsten Versuch.
+   Zusätzlich prüft `apply_pending_library_restore` die Kennung jetzt **selbst**
+   (`valid_snapshot_id`, dieselbe Regel wie `schedule_library_restore`), statt
+   sich darauf zu verlassen, dass am aufgelösten Pfad kein Manifest liegt.
+
+Abnahme: `ctest` → 65/65; `library-metadata-backup` prüft zusätzlich beide
+unmöglichen Marker (ungültige Kennung, fehlender Snapshot): Ablehnung mit Grund
+**und** Entfernen des Markers. Der GUI-Smoke gegen das feindliche Verzeichnis
+startet weiterhin und lässt die Bibliothek unangetastet.
+
+
+## 47. UI-Durchgang: tote Einträge statt fehlender Funktionen
+
+Der Eindruck „vieles halbfertig, Dinge nicht klickbar" hatte eine **messbare**
+Ursache, und sie war unangenehmer als erwartet: mehrere Funktionen waren
+vollständig implementiert, aber **nicht erreichbar**. Die Prüfung war mechanisch
+(für jeden Eintrag: gibt es einen Freischalt-Pfad? einen Handler?), nicht
+optisch — ich sehe die Oberfläche nicht.
+
+Ergebnis der Bestandsaufnahme in `window.cpp`: von 37 beim Bau deaktivierten
+Einträgen hatten 33 einen echten Freischalt-Pfad über `updateDeviceActions` /
+`updatePlaylistActions` / `updatePlaybackActions`. **Vier hatten keinen**, und
+zwei weitere Stellen waren sachlich falsch beschriftet.
+
+- **`Auswahl markieren` / `Markierung aufheben`** (podsyncHeader.py:57-58, :169-178)
+  waren tot, obwohl `set_index_checked` (die `unchecked`-Spalte des PC-Index)
+  längst portiert und getestet war. Jetzt: Handler `Window::setLocalChecked`,
+  freigeschaltet über denselben Zustand wie „Zu Playlist hinzufügen" (lokaler
+  Index **und** Auswahl), inklusive Neu-Laden der Sammlung, damit Ansicht und
+  Index übereinstimmen. Das ganze Menü „Lokale Titel für intelligente Playlists"
+  folgt mit (`podsyncHeader.py:244`).
+- **`Ausgewählte Playlist übertragen…`** (podsyncHeader.py:102, :243) hatte keinen
+  Handler. Der Port hat für Playlists genau einen Geräteweg — die
+  Playlist-Sync-Vorschau; der Eintrag öffnet jetzt dieselbe Vorschau und folgt
+  demselben Freischalt-Zustand wie der Knopf in der Seitenleiste.
+- **`Schnell-Buttons in Zeilen`** (podsyncHeader.py:75-82) war ein Häkchen ohne
+  Wirkung: die Referenz zeigt damit Knöpfe *in jeder Zeile*, was der Port nicht
+  hat (er hat ein Kontextmenü). Ein Schalter, der nichts schaltet, ist schlimmer
+  als ein fehlender Eintrag — der Eintrag ist **entfernt** und der Grund steht im
+  Code. Der Fenstertest prüft, dass er nicht zurückkommt.
+- **Die Tag-Fix-Zeile der Seitenleiste war hart auf `false` verdrahtet**
+  (`setTagFixesAvailable(false)`), obwohl Scanner, Vorschlag, Dialog und
+  Schreibpfad portiert sind — die Funktion war also fertig und unsichtbar. Jetzt
+  rechnet `updateSidebarInfo()` beim Laden die Zahlen
+  (`suggest_ipod_library_tag_fixes`), die Zeile zeigt sie, und **ein Klick öffnet
+  den Normalisierer**. Weil ein `QLabel` kein Signal hat und der Port keinen
+  moc-Lauf hat, geht das über einen Event-Filter der Seitenleiste
+  (`tag_fixes_activated`), inklusive Hand-Cursor und der Regel „nur wenn
+  verfügbar".
+- **`Neues Album…`** auf der Foto-Seite war der letzte tote Knopf: der Handler
+  (`create_photo_album` + `changePhotoModel`) war da, freigeschaltet wurde er nie.
+  Er hängt jetzt an derselben Bedingung wie „Fotos hinzufügen" (gültige, schreibbare
+  Fotodatenbank).
+- **Zwei Beschriftungen sagten die Unwahrheit** und sind korrigiert: der Fußtext
+  der Foto-Seite behauptete „Alben anlegen, Album-Pflege und Export sind noch
+  nicht portiert" (alles drei ist implementiert), und zwei Kommentare im Code
+  sagten „Regel-Editor nicht portiert" bzw. „Datei-Tags nicht portiert" (§37/§41
+  haben beides gebracht).
+
+Abnahme: `ctest` → 65/65. `sidebar-structure-and-state` prüft jetzt zusätzlich
+den Klick: eine nicht verfügbare Zeile reagiert nicht, eine verfügbare löst genau
+einen Aufruf aus, und der Cursor ist ein Zeiger. `qt-viewer-state-and-models`
+prüft die drei Menüzusagen: markieren/wieder aufheben vorhanden und **gesperrt**
+ohne lokale Auswahl, `podcastQuickActions` **weg**, Playlist-Übertragung
+synchron zum Sync-Knopf.
+
+**Grenze dieses Durchgangs:** geprüft sind Erreichbarkeit, Zustandslogik und
+Beschriftung — statisch und über die Tests. Layout, Abstände, abgeschnittene
+Texte und die Optik mit echtem Fenster kann ich nicht sehen; dafür brauche ich
+deine Rückmeldung (oder einen Screenshot).
+
+
+## 48. Sehen statt raten: `ui-shots` und der Blick in die Oberfläche
+
+Bis hierher war „ich sehe die Oberfläche nicht" eine Ausrede, keine Grenze: Qt
+rendert auch ohne Bildschirm. `tests/ui_shots.cpp` ist deshalb ein
+Entwicklerwerkzeug (kein Test) und macht zwei Dinge:
+
+1. **PNGs**: `QWidget::grab()` je Seite (`ui-shots/01-window-initial.png` …).
+   Brauchbar für Größen und Anordnung — der Text erscheint im *offscreen*-Plugin
+   allerdings als Kästchen, weil dort keine echte Font-Datenbank hängt. Das ist
+   ein Artefakt des Werkzeugs, kein Fehler der App.
+2. **Der Dump** (`ui-shots/ui-dump.txt`): der komplette Widget-Baum mit Klasse,
+   Objektname, Position/Größe, `HIDDEN`/`DISABLED` und **Text**, je Seite, plus
+   die Liste **jeder** QAction mit Haken `[x]`/`[ ]`. Das ist der Teil, der
+   wirklich Fehler findet.
+
+Was der erste Durchgang damit gefunden hat:
+
+- **Regression aus §47, sofort gefunden**: „Auswahl markieren" und „Markierung
+  aufheben" waren beim Start **aktiv**, weil ich das `setEnabled(false)` beim Bau
+  entfernt und durch den Connect ersetzt hatte — solange `updatePlaylistActions()`
+  nicht läuft, war der Qt-Default (aktiv) sichtbar. Beides ist wieder gesperrt.
+- **Die linke Leiste war der eigentliche „Durcheinander"-Ort.** Unter „AUF DIESEM
+  PC" standen die **fünf Sidebar-Kategorien** („Gerät, Musik, Videos, Podcasts,
+  Fotos") und riefen `showCategory()` — einen *anderen* Indexraum als das Menü
+  (`openLibraryCategory`). „Gerät" ist eine Geräte-Kategorie und hatte unter „PC"
+  nichts zu suchen; Hörbücher/Serien/Filme/Playlists fehlten ganz, obwohl das
+  Menü sie anbietet. Und der Abschnitt „AUF DIESEM IPOD" war **leer** — eine
+  Überschrift ohne Inhalt.
+  Jetzt tragen beide Abschnitte dieselben **sieben Medienkategorien** wie das
+  Menü (`libraryLocal0..6` → `openLibraryCategory`, `libraryDevice0..6` →
+  `openDeviceCategory`), mit den Labels aus derselben Tabelle („Hörbücher",
+  „Serien", „Filme"), und sie folgen der geöffneten Quelle: lokale Zeilen nur mit
+  PC-Index, Gerätezeilen nur mit Gerät. `openDeviceCategory` benennt die Kategorie
+  jetzt auch in der Standortleiste — vorher blieb dort „Gerät" stehen.
+- Der Fenstertest prüft das: 7+7 Zeilen, alte `libraryCategory*`-Zeilen **weg**,
+  lokale Zeilen gesperrt ohne PC-Index, Klick auf „Musik" öffnet die Geräte-Seite
+  und schreibt „Music" in die Standortleiste.
+
+Abnahme: `ctest` → 65/65. `ui-shots` läuft nach jedem UI-Schnitt und liefert
+PNGs plus Dump; der Dump ist die schnellste Art, „ist der Eintrag überhaupt
+erreichbar?" zu beantworten.
+
+**Was auch das nicht kann:** die Optik mit echter Schrift (Abstände, Fettungen,
+Farbkontraste) und das Verhalten mit einem echten Gerät. Dafür bleibt dein Blick
+nötig — aber ab jetzt kann ich jeden Verdacht vorher selbst nachsehen.
+
+## 49. Der Dump konnte nicht rechnen — und fand dann zwei echte Abschneider
+
+Der `ui-shots`-Dump aus §48 hatte einen Messfehler: er verglich jede Textbreite mit
+`horizontalAdvance(text) + 8`. Damit galt **jedes** Label als „CLIPPED", das genau so
+breit ist wie sein Text — die Kopfmarke und alle vier Formularlabels der
+Einstellungsseite zum Beispiel. Die Zahlen des Laufs: 23 `CLIPPED`, 24 `HEIGHT` (der
+Zuschlag von 4 px) und 102 `ZERO SIZE` (verborgene Qt-Interna wie
+Scrollarea-Viewports) — **ein** echter Befund darunter. Ein Werkzeug, das fast immer
+Alarm schlägt, ist keines.
+
+Der Dump vergleicht jetzt gegen das, was das Widget **selbst** anfordert:
+
+- `sizeHint()` (enthält bereits das Padding des Stylesheets) gegen die tatsächliche
+  Box → `CUT-HORIZONTAL` / `SQUASHED`.
+- `heightForWidth()` für umbrochene Labels → `CUT-VERTICAL`; deren `sizeHint()`
+  beschreibt den *ungebrochenen* Text und hätte jeden Absatz als zu hoch gemeldet.
+- Nur sichtbare Widgets, nur `QLabel`/`QPushButton`: der Hint einer Combo oder eines
+  Eingabefelds sagt nichts über seinen Inhalt.
+- Jeder Knoten trägt sein `hint WxH`, und am Ende steht eine Liste **Befunde (n)**
+  mit dem vollen Pfad (zusätzlich auf stdout). Das ist der Teil, den man liest.
+
+Übrig blieben zwei echte Fehler:
+
+1. **`podcastPageRefresh` war auf 220 px gedeckelt**, der Knopf braucht mit dem
+   Padding des Sheets 254 px — „Feeds aktualisieren" verlor sein Ende. Die Deckelung
+   war ein Notbehelf dagegen, dass ein `QPushButton` in einem `QVBoxLayout` sich über
+   die ganze Seite zieht. Jetzt eine Werkzeugleisten-Zeile (Knopf + Stretch):
+   natürliche Breite, linksbündig wie in der Referenz, ohne Deckel.
+2. **Die Tag-Fix-Zeile schnitt ihre Zahl ab.** Der Port hängte den Zähler an den Text
+   („Tags vereinheitlichen (12)"), 300 px in einer 264 px breiten Zeile. Die Referenz
+   zeigt ihn als **Badge** (`SidebarNavButton.setBadgeCount`), der Port jetzt auch:
+   `sidebarTagFixes` (Wortlaut) und `sidebarTagFixesBadge` (Zahl) in einer Zeile.
+   Die Zahl wird **nie** elidiert — sie ist die einzige sichtbare Kopie —, der
+   Wortlaut elidiert gegen den Rest und behält seinen vollen Text im Tooltip (wie die
+   Gerätezeile, sidebar.py:539-553). Beide Teile sind Klickziel, weil ein Klick auf
+   dem Label unter dem Cursor landet; der Badge folgt dem Verfügbarkeitszustand.
+
+**Der eigentliche Gewinn ist die Prüfung.** Dieselbe Rechnung läuft jetzt im
+Fenstertest (`qt_window_test.cpp`, vor `window.close()`): bei 1200×800 geht der Baum
+durch, und jedes sichtbare Label oder jeder Knopf, das/der kleiner als sein Hint ist
+(bei Umbruch: kleiner als `heightForWidth`), lässt den Test mit **Namen** scheitern.
+Genau dieser Lauf hat Fehler 2 gefunden, nachdem Fehler 1 behoben war — „still
+abgeschnittener Text" ist damit keine unsichtbare Fehlerklasse mehr.
+
+Der Test schaltet dafür durch **alle sechs Seiten** (Gerät, Bibliothek, Sync, Fotos,
+Einstellungen, Podcasts) und misst jede einzelne; der `ui-shots`-Dump zeigt weiterhin
+nur die jeweils sichtbare Seite.
+
+Abnahme: `ctest` → 65/65. `ui-shots` meldet in de und en **0 Befunde**.
+`sidebar-structure-and-state` prüft den Badge (Text, Sichtbarkeit, `(999+)`-Deckel,
+Verschwinden bei 0, Tooltip auf beiden Teilen, kein Teil breiter als seine Box) und
+den Klick auf den Badge; `qt-viewer-state-and-models` prüft den ganzen Fensterbaum.
+
+Nebenbei: Die Meldung des Foto-Tests behauptete noch „album creation is not ported",
+obwohl §47 das Gegenteil belegt; sie nennt jetzt den echten Grund (keine schreibbare
+Fotodatenbank). `ui-shots` schreibt nach `ui-shots/` im Arbeitsverzeichnis; das ist
+jetzt wie die übrigen erzeugten Artefakte ignoriert.
+
+**Grenze:** gemessen wird Text, nicht Überlappungen, Abstände oder Kontraste, und
+Dialoge werden nicht geöffnet. Einen Screenshot ersetzt das nicht; für die Optik mit
+echter Schrift bleibt dein Blick nötig.
+
+
+
+## 50. Näher an der Vorlage: Musikseite ohne Detailspalte, Podcasts ohne Gerät
+
+Zwei Rückmeldungen aus dem Test, beide berechtigt.
+
+### Die Detailspalte war eine Erfindung des Ports
+
+Unter „Auf diesem PC → Musik" stand neben der Titelliste eine dritte Spalte mit
+Titel, Interpret, Album, Genre, Jahr, Dauer und Datei des ausgewählten Titels. Die
+Referenz hat das nicht: `localMusicBrowser.py` zeigt eine Werkzeugleiste (Ansicht +
+Suche), die Album-/Künstlerkarten, die Titelliste und **darunter eine Statuszeile**
+(`:164`, `:341`, `:361`). Die Spalte wiederholte nur, was in der Tabelle schon steht —
+sie ist entfernt, samt `updateLibraryDetail`, ihrem Cover und den beiden Helfern, die
+nur sie benutzt hat (`year_text`, `duration_text`).
+
+An ihrer Stelle steht die Statuszeile der Vorlage: „12 Titel", mit gewähltem Album oder
+Künstler „PC Album · 12 Titel" und dem Tooltip „Dateien auf den iPod rechts ziehen".
+Sie zählt die sichtbare Liste und folgt damit dem Filter.
+
+### Podcasts brauchten ein Gerät — die Vorlage nicht
+
+„Podcast abonnieren" war grau, solange kein iPod offen war: `PodcastCatalog::open()`
+kannte nur `<Gerät>/iPod_Control/iOpenPodPodcasts/subscriptions.json`, und der Port
+öffnete den Katalog ausschließlich für ein Gerät. Die Referenz trennt das seit jeher
+(`podcasts/local_store.py`, `gui/widgets/localPodcastBrowser.py`): Abos des PCs liegen
+unter `<data>/library/podcasts/subscriptions.json` und brauchen kein Gerät.
+
+Der Port hat jetzt beide Wege:
+
+- `local_podcast_directory()` / `local_podcast_subscriptions_path()` /
+  `load_local_subscriptions()` / `save_local_subscriptions()` bilden `local_store.py`
+  nach: `<library>/podcasts`, vollständige Episodenliste (nicht nur die mit lokalem
+  Zustand), `ipod_db_track_id` genullt, ein flüchtiger Status (`on_ipod`,
+  `downloading`) gegen die Platte aufgelöst (`:232-238`), Feed-Beschreibung auf
+  Feed-Ebene (`:226-227`) und die Schlüssel `download_directory`, `download_roots`,
+  `imported_devices` neben der Liste (`:240`) **unverändert** übernommen. Ein kaputter
+  Host-Dokumentstand wird abgelehnt statt überschrieben.
+- `PodcastCatalog::open_local(<library>)` öffnet denselben Katalog gegen diesen Pfad;
+  `store()` schreibt je nach Herkunft das Geräte- oder das Host-Dokument.
+- `Window::syncPodcasts()` folgt der offenen Quelle: Gerät → Gerätedatei (Dock sichtbar),
+  sonst → PC-Katalog (Dock bleibt als Gerätefläche versteckt). Damit ist
+  „Abo hinzufügen…" im Menü **und** als Knopf auf der Podcast-Seite sofort nutzbar;
+  dessen Text nennt die Quelle („Abos dieses PCs…" / „Abos des geöffneten Geräts…").
+- „Auf diesem PC → Podcasts" ist die einzige Zeile dieses Abschnitts, die **ohne**
+  Mediathekindex navigiert (`localCategoryReady`): sie öffnet die Podcast-Seite. Die
+  View-Menü-Einträge und die Zeilen der Bibliotheksleiste folgen derselben Regel; alle
+  anderen Kategorien brauchen weiterhin einen offenen Index, weil sie dessen Scans
+  auswählen.
+- Neue Downloads landen wie in der Vorlage unter `<library>/podcasts/downloads`
+  (`local_store.py:39`) statt unter `<data>/podcasts`.
+
+Abnahme: `ctest` → 65/65. `podcast-store-tests` prüft den Host-Speicher (Pfad,
+vollständige Episoden, genullte Geräte-IDs, Statusauflösung, erhaltene Fremdschlüssel,
+Ablehnung eines kaputten Dokuments); die Python-Parität
+(`podcast_store_parity.py`) bleibt für den Gerätespeicher grün.
+`qt-viewer-state-and-models` prüft, dass Abonnieren **ohne** Gerät möglich ist
+(Menü, Dock-Knopf, Seitenknopf), dass die Seite den PC-Katalog nennt, der Geräte-Dock
+verborgen bleibt und die Musikseite die Statuszeile statt der Detailspalte zeigt.
+
+**Grenze:** Das Abo selbst lädt den Feed über das Netz; der Test prüft die Freigabe
+und den Speicher, nicht einen echten Feed-Download. Die Such-/Importwege der Vorlage
+(`podcastSearchDialog.py`, `subscriptionImport.py`) sind weiterhin nicht portiert —
+der Port fragt die Feed-Adresse ab.
+
+
+## 51. Die rechte Seitenleiste gehört dem iPod
+
+Rückmeldung: Unter „Musik" in der rechten Seitenleiste erschien die Musik **des PCs**.
+Die Ursache war strukturell, nicht kosmetisch:
+
+- `Window::showCategory()` schickte „Musik" und „Videos" durch `applyCategoryFilter()`,
+  und das filterte `snapshot_` — also **die gerade offene** Sammlung. War ein
+  PC-Mediathekindex offen, war das die PC-Sammlung.
+- `Window::openDeviceCategory()` stieg bei `snapshot_->host_index` sofort aus. Mit
+  offenem PC-Index funktionierten deshalb auch die Zeilen „Auf diesem iPod" nicht.
+
+Die Referenz trennt beides sauber: die Kategorien der Seitenleiste sind die des
+Gerätebrowsers (`sidebar.py:1062`), und die DeinTunes-Shell hängt die
+Geräte-Kurzwege mit `podsyncShell.add_device_shortcuts()` an die Seitenleiste;
+deren Klick ruft `library_navigation.open_device_category()` →
+`_library_source = "ipod"`. Die PC-Kategorien liegen dagegen im linken Bereich
+(„AUF DIESEM PC", `podsyncShell.PodSyncLibraryPane`).
+
+Der Port folgt jetzt dem:
+
+- `showCategory("Musik"/"Videos")` ruft `openDeviceCategory(<Medienzeile>)`; die
+  Seitenleiste öffnet damit **immer** die iPod-Sammlung mit diesem Filter.
+- Neu: `deviceRootOf(snapshot)` — dieselbe Pfadprüfung wie `deviceRoot()`, aber für
+  einen bestimmten Datenstand. Beide nutzen `deviceRootOf()`; `openDeviceCategory()`
+  und die Zeilen-Freigabe fragen nach `device_snapshot_`, damit ein offener PC-Index
+  das Gerät nicht mehr verdeckt. `deviceRoot()` bleibt „Wurzel der aktiven Ansicht"
+  für die Geräteaktionen.
+- „Musik"/„Videos" sind **gesperrt**, solange kein iPod geladen ist
+  (`library_navigation.py:17-20` sperrt die Geräte-Kurzwege ohne Gerät), also auch
+  nicht mehr als toter Klick auf eine PC-Seite.
+- `applyCategoryFilter()` ist entfallen — es hatte keinen Aufrufer mehr.
+
+Abnahme: `ctest` → 65/65. `qt-viewer-state-and-models` prüft neu: ohne Gerät sind
+„Musik"/„Videos" gesperrt und ein Klick öffnet keine PC-Seite; mit **gleichzeitig**
+offenem PC-Index und Gerät zeigt die Seitenleiste nach „Musik" die iPod-Titel
+(erkannt daran, dass sie keinen lokalen Dateipfad tragen, während der PC-Titel einen
+hat). `ui-shots` → 0 Befunde, im Dump sind `sidebarCategory1/2` ohne Gerät `DISABLED`.
+
+**Offen (bewusst nicht in diesem Schritt):** Die Zeile „Fotos" der Seitenleiste ist
+weiterhin immer sichtbar; die Referenz blendet sie grundsätzlich aus
+(`library_navigation.py:11 setPhotoVisible(False)`). *(Die Doppelung der
+Geräte-Kategorien in linker Leiste und Seitenleiste ist mit §53 entfallen.)*
+
+## 52. Kein Podcast-Dock mehr über der Geräteansicht
+
+Rückmeldung: Beim Verbinden eines iPods erschien ein „Spaltenwust" mit einer
+Podcast-Abonnieren-Fläche **unter** den eigentlichen Spalten, Titelzählern und
+weiterem.
+
+Die Ursache: `Window::syncPodcasts()` rief beim Öffnen eines Geräts
+`podcast_dock_->show()`. Der Dock ist ein `QDockWidget` im unteren Bereich — eine
+zweite Knopfreihe (Abo hinzufügen, Aktualisieren, Herunterladen, Auf den iPod,
+Entfernen, Einstellungen, Ablage anwenden) plus zwei Tabellen mit eigenen Spalten,
+direkt unter der Titelliste.
+
+Die Referenz hat so einen Dock **nicht**: Podcasts sind dort eine Seite im
+Musikbrowser (`musicBrowser.stack` Index 2) — und deren Werkzeugleiste ist bewusst
+minimal: `localPodcastBrowser.py:59-62` blendet die Aktionsknöpfe aus („Actions live
+in the app menu"), nur der Status steht im Kopf; rechts bleibt **ein** Knopf
+„Podcast abonnieren…" (`:85-89`). Alle übrigen Aktionen liegen im Anwendungsmenü.
+
+Der Port folgt dem jetzt:
+
+1. **Der Dock öffnet sich nie von selbst.** Er bleibt die Zusatzansicht
+   (`Ansicht → „Podcast-Abos anzeigen"`) und erscheint nur, wenn der Nutzer ihn
+   verlangt.
+2. **Die Podcast-Seite trägt die Werkzeugleiste der Referenz:** „Feeds aktualisieren"
+   links, „Podcast abonnieren…" rechts, sonst nichts. Herunterladen, Senden,
+   Entfernen, Einstellungen und Ablage anwenden bleiben im Podcast-Menü; sie wirken
+   auf die Auswahl im Baum der Seite, weil ein Baumklick die Zeilen der Dock-Tabellen
+   mitführt (`selectPodcastTreeRow`). *(Ein Zwischenstand mit sieben Textknöpfen auf
+   der Seite hat genau den Fehler reproduziert, den dieser Abschnitt behebt: der
+   Layout-Test meldete sieben auf 82 px gequetschte Knöpfe bei 1200 px Fensterbreite —
+   die Referenz hat sie deshalb im Menü.)*
+3. **Die Seite bekommt eine eigene Statuszeile** (`podcastPageStatus`). Ohne sie wäre
+   ein Refresh aus dem Menü stumm geblieben, weil der Statustext im verborgenen Dock
+   saß. `Window::setPodcastStatus()` schreibt beide Stellen aus einer Quelle
+   (`podcastBrowser._set_status`).
+
+Abnahme: `ctest` → 65/65. `qt-viewer-state-and-models` prüft: nach dem Öffnen eines
+Geräts **mit** Abo bleibt der Dock unsichtbar, die Seite bietet „Podcast abonnieren…"
+aktiv an, sie trägt **keinen** Herunterladen-/Entfernen-/Einstellungen-Knopf (die
+liegen im Menü), und ihre Statuszeile meldet den Katalogzustand. `ui-shots` → 0
+Befunde; im Dump steht `podcastDock … HIDDEN`, die Seite zeigt Werkzeugleiste, Baum
+und Statuszeile.
+
+**Offen:** Der Dock existiert weiter für seine eigenen Ansichten („Nur ungespielte
+Folgen", Zählermodi, „Neueste Podcasts"/„Podcastreihen"). Ziel bleibt, diese in die
+Seite zu holen und den Dock ganz zu entfernen — dann gibt es nur noch eine
+Podcast-Oberfläche, wie in der Referenz.
+
+## 53. „Auf diesem iPod" gehört nicht in die linke Leiste
+
+Rückmeldung: Links stand neben „AUF DIESEM PC" auch „AUF DIESEM IPOD" — doppelt, denn
+die Geräte-Kategorien sind rechts. Berechtigt; die Doppelung war meine Zutat aus §48,
+keine der Vorlage.
+
+Die Referenz teilt es eindeutig:
+
+- **Links** (`podsyncShell.PodSyncLibraryPane`): Kopf „AUF DIESEM PC" plus die sieben
+  Kategorien der lokalen Bibliothek — sonst nichts.
+- **Rechts** (`podsyncShell.add_device_shortcuts`, :63-82): Kopf „AUF DIESEM IPOD" und
+  die Geräte-Kategorien in der Seitenleiste.
+
+Der Port hat den Geräte-Abschnitt der linken Leiste deshalb entfernt: `libraryDevice*`,
+`librarySectionDevice`, deren Freigabe in `updateDeviceActions()` und die
+Beschriftung in `retranslate()` sind weg, samt CSS-Selektor in `design.hpp`. Links
+stehen jetzt genau sieben Zeilen „AUF DIESEM PC"; `ui-shots` zeigt sie einzeln mit
+`libraryLocal0…6`.
+
+Die Geräte-Kategorien bleiben vollständig erreichbar — über die rechte Seitenleiste
+(Gerät, Musik, Videos, Podcasts, Fotos) und über **Ansicht → „Auf diesem iPod"**
+(sieben Einträge, `view_device_actions_`, freigeschaltet mit einem Gerät).
+
+Abnahme: `ctest` → 65/65. `qt-viewer-state-and-models` prüft: kein
+`librarySectionDevice`, keine `libraryDevice*`-Zeile, sieben `libraryLocal*`-Zeilen;
+mit Gerät öffnet die **Seitenleiste** „Musik" die iPod-Titel und die Ortsleiste nennt
+„Music". `ui-shots` → 0 Befunde.
+
+**Offen:** `Ansicht → „Auf diesem iPod" → Playlists` bleibt wirkungslos, weil die
+Playlist-Gruppenzeile des Quellbaums nicht auswählbar ist (`SourceModel::flags`) und
+`activateSource()` sie deshalb verwirft — das war schon vorher so und braucht einen
+eigenen Schritt (Geräte-Playlists als eigene Seite wie `playlistBrowser` der Vorlage).
+Zusätzlich: Der Testpfad `build-Qt-Release\app\DeinTunes.exe` war zuletzt veraltet
+(§52-Nachtrag: Deploy erfolgt jetzt nach jedem Build, `check_cpp_desktop_runtime.py`
+grün, Startskript nimmt die neuere Datei).
+
+
+## 54. Keine „iTunesDB"-Spalte: der Quellbaum ist Navigation, nicht Ansicht
+
+Rückmeldung: Neben der linken Leiste stand eine Spalte „iTunesDB".
+
+Sie war der Quellbaum (`sourceTree`) des Ports. Er trägt als Wurzelzeile den
+Dateinamen der Datenbank (`SourceModel::data`, `QFileInfo(source_path).fileName()`),
+darunter die Kategorien mit ihren Zählern. Zwei Stellen machten ihn sichtbar, obwohl
+der Aufbau ihn versteckt:
+
+1. `publish()` rief nach jedem neuen Datenstand `source_tree->show()`.
+2. `QSplitter::setSizes({210, 660, 250, 160})` mit vier Kindern: `setSizes()` macht
+   jedes Kind sichtbar, das eine Größe ungleich null bekommt — also auch die zuvor
+   versteckten Bäume.
+
+Die Vorlage hat dort keinen Baum: ihr Gerätebrowser zeigt die Titelliste (mit Artwork)
+und die Kategorien kommen aus der Seitenleiste/ dem Ansicht-Menü
+(`musicBrowser.py:110-209`). Der Port folgt dem jetzt:
+
+- `tree_`/`pc_tree_` sind reine Navigationszustände: als Kind der Geräteseite erzeugt,
+  versteckt, **nicht** im Splitter. `openDeviceCategory()`/`activateSource()` setzen
+  weiterhin ihre Auswahl — das ist der Filterweg.
+- Der Splitter hält nur noch die Titelliste und eine schmale Artwork-Spalte
+  (`coverPane`, 166 px, Bild 150 × 150 oben). Die Spalte bleibt immer stehen; vorher
+  wurde das Bild ein- und ausgeblendet und die Liste sprang dabei.
+- Ablegen per Drag & Drop zielt jetzt auf die **Liste** (`table_->viewport()`), nicht
+  mehr auf den unsichtbaren Baum. Erlaubt ist es, wenn die gezeigte Kategorie Musik,
+  Podcasts oder Hörbücher ist (`committed_.category`).
+
+**Neues Prüfwerkzeug:** `ui-shots --fixture <ordner>` schreibt ein echtes
+iPod-Verzeichnis (`iPod_Control/Device/SysInfo`, `iTunesDB`, Nutzdateien) mit der
+Datenbankform der Qt-Tests und öffnet es. Damit lässt sich die Geräteansicht ohne
+Hardware ansehen — genau dafür war dieser Fehler vorher unsichtbar.
+
+Abnahme: `ctest` → 65/65; neu: mit einem Gerät ist weder `sourceTree` noch
+`pcSourceTree` sichtbar. `ui-shots --fixture` → 0 Befunde, Dump: `trackTable 676x760`,
+`coverPane 166x760`, beide Bäume `HIDDEN`.
+
+
+## 55. Der Port arbeitet auf den Daten der Vorlage
+
+Die Vorlage hält Einstellungen, PC-Index und Podcast-Katalog unter **einem** tragbaren
+Datenverzeichnis (`<dir>/settings` und `<dir>/data/library`; `settings_paths.py:10-70`).
+Der Port rechnete zwar mit demselben Vertrag, wurde aber ohne diese Umgebung gestartet
+und zeigte deshalb auf `~/iOpenPod/library` — die echten Abos lagen woanders.
+
+- **`--data-dir <pfad>`** setzt `PODSYNC_NATIVE_DATA_DIR` vor dem ersten Lesezugriff;
+  `Start-DeinTunes-CPP.vbs` reicht Argumente bereits weiter.
+- **Größengrenze korrigiert:** `read_document()` lehnte Dateien über 16 MiB ab. Der
+  echte Katalog der Vorlage ist **28,9 MB** (`runtime/native-state/data/library/podcasts/
+  subscriptions.json`), wurde also verworfen. Grenze jetzt 256 MiB.
+- **`ui-shots` zeigt Modellinhalte:** der Podcast-Baum wird mit Namen und Anzahl
+  ausgegeben — der Widget-Dump allein konnte nicht zeigen, *welche* Daten geladen sind.
+
+Nachweis mit einer Kopie der echten Daten (`build-Qt-Release/realdata`):
+`ui-shots` meldet **„Podcast-Baum: 61 Sendungen"** (u. a. Machine Gods, Hard Fork,
+Radiowissen, 99% Invisible, Stay Forever), die Statuszeile der Seite bleibt leer —
+also kein Ladefehler und kein leerer Katalog. `ctest` → 65/65.
+
+Start gegen die echten Daten:
+`DeinTunes.exe --data-dir "C:\Users\Michael\Desktop\PodSync\runtime\native-state"`.
+
+**Nächste Vorlagen-Lücken** (in `settings.json` der Vorlage belegt):
+`show_art_in_tracklist: true` (Cover in den Listenzeilen statt der 166-px-Spalte) und
+`track_list_columns_by_content` (eigene Spaltensätze für Musik, Podcast, Video,
+Playlist, Hörbuch — der Port hat vier feste Spalten). Dazu der noch fehlende
+OPML-/`.itl`-Import.
+
+
+## 56. Spalten der Titelliste nach der Vorlage
+
+Bis hierher hatte der Port vier feste Spalten (Titel, Interpret, Album, Dauer) — in der
+Vorlage hat **jeder Inhaltstyp seinen eigenen Spaltensatz**
+(`gui/widgets/MBListView.py:563-587`), dessen Breiten das Einstellungsfile je Inhalt
+speichert (`track_list_columns_by_content`, `:663-676`).
+
+Der Port liest die Vorlage jetzt ab, statt zu raten:
+
+| Inhalt | Spalten (Reihenfolge wie in der Vorlage) |
+|---|---|
+| Musik | Titel, Interpret, Album, Genre, Jahr, Dauer, Hinzugefügt |
+| Podcast | Titel, Interpret, Album, Dauer, Veröffentlicht, Hinzugefügt |
+| Hörbuch | Titel, Interpret, Album, Dauer, Hinzugefügt |
+| Video | Titel, Interpret, Album, Dauer, Medienart, Hinzugefügt |
+| Playlist | #, Titel, Interpret, Album, Genre, Jahr, Dauer, Hinzugefügt |
+
+Die Vorlage nennt zusätzlich `track_number`, `rating`, `play_count_1`,
+`chapter_count`, `Description Text`, `size`, `bitrate`, `bookmark_time`. Diese Spalten
+**fehlen bewusst**: `LibraryTrack` trägt ihre Werte nicht, und eine leere Spalte würde
+eine Angabe vortäuschen, die die Bibliothek nicht hat.
+
+Weiter umgesetzt:
+
+- `TrackModel::content()` schaltet den Satz nach der gezeigten Kategorie
+  (`trackContent()`: Playlist → Playlist-Satz, Podcasts/Hörbücher/Video/… → ihr Satz),
+  `publish()` ruft es nach jeder neuen Sammlung auf.
+- **Breiten** aus `track_list_columns_by_content` (`SettingsStore::columnWidths`), je
+  Spalte über ihren Vorlagenschlüssel; ohne gespeicherten Wert gilt ein Standard. Die
+  Vorlage zieht das im Konstruktor einmal, damit die leere Liste nicht springt.
+- **Sortierung** folgt der Spalte: Titel/Interpret/Album/Dauer, `Jahr` und
+  `Veröffentlicht` → `date_released`, `Hinzugefügt` → `date_added`, alles andere bleibt
+  Quellreihenfolge (`TrackModel::requestSort` nimmt jetzt `TrackSort` statt Spaltenindex).
+- Numerische Spalten (Jahr, #) sind rechtsbündig wie `NUMERIC_COLUMNS` der Vorlage.
+- `ui-shots` gibt Spaltensatz und Breiten aus — der Nachweis ist damit reproduzierbar.
+
+Abnahme: `ctest` → 65/65 (neu: Musik-, Podcast- und Playlist-Sätze samt Reihenfolge
+und die Stundenformatierung in der richtigen Spalte). `ui-shots` mit den echten Daten
+der Vorlage: `Titel 524px, Interpret 264, Album 185, Genre 119, Jahr 56, Dauer 70,
+Hinzugefügt 100` — genau die Werte aus `track_list_columns_by_content.music`.
+
+**Offen:** `show_art_in_tracklist` (32-px-Artwork-Spalte) ist noch nicht umgesetzt; sie
+ersetzt dann die 166-px-Cover-Spalte der Geräteseite.
+
+## 57. "Podcast-Reiheneinstellungen" ist ein Strip, kein Fenster
+
+Der Menüeintrag **Bearbeiten → Podcast-Reiheneinstellungen** schaltete im Port das
+gesamte Podcast-Dock (zwei Tabellen) ein und aus — und die Werte selbst lagen in einem
+selbst erfundenen Dialog. Beides ist falsch:
+
+- `podsyncHeader.py:54-55`: der Eintrag ist ein *checkable* Menüpunkt.
+- `podsyncHeader.py:198-199`: er hängt an `browser._feed_settings_button`, also an der
+  Einstellungsleiste des Podcast-Browsers — nicht an einer Ansicht.
+- `podsyncHeader.py:249`: der Eintrag ist nur mit gewähltem Abo aktiv.
+- `podcastBrowser.py:1984-2021`: die Leiste ist ein `QFrame` mit einem **FlowLayout**
+  (Abstand 12), fünf Paaren „Label + Steuerelement“, standardmäßig versteckt, und
+  speichert bei jeder Änderung (`:2012-2017`).
+
+Der Port hat jetzt genau das: `PodcastFeedSettings` (`cpp/desktop/podcast_feed_settings.hpp`)
+mit Folgenzahl, Füllmodus, Entfernmodus, „Gehört → entfernen“ und „Entfernen ab Alter“ im
+FlowLayout (`cpp/desktop/flow_layout.hpp`), versteckt ab Start, speichernd bei jeder
+Änderung. Die Vorlage hat *einen* Browser, der Port zwei Oberflächen, also besitzt jede
+ihre eigene Leiste:
+
+| Oberfläche | Katalog | Aufruf |
+|---|---|---|
+| Podcast-Seite | PC-Abos | Menüeintrag (bringt die Seite nach vorn) |
+| Podcast-Dock (Gerät) | Geräte-Abos | Knopf „Ablage-Einstellungen“ im Dock |
+
+Dabei gefundener Fehler: ein Seitenwechsel verlor die gewählte Podcastreihe (die
+aktuelle Zeile der Abo-Tabelle wurde ungültig), wodurch die Leiste dauerhaft deaktiviert
+blieb. Der Port merkt sich die Reihe jetzt in `podcast_selected_row_` und
+`podcastSelectedFeedRow()` fällt darauf zurück — wie `_selected_feed` der Vorlage.
+
+Abnahme: `ctest` 65/65; neue Prüfungen: beide Leisten starten versteckt, der Menüeintrag
+zeigt die Seiten-Leiste und wechselt auf die Podcast-Seite, der Dock-Knopf zeigt die
+Geräte-Leiste mit den gespeicherten Werten (3 / „newest“ / „never“), eine Änderung auf 7
+landet in der Abo-Datei des Geräts, erneutes Drücken versteckt sie wieder. `ui-shots`
+meldet keine Befunde; die Layout-Invariante hätte die gequetschten Labels der ersten
+Fassung gefunden (55 px statt 228 px Hinweisbreite) — deshalb das FlowLayout.
+
+
+## 58. Artwork-Spalte statt Cover-Kasten, Foto-Viewer nennt seinen Platzhalter
+
+Zwei Kästen, die die Vorlage nicht hat bzw. anders füllt:
+
+**Geräteseite.** Der Port stellte neben die Titelliste eine eigene Spalte
+(`#coverPane`, 166 px) mit einem 150×150-Kästchen darin — ein Kasten im Kasten, den
+niemand bestellt hat. Die Vorlage zeigt das Cover **in der Zeile**
+(`settings.json: show_art_in_tracklist`, `MBListView.py:634-649`: 32-px-Thumbnail in
+einer 44 px breiten Spalte, `_art_column_width() = ART_THUMB_SIZE + ART_THUMB_COLUMN_PADDING`).
+Der Port hat jetzt genau das: `TrackModel::Column::artwork` als erste Spalte (leere
+Überschrift wie in der Vorlage, feste 44 px, `DecorationRole` mit gecachtem
+ArtworkDB-Vorschaubild), `QTableView::setIconSize(32, 32)`, kein Splitter und kein
+Cover-Fenster mehr. Geschaltet wird sie über `SettingsStore::showArtworkInTracklist()`.
+
+Nebenbefund: die Album-/Interpret-Gruppierung und der Proxy-Filter benutzten feste
+Spaltennummern (Album = 2, Interpret = 1). Mit der Artwork-Spalte verschiebt sich alles
+um eins — jetzt liefert `TrackModel::columnOf()` die Nummer, und der Test, der die
+Statuszeile prüft, hat den Fehler sofort gefunden.
+
+**Fotoseite.** Der Viewer rechts (in der Vorlage vorhanden: `photoBrowser.py:588-642`,
+`photoViewer.py:41`) zeigte bei fehlender Auswahl ein leeres 120-px-Feld. Die Vorlage
+beschriftet es: `photoViewer.py:318` setzt „Select a photo“, `:335` „Preview unavailable“.
+Der Port macht dasselbe („Foto auswählen“ / „Vorschau nicht verfügbar“) und nutzt die
+Höhe der Vorlage (280 px).
+
+Abnahme: `ctest` 65/65; neue Prüfungen: `coverPane`/`coverPreview` existieren nicht mehr,
+`iconSize` ist 32×32, die Musik-Spalten lauten `"", Titel, Interpret, Album, Genre, Jahr,
+Dauer, Hinzugefügt`, die Artwork-Spalte bleibt bei 44 px, Podcast- und Playlist-Sätze
+ebenso mit führender Leerspalte. `ui-shots`-Dump: `Spalten der Titelliste (8)` mit
+`0 «» 44px`, danach die gespeicherten Breiten der Vorlage; `photoViewerPreview` zeigt
+«Foto auswählen». Keine Befunde.
+
+
+
+## 59. Folgenzeile trägt ihre Inhaltsangabe (statt einer zweiten Zeile mit dem Titel)
+
+Beim Aufklappen einer Podcastreihe stand unter einer Folge noch einmal die Folge — mit
+Namen. Ursache: der Port hängte die Inhaltsangabe als **eigene Kindzeile** unter jede
+Folge. In der Vorlage gehört sie **in die Folgenzeile**:
+
+- `podcastShowDelegate.py:52-59`: Zeile 1 = Titel, Zeile 2 = die Inhaltsangabe in kleiner,
+  gedämpfter Schrift, einzeilig gekürzt.
+- `podcastTree.py:179`: Zeilenhöhe 60 px mit Inhaltsangabe, 40 px ohne.
+- `podcastTree.py:159-166`: eine Zeile *unter* der Folge gibt es nur beim Aufklappen, und
+  sie zeigt dann den **vollen** Text.
+- `podcastTree.py:182`: der Tooltip verspricht „Aufklappen, um die vollständige
+  Inhaltsangabe zu lesen“ — also mehr, als die Zeile schon zeigt.
+
+Genau dort lag der Fehler: **287 der 23 259 Folgen** in der Bibliothek des Nutzers
+wiederholen im Feld `description` ihren eigenen Titel (z. B. „Otherworld – Episode 43:
+The Animal Spirit“). Die Kindzeile zeigte damit denselben Text noch einmal.
+
+Der Port macht es jetzt wie die Vorlage:
+
+- `PodcastRowDelegate` (`cpp/desktop/podcast_row_delegate.hpp`) zeichnet die Folgenzeile
+  zweizeilig (Titel, darunter die Inhaltsangabe gedämpft und gekürzt); `sizeHint` liefert
+  60 px bzw. 40 px.
+- `PodcastTreeModel::DescriptionRole` (`Qt::UserRole + 32`, wie `DESCRIPTION_ROLE` der
+  Vorlage) liefert diese Angabe; `podcast_tree_view_` bekommt den Delegate und
+  `setUniformRowHeights(false)`.
+- `PodcastTreeModel::has_details()` öffnet eine Zeile unter der Folge **nur**, wenn die
+  Inhaltsangabe mehr sagt als der Titel. Wiederholt sie ihn, bleibt sie in der Zeile —
+  kein Aufklapp-Pfeil, keine doppelte Zeile.
+
+Abnahme: `ctest` 65/65 mit einem neuen, modellnahen Block: die Rolle der Folgenzeile trägt
+die Inhaltsangabe, bei „Inhaltsangabe == Titel“ gibt es keine Kindzeile, die Zeilenhöhe ist
+60 px, bei ausführlicher Inhaltsangabe liefert das Aufklappen den vollen Text. `ui-shots`
+mit den 61 echten Abos: „Machine Gods“ (echte Inhaltsangabe) zeigt weiterhin die
+Aufklapp-Zeile, Folgen mit Titel-Wiederholung nicht; keine Layout-Befunde.
+
+
+## 60. Werkzeugleiste der PC-Seite nach der Vorlagen-Oberfläche
+
+Die Referenz-Oberfläche (Screenshot des Nutzers) zeigt über der Titelliste **eine** Zeile:
+Ansichtsauswahl `Titel ▾`, `Neu einlesen`, `Tags bearbeiten…`, dann das Suchfeld
+„Mediathek durchsuchen…". Der Port hatte dort Suchfeld, ein **Sortierfeld** und ein
+Gruppenfeld — die Sortierbox gibt es in der Vorlage nicht (ihre Tabelle sortiert über den
+Kopf, `localMusicBrowser.py:68-78`).
+
+Jetzt wie die Vorlage (`localMusicBrowser.py:141-161`):
+
+| Element | Objektname | Vorlage |
+|---|---|---|
+| Ansicht: Titel / Alben / Künstler / **Genres** | `libraryView` | `:141-144` (`music_view`) |
+| „Neu einlesen" | `libraryRescan` | `:153` (`rescan`) |
+| „Tags bearbeiten…" | `libraryEditTags` | `:153` (`edit_tags`) |
+| Suchfeld „Mediathek durchsuchen…" | `libraryFilter` | `:160` |
+
+- `rescanLibrary()` liest den offenen PC-Index neu ein (`:267`).
+- `editLocalFileTags()` ist der Datei-Tag-Dialog der Vorlage (`:418-431`): Titel,
+  Interpret, Album, Genre des gewählten lokalen Titels, geschrieben über
+  `write_id3v2_tag`/`write_mp4_tags` und `QSaveFile` (die Originaldatei bleibt bei einem
+  Fehlschlag unversehrt).
+- Die Gruppierung kennt jetzt auch **Genres** (`libraryGroupColumn`, `:143`).
+
+Abnahme: `ctest` 65/65 (Toolbar-Prüfung: `libraryView` mit vier Einträgen,
+`libraryRescan`, `libraryEditTags`, kein `librarySort`); `ui-shots`-Dump zeigt die Zeile
+in dieser Reihenfolge (`Titel` 132 px, „Neu einlesen" 170 px, „Tags bearbeiten…" 218 px,
+Suchfeld „Mediathek durchsuchen…"), keine Befunde.
+
+### Offene Abweichungen zur Vorlagen-Oberfläche (nächste Schritte)
+
+Der Screenshot zeigt rechts eine deutlich reichere Geräteleiste als der Port. Was fehlt:
+
+1. Cover-Thumbnail über dem Gerätenamen.
+2. „Speicher"-Block mit Balken und „27 GB frei", „Datenbank" mit „2 % belegt".
+3. Aufklappbares „Technische Details".
+4. Knopfreihe „Auswählen…" / „Auswerfen" (der Port hat „Auswerfen" nur als Textzeile).
+5. „⚙ Sync-Einstellungen…".
+6. Abschnitt **VERWALTUNG** mit „Backups" und „Tags vereinheitlichen" (Port: nur die
+   Tag-Zeile ohne Überschrift).
+7. Abschnitt **AUF DIESEM IPOD** mit sieben Zeilen (Musik, Podcasts, Hörbücher, Serien,
+   Filme, Videos, Playlists — `sidebar.py:1062`). Der Port hat fünf Zeilen in falscher
+   Reihenfolge (Gerät, Musik, Videos, Podcasts, Fotos).
+
+
+## 61. Rechte Seitenleiste: sieben Kategorien, zwei Abschnitte, Backups
+
+Der Screenshot der Vorlage zeigt die Geräteleiste mit **"AUF DIESEM IPOD"** über sieben
+Zeilen und **"VERWALTUNG"** über Backups und der Tag-Zeile. Der Port hatte fünf Zeilen in
+eigener Reihenfolge (Gerät, Musik, Videos, Podcasts, Fotos) und keine Überschriften.
+
+Jetzt nach `sidebar.py:1062` und `:1027-1039`:
+
+| Zeile | Objektname | Vorlage / Wirkung |
+|---|---|---|
+| — (Gerätewurzel) | — | Karte/Brotkrume, kein Eintrag; `clearCategory()` |
+| Musik | `sidebarCategory0` | iPod-Musik (`openDeviceCategory(0)`) |
+| Podcasts | `sidebarCategory1` | Podcast-Seite (PC-Abos, ohne Gerät nutzbar) |
+| Hörbücher | `sidebarCategory2` | `openDeviceCategory(2)` |
+| Serien | `sidebarCategory3` | `openDeviceCategory(3)` |
+| Filme | `sidebarCategory4` | `openDeviceCategory(4)` |
+| Videos | `sidebarCategory5` | `openDeviceCategory(5)` |
+| Playlists | `sidebarCategory6` | `openDeviceCategory(6)` |
+| **AUF DIESEM IPOD** | `sidebarSectionDevice` | Abschnittsüberschrift |
+| **VERWALTUNG** | `sidebarSectionMaintenance` | Abschnittsüberschrift |
+| Backups | `sidebarBackups` | öffnet `showDeviceBackups()` (`:1029`) |
+
+„Fotos" ist weg: die Vorlage hat dafür keinen Eintrag, die Seite hängt am Ansicht-Menü
+und dessen Eintrag folgt der Fotodatenbank des Geräts.
+
+Nebenbefunde, die dabei auffielen und behoben wurden:
+
+- `ensureSelectedVisible()` behandelte „keine Kategorie" als unsichtbare Auswahl und
+  wählte beim ersten Refresh „Musik" — die Gerätewurzel war damit nicht haltbar. Der
+  Zustand `kSidebarDeviceCategory = -1` wird jetzt respektiert.
+- Die Freigabe der Zeilen hing an `device_snapshot_`, das `publish()` nur bei einem neuen
+  Quellwechsel setzt; die Seitenleiste zeigte dadurch einen geladenen iPod als „gesperrt".
+  Gating und `openDeviceCategory()` lesen jetzt den **angezeigten** Snapshot — dieselbe
+  Quelle, die auch die Gerätekarte füllt.
+
+Abnahme: `ctest` 65/65 (Sidebar-Test: sieben deutsche und englische Labels in
+Vorlagenreihenfolge, beide Abschnittsüberschriften, Backups-Zeile, `clearCategory()`;
+Fenster-Test: gesperrte Zeilen ohne Gerät, Podcasts-Zeile öffnet die Podcast-Seite,
+Gerätewurzel + Klick auf „Musik" öffnet die iPod-Musik). `ui-shots`-Dump:
+
+```
+QLabel "sidebarSectionDevice"      [12,32  264x12] «AUF DIESEM IPOD»
+QPushButton "sidebarCategory0..6"  «Musik» «Podcasts» «Hörbücher» «Serien» «Filme» «Videos» «Playlists»
+QLabel "sidebarSectionMaintenance" [12,332 264x12] «VERWALTUNG»
+QPushButton "sidebarBackups"       [12,352 264x32] «Backups»
+```
+
+Keine Layout-Befunde.
+
+### Offen (nächste Schritte)
+
+1. Speicher-/Datenbank-Block mit Balken (`sidebar.py:211-290`: `Speicher`, `27 GB frei`,
+   `Datenbank`, `2 % belegt`).
+2. Aufklappbares „Technische Details" (`:324`).
+3. Knopfreihe „Auswählen… / Auswerfen" (`:988`, `:190`) und „⚙ Sync-Einstellungen…"
+   (`:1013`) — „Auswerfen" ist derzeit eine Textzeile.
+4. Cover-Thumbnail über dem Gerätenamen.
+
+
+## 62. Podcast-Katalog folgt der Oberfläche, Folgen tragen ihre Bilder
+
+**Falsche Quelle.** Der Knopf „Podcasts" in der rechten Leiste gehört zum iPod
+(`sidebar.py:1062`), zeigte aber die Abos des PCs. Ursache: der Podcast-Browser hatte
+keinen Begriff von „welche Quelle", `syncPodcasts()` lief nur beim Öffnen/Schließen eines
+Geräts, und die Seite selbst machte nur `setPage()`. War der Katalog vorher lokal geöffnet
+worden (Start ohne Gerät), blieb er lokal.
+
+Jetzt gibt es `Window::openPodcasts(bool device_source)`:
+
+| Aufruf | Quelle | Vorlage |
+|---|---|---|
+| rechte Leiste „Podcasts" | Geräte-Abos | `sidebar.py:1062` |
+| linke Leiste „Podcasts" | PC-Abos | `podsyncHeader.py:70` |
+| `publish()` einer Gerätebibliothek | Geräte-Abos | Vorlage folgt der aktiven Quelle |
+
+Ohne Gerät fällt die Gerätezeile auf den PC-Katalog zurück (den einzigen, den es dann
+gibt). Die Seite nennt die Quelle in `podcastPageHint` („Abos des geöffneten Geräts" /
+„Abos dieses PCs"), was der Test prüft.
+
+**Fehlende Bilder.** Weder `PodcastFeedModel` noch `PodcastTreeModel` lieferten Artwork,
+und der neue zweizeilige Delegate zeichnete nur Text. Jetzt:
+
+- `Qt::DecorationRole` in beiden Modellen; **Folgenzeilen tragen das Bild ihrer Sendung**
+  (`podcastTree.py:176`: `child.setIcon(0, group.icon(0))`).
+- `PodcastRowDelegate` malt ein 32-px-Bild links und rückt beide Textzeilen dahinter
+  (`podcastShowDelegate.py:49`).
+- `Window::podcastIcon()` dekodiert `PodcastFeed::artwork_path` einmal je Datei und cacht
+  das Ergebnis (auch das leere).
+
+Grenze, die der Port nicht überschreitet: er lädt keine Feed-Bilder herunter. Ein Symbol
+erscheint also genau dann, wenn `artwork_path` in den Abo-Daten steht; ein Abo ohne Datei
+bekommt **kein** erfundenes Bild — der Test prüft beides (leere Rolle ohne Datei, Symbol
+mit einer echten Bilddatei, auch auf der Folgenzeile).
+
+Abnahme: `ctest` 65/65, `ui-shots` ohne Befunde.
+
+## 63. Abo-Katalog behält seine Quelle, Spalten enden an der Listenkante
+
+Zwei Fehler aus dem Betrieb, beide in `window.cpp`:
+
+- **Der Abo-Katalog sprang um.** `Window::syncPodcasts()` leitete „verbunden" aus dem
+  *angezeigten* Snapshot ab. Wurde ein PC-Musikordner gelesen (`openHostIndex`), war
+  `deviceRoot()` leer, obwohl das Gerät weiterhing — der Katalog sah ein getrenntes Gerät
+  und wechselte die Datei. Jetzt kommt „verbunden" aus `deviceRootOf(device_snapshot_)`,
+  und `openPodcasts()` bestimmt `from_device` genauso: die Zeile entscheidet die Quelle,
+  nicht die Seite im Vordergrund (`sidebar.py:1062`, `podsyncHeader.py:70`).
+- **Ein fehlgeschlagener Wechsel leerte die Seite.** `openPodcasts(false)` setzte
+  `podcast_local_ = true` *vor* `open_local()`. Lief gerade ein Task (`open_local` bricht
+  dann mit „Ein Vorgang läuft noch" ab) oder war die Datei unlesbar, stand die Seite leer
+  da, obwohl der alte Katalog gültig war. Jetzt wird das Merkmal erst nach erfolgreichem
+  Laden gesetzt; ein Fehler oder ein laufender Task lässt den bisherigen Katalog stehen,
+  meldet den Grund und füllt die Ansichten über `refreshPodcastViews()`. Der frühe
+  Rückweg („PC-Katalog ist schon offen") füllt sie ebenfalls neu, damit eine neu gebaute
+  Seite ihre Zeilen zeigt.
+
+Die Spalten liefen über die Kante: `applyColumnLayout()` skalierte die gespeicherten
+Breiten zwar herunter, die 44-px-Untergrenze konnte die Summe aber **größer** als den
+Viewport lassen, und `setStretchLastSection(true)` rechnete die senkrechte Bildlaufleiste
+als nutzbaren Platz — die letzte Spalte wurde abgeschnitten statt zu füllen. Der Port
+verteilt den Rest jetzt selbst auf die letzte Spalte (`MBListView.py:1402`, `:2207`
+machen dasselbe über `stretchLastSection`) und trimmt Überlauf aus den breitesten
+Spalten. Beide Tabellen haben 44 px Mindestbreite (`:647-649`), und die Bibliotheksseite
+bekommt denselben Resize-Haken wie die Geräteseite.
+
+Abnahme: `ctest` 65/65. `ui-shots` zeigt 44+235+144+151+91+53+53+75 = 846 px, genau die
+Breite der Liste (vorher 854 px, 8 px abgeschnitten), ohne Befunde in de und en. Neuer
+Test: mit gemountetem Gerät bleibt der Gerätekatalog beim Lesen eines Musikordners
+bestehen, und die PC-Zeile öffnet danach weiterhin die PC-Datei.
+

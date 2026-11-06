@@ -8,6 +8,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMessageBox>
+#include <QStatusBar>
 #include <QStyleHints>
 #include <QTimer>
 #include <cstdio>
@@ -43,13 +45,28 @@ int main(int argc, char** argv) {
     parser.addOption({"language", "UI language: de or en", "language", "de"}); parser.addPositionalArgument("database", "Read an iTunesDB/iTunesCDB file", "[database]");
     parser.addOption({"pc-index", "Read an existing PC media-index.sqlite3 file", "path"});
     parser.addOption({"fetch-feed", "Fetch a podcast feed and print the summary as JSON", "url"});
+    // The template keeps settings, the PC index and the podcast catalogue below one
+    // portable data directory (<dir>/settings and <dir>/data/library). Naming it here
+    // lets the preview work on the same data as the Python application.
+    parser.addOption({"data-dir", "Use this portable data directory (settings and library)", "path"});
     parser.process(application);
+    if (parser.isSet("data-dir")) {
+        const auto directory = parser.value("data-dir");
+        if (directory.isEmpty() || !QDir(directory).exists()) {
+            std::fprintf(stderr, "data directory not found: %s\n", qUtf8Printable(directory));
+            return 2;
+        }
+        qputenv("PODSYNC_NATIVE_DATA_DIR", QDir(directory).absolutePath().toUtf8());
+    }
     // The settings file supplies the language and the appearance when the
     // command line does not (settings_persistence.py:80-146).
     deintunes::desktop::qt::SettingsStore settings;
     settings.load();
     // A scheduled metadata restore is applied before any store opens its
-    // database (library_backup.py:127-174 does the same at start-up).
+    // database (library_backup.py:127-174 does the same at start-up). The result
+    // travels further down: the desktop target is a WIN32 executable, so stderr
+    // is invisible to the user and the window has to report the failure.
+    QString restore_error;
     {
         const auto to_path = [](const QString& value) {
             return std::filesystem::path(value.toStdWString());
@@ -62,13 +79,10 @@ int main(int argc, char** argv) {
         const auto library_directory =
             to_path(portable.isEmpty() ? QDir::homePath() + "/iOpenPod/library"
                                        : portable + "/data/library");
-        QString restore_error;
         if (deintunes::desktop::qt::apply_pending_library_restore(
                 deintunes::desktop::qt::library_backup_root(settings_directory), settings_directory,
                 library_directory, &restore_error))
             settings.load(); // a restored settings.json wins over the one read above
-        else if (!restore_error.isEmpty())
-            std::fprintf(stderr, "library restore: %s\n", qUtf8Printable(restore_error));
     }
     const auto language = parser.isSet("language") ? parser.value("language") : settings.language();
     if (language != "de" && language != "en") parser.showHelp(2);
@@ -83,6 +97,27 @@ int main(int argc, char** argv) {
                                             : Qt::ColorScheme::Unknown);
     }
     deintunes::desktop::qt::Window window(language == "en"); window.show();
+    if (!restore_error.isEmpty()) {
+        // stderr is not attached for a WIN32 target, so the failure is shown where
+        // the user looks. The marker stays on disk: it is the evidence of what was
+        // asked for, and the next start reports it again.
+        window.statusBar()->showMessage(
+            (language == "en" ? QStringLiteral("Library restore failed: ")
+                              : QStringLiteral("Wiederherstellung fehlgeschlagen: ")) +
+            restore_error);
+        QTimer::singleShot(0, &window, [&window, language, restore_error] {
+            QMessageBox::warning(
+                &window,
+                language == "en" ? QStringLiteral("Library restore failed")
+                                 : QStringLiteral("Wiederherstellung fehlgeschlagen"),
+                (language == "en"
+                     ? QStringLiteral("The scheduled restore of the local library was not "
+                                      "applied:\n\n")
+                     : QStringLiteral("Die vorgemerkte Wiederherstellung der lokalen Mediathek "
+                                      "wurde nicht angewandt:\n\n")) +
+                    restore_error);
+        });
+    }
     if (!parser.positionalArguments().isEmpty()) QTimer::singleShot(0, &window, [&] { window.openDatabase(parser.positionalArguments().first()); });
     else if (parser.isSet("pc-index")) QTimer::singleShot(0, &window, [&] { window.openHostIndex(parser.value("pc-index")); });
     return application.exec();

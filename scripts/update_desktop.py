@@ -33,6 +33,30 @@ def write_verified(target, data):
         raise OSError(f"Update verification failed: {target.name}")
 
 
+def _this_installation_running(target):
+    """Only processes whose executable is inside this installation block the update.
+
+    A name check alone refused to update while any ``DeinTunes.exe`` ran - including the
+    separate C++ preview under ``cpp/build-Qt-Release/app``, which this tool never
+    touches. An unreadable path counts as this installation: a false "is running" is
+    harmless, a false "not running" would replace a live program.
+    """
+    quoted = str(target).replace("'", "''")
+    script = (
+        f"$target = '{quoted}'\n"
+        "$prefix = $target.TrimEnd('\\') + '\\'\n"
+        "$blocking = @(Get-Process -Name PodSync,DeinTunes -ErrorAction SilentlyContinue | Where-Object {\n"
+        "  $path = $null\n"
+        "  try { $path = $_.Path } catch { $path = $null }\n"
+        "  if (-not $path) { return $true }\n"
+        "  return $path.Equals($target, [StringComparison]::OrdinalIgnoreCase) -or "
+        "$path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)\n"
+        "})\n"
+        "if ($blocking.Count -gt 0) { exit 1 }\n"
+    )
+    return subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], check=False)
+
+
 def update_installation(target, archive, backup_directory, *, apply=False):
     target = target.resolve()
     if target == ROOT or target.is_relative_to(ROOT) or ROOT.is_relative_to(target):
@@ -84,10 +108,9 @@ def update_installation(target, archive, backup_directory, *, apply=False):
               "removed_program_files": [name for name, _ in removed], "user_data": "excluded"}
     if not apply or not (changed or removed):
         return result
-    running = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                              "if (Get-Process -Name PodSync,DeinTunes -ErrorAction SilentlyContinue) { exit 1 }"], check=False)
+    running = _this_installation_running(target)
     if running.returncode:
-        raise RuntimeError("PodSync/DeinTunes is running; no files changed")
+        raise RuntimeError("This PodSync/DeinTunes installation is running; no files changed")
     backup_directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     backup_path = backup_directory / f"previous-installed-program-{stamp}.zip"

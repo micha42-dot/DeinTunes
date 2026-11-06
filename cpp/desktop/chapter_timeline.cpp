@@ -129,9 +129,9 @@ void ChapterTimelineEditor::remove_selected() {
 
 void ChapterTimelineEditor::sort_by_time() {
     QString error;
-    auto list = chapters(&error);
+    // Sorting is what repairs the order, so the ascending check stays off here.
+    auto list = collect(&error, false);
     if (!error.isEmpty()) {
-        // A cell that does not parse: sorting would guess, so the table stays.
         summary_->setText(error);
         return;
     }
@@ -144,6 +144,11 @@ void ChapterTimelineEditor::sort_by_time() {
 }
 
 std::vector<ipod::Chapter> ChapterTimelineEditor::chapters(QString* error) const {
+    return collect(error, true);
+}
+
+std::vector<ipod::Chapter> ChapterTimelineEditor::collect(QString* error,
+                                                          bool require_ascending) const {
     std::vector<ipod::Chapter> list;
     if (error != nullptr) error->clear();
     for (int row = 0; row < table_->rowCount(); ++row) {
@@ -163,15 +168,16 @@ std::vector<ipod::Chapter> ChapterTimelineEditor::chapters(QString* error) const
         list.push_back(ipod::Chapter{*parsed, title.toStdString()});
     }
     // Ascending and unique, like the reference's validate_order check.
-    for (std::size_t index = 1; index < list.size(); ++index) {
-        if (list[index].start_ms <= list[index - 1].start_ms) {
-            if (error != nullptr)
-                *error = text_("Die Startzeiten müssen aufsteigend und ohne Dubletten sein.",
-                               "Chapter start times must be in ascending order with no "
-                               "duplicates.");
-            return {};
+    if (require_ascending)
+        for (std::size_t index = 1; index < list.size(); ++index) {
+            if (list[index].start_ms <= list[index - 1].start_ms) {
+                if (error != nullptr)
+                    *error = text_("Die Startzeiten müssen aufsteigend und ohne Dubletten sein.",
+                                   "Chapter start times must be in ascending order with no "
+                                   "duplicates.");
+                return {};
+            }
         }
-    }
     return list;
 }
 

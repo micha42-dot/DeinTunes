@@ -125,20 +125,54 @@ PodcastFeed feed_from_json(const QJsonObject& row) {
         if (value.isObject()) feed.episodes.push_back(episode_from_json(value.toObject()));
     return feed;
 }
-} // namespace
 
-std::filesystem::path podcast_subscriptions_path(const std::filesystem::path& ipod_root) {
-    return ipod_root / "iPod_Control" / "iOpenPodPodcasts" / "subscriptions.json";
+// Episode of the host file (local_store.py:232-238): the whole catalog survives for
+// offline browsing, a device track id belongs to one iPod and is therefore zeroed,
+// and a transient status is resolved against the disk instead of being trusted.
+QJsonObject local_episode_to_json(const PodcastEpisode& episode) {
+    auto row = episode_to_json(episode);
+    row.insert("description", QString::fromStdString(episode.description));
+    row.insert("size_bytes", static_cast<qint64>(episode.size_bytes));
+    row.insert("episode_number", episode.episode_number
+                                     ? QJsonValue(static_cast<qint64>(*episode.episode_number))
+                                     : QJsonValue(QJsonValue::Null));
+    row.insert("season_number", episode.season_number
+                                    ? QJsonValue(static_cast<qint64>(*episode.season_number))
+                                    : QJsonValue(QJsonValue::Null));
+    row.insert("ipod_db_track_id", 0);
+    auto status = episode.status;
+    if (status == podcast_status_on_ipod || status == podcast_status_downloading) {
+        std::error_code error;
+        const bool present = !episode.downloaded_path.empty() &&
+                             std::filesystem::is_regular_file(
+                                 std::filesystem::path(episode.downloaded_path), error) &&
+                             !error;
+        status = present ? std::string(podcast_status_downloaded)
+                         : std::string(podcast_status_not_downloaded);
+    }
+    row.insert("status", QString::fromStdString(status));
+    return row;
 }
 
-std::vector<PodcastFeed> load_subscriptions(const std::filesystem::path& ipod_root) {
-    const auto file = podcast_subscriptions_path(ipod_root);
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(file, error) || error) return {};
+QJsonObject local_feed_to_json(const PodcastFeed& feed) {
+    // Same metadata and storage rules as the device file, but every episode and the
+    // description the host store keeps at the feed level (local_store.py:226-227).
+    auto row = feed_to_json(feed);
+    row.insert("description", QString::fromStdString(feed.description));
+    QJsonArray episodes;
+    for (const auto& episode : feed.episodes) episodes.append(local_episode_to_json(episode));
+    row.insert("episodes", episodes);
+    return row;
+}
+
+QJsonObject read_document(const std::filesystem::path& file) {
     std::ifstream input(file, std::ios::binary | std::ios::ate);
     if (!input) fail("Cannot read the podcast subscriptions file");
     const auto end = input.tellg();
-    if (end < 0 || static_cast<std::uintmax_t>(end) > 16ULL * 1024 * 1024)
+    // A real host catalogue is large: the reference stores every episode for offline
+    // browsing (29 MB is a measured example), so the guard only rejects files that
+    // cannot be a subscription document.
+    if (end < 0 || static_cast<std::uintmax_t>(end) > 256ULL * 1024 * 1024)
         fail("The podcast subscriptions file exceeds the size limit");
     input.seekg(0);
     std::string text(static_cast<std::size_t>(end), '\0');
@@ -148,7 +182,11 @@ std::vector<PodcastFeed> load_subscriptions(const std::filesystem::path& ipod_ro
     const auto document = QJsonDocument::fromJson(QByteArray::fromStdString(text), &parse_error);
     if (parse_error.error != QJsonParseError::NoError || !document.isObject())
         fail("The podcast subscriptions file is malformed; it was left unchanged");
-    const auto feeds = document.object().value(QLatin1String("feeds"));
+    return document.object();
+}
+
+std::vector<PodcastFeed> feeds_of(const QJsonObject& document) {
+    const auto feeds = document.value(QLatin1String("feeds"));
     if (!feeds.isArray())
         fail("The podcast subscriptions file has no feed list; it was left unchanged");
     std::vector<PodcastFeed> result;
@@ -157,16 +195,10 @@ std::vector<PodcastFeed> load_subscriptions(const std::filesystem::path& ipod_ro
     return result;
 }
 
-void save_subscriptions(const std::filesystem::path& ipod_root, std::span<const PodcastFeed> feeds) {
-    const auto target = podcast_subscriptions_path(ipod_root);
+void write_document(const std::filesystem::path& target, const QJsonObject& document) {
     std::error_code error;
     std::filesystem::create_directories(target.parent_path(), error);
     if (error) fail("Cannot create the podcast folder: " + error.message());
-    QJsonArray array;
-    for (const auto& feed : feeds) array.append(feed_to_json(feed));
-    QJsonObject document;
-    document.insert("version", 1);
-    document.insert("feeds", array);
     const auto bytes = QJsonDocument(document).toJson(QJsonDocument::Indented);
     const auto temporary = target.parent_path() / (target.filename().string() + ".deintunes-tmp");
     {
@@ -189,6 +221,58 @@ void save_subscriptions(const std::filesystem::path& ipod_root, std::span<const 
             fail("Cannot replace the podcast subscriptions file");
         }
     }
+}
+} // namespace
+
+std::filesystem::path podcast_subscriptions_path(const std::filesystem::path& ipod_root) {
+    return ipod_root / "iPod_Control" / "iOpenPodPodcasts" / "subscriptions.json";
+}
+
+std::vector<PodcastFeed> load_subscriptions(const std::filesystem::path& ipod_root) {
+    const auto file = podcast_subscriptions_path(ipod_root);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(file, error) || error) return {};
+    return feeds_of(read_document(file));
+}
+
+void save_subscriptions(const std::filesystem::path& ipod_root, std::span<const PodcastFeed> feeds) {
+    QJsonArray array;
+    for (const auto& feed : feeds) array.append(feed_to_json(feed));
+    QJsonObject document;
+    document.insert("version", 1);
+    document.insert("feeds", array);
+    write_document(podcast_subscriptions_path(ipod_root), document);
+}
+
+std::filesystem::path local_podcast_directory(const std::filesystem::path& library_directory) {
+    // local_store.py:34 resolves <data>/library/podcasts the same way.
+    return library_directory / "podcasts";
+}
+
+std::filesystem::path local_podcast_subscriptions_path(
+    const std::filesystem::path& library_directory) {
+    return local_podcast_directory(library_directory) / "subscriptions.json";
+}
+
+std::vector<PodcastFeed> load_local_subscriptions(const std::filesystem::path& library_directory) {
+    const auto file = local_podcast_subscriptions_path(library_directory);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(file, error) || error) return {};
+    return feeds_of(read_document(file));
+}
+
+void save_local_subscriptions(const std::filesystem::path& library_directory,
+                              std::span<const PodcastFeed> feeds) {
+    const auto target = local_podcast_subscriptions_path(library_directory);
+    // The reference keeps `download_directory`, `download_roots` and
+    // `imported_devices` beside the list (local_store.py:240). The port does not
+    // interpret them, so they travel through unchanged instead of disappearing.
+    auto document = read_document(target);
+    document.insert("version", 1);
+    QJsonArray array;
+    for (const auto& feed : feeds) array.append(local_feed_to_json(feed));
+    document.insert("feeds", array);
+    write_document(target, document);
 }
 
 void upsert_feed(std::vector<PodcastFeed>& feeds, const PodcastFeed& feed) {

@@ -9,6 +9,7 @@
 #pragma once
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 
 namespace deintunes::desktop::qt {
@@ -47,6 +48,12 @@ public:
     // entry per folder. Entries the port does not interpret stay untouched.
     QJsonArray mediaFolders() const;
     void setMediaFolders(const QJsonArray& entries);
+    // gui/widgets/MBListView.py:663-676: the persisted column widths per content type
+    // (`track_list_columns_by_content`, keys music/podcast/video/playlist/audiobook).
+    // Empty when the file has no usable entry.
+    QMap<QString, int> columnWidths(const QString& content) const;
+    // settings.json `show_art_in_tracklist`: the reference's artwork column.
+    bool showArtworkInTracklist() const;
 
 private:
     QJsonObject document_;

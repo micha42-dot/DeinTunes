@@ -184,4 +184,27 @@ void SettingsStore::setMediaFolders(const QJsonArray& entries) {
     document_.insert(QStringLiteral("media_folders"), entries);
 }
 
+QMap<QString, int> SettingsStore::columnWidths(const QString& content) const {
+    // MBListView.py:663-676 normalizes the persisted layout: string keys with plain
+    // integer widths; anything else is ignored instead of being trusted.
+    QMap<QString, int> widths;
+    const auto layouts = document_.value(QStringLiteral("track_list_columns_by_content"));
+    if (!layouts.isObject()) return widths;
+    const auto layout = layouts.toObject().value(content);
+    if (!layout.isObject()) return widths;
+    const auto object = layout.toObject();
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        if (!it.value().isDouble()) continue;
+        const auto value = it.value().toInt();
+        if (value > 0) widths.insert(it.key(), value);
+    }
+    return widths;
+}
+
+bool SettingsStore::showArtworkInTracklist() const {
+    // settings_schema defaults the switch to on, like the reference's settings page.
+    const auto value = document_.value(QStringLiteral("show_art_in_tracklist"));
+    return value.isBool() ? value.toBool() : true;
+}
+
 } // namespace deintunes::desktop::qt

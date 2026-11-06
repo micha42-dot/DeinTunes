@@ -10,7 +10,9 @@
 #pragma once
 #include "podcast_feed.hpp"
 #include <QAbstractItemModel>
+#include <QIcon>
 #include <QString>
+#include <functional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -34,6 +36,9 @@ public:
     };
     // Same meaning as PodcastEpisodeModel::ListenedRole.
     static constexpr int ListenedRole = Qt::UserRole + 2;
+    // The show notes of an episode row; the delegate paints them as the second line
+    // (podcastShowDelegate.py:12 DESCRIPTION_ROLE).
+    static constexpr int DescriptionRole = Qt::UserRole + 32;
 
     explicit PodcastTreeModel(QObject* parent = nullptr);
 
@@ -61,6 +66,9 @@ public:
 
     Location location(const QModelIndex& index) const;
     const PodcastFeed* feed(int row) const noexcept;
+    // Artwork of a show row; an episode row shows the icon of its show
+    // (podcastTree.py:176: `child.setIcon(0, group.icon(0))`).
+    std::function<QIcon(const PodcastFeed&)> artwork_for;
     // Catalogue rows of one show that the current filter lets through.
     std::vector<int> visibleEpisodes(int feed_row) const;
 
@@ -68,6 +76,9 @@ private:
     void rebuildLatest();
     QModelIndex showIndex(int feed_row) const;
     QString description_of(int feed_row, int episode_row) const;
+    // True when expanding the episode would reveal more than the row already shows:
+    // notes that merely repeat the title stay in the row alone.
+    bool has_details(int feed_row, int episode_row) const;
 
     std::vector<PodcastFeed> feeds_;
     // All visible episodes across the subscriptions, newest first; the `latest`

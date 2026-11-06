@@ -20,6 +20,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Qt desktop configuration failed' }
     & $cmakePath --build $buildPath --parallel 2
     if ($LASTEXITCODE -ne 0) { throw 'Qt desktop build failed' }
+    # A stale deployment is invisible otherwise: the starter used to run app\DeinTunes.exe
+    # while the fresh binary sat next to the build.
+    $builtExe = Join-Path $buildPath 'deintunes-desktop.exe'
+    $deployedExe = Join-Path $buildPath 'app\DeinTunes.exe'
+    if (-not $Deploy -and (Test-Path -LiteralPath $deployedExe) -and (Test-Path -LiteralPath $builtExe) -and
+        ((Get-Item -LiteralPath $deployedExe).LastWriteTime -lt (Get-Item -LiteralPath $builtExe).LastWriteTime)) {
+        Write-Warning "Die Testkopie $deployedExe ist älter als dieser Build; mit -Deploy aktualisieren."
+    }
     foreach ($dllName in @('libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll')) {
         Copy-Item -LiteralPath (Join-Path $compilerRoot $dllName) -Destination $buildPath -Force
     }

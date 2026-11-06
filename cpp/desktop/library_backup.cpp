@@ -21,6 +21,15 @@ constexpr auto k_manifest_name = "manifest.json";
 constexpr auto k_manifest_kind = "deintunes-library-metadata";
 constexpr auto k_pending_name = ".pending-restore.json";
 
+// A snapshot id names a directory, never a path: no separators, no parent hop.
+// schedule_library_restore writes such a name; a marker that carries anything
+// else was edited or came from somewhere else and must not be resolved.
+bool valid_snapshot_id(const QString& id) {
+    return !id.isEmpty() && !id.contains(QLatin1Char('/')) &&
+           !id.contains(QLatin1Char('\\')) && id != QLatin1String("..") &&
+           id != QLatin1String(".");
+}
+
 QString path_text(const std::filesystem::path& value) {
 #ifdef _WIN32
     return QString::fromStdWString(value.wstring());
@@ -204,8 +213,7 @@ bool schedule_library_restore(const std::filesystem::path& backup_root, const QS
                              QString* error) {
     if (error) error->clear();
     // The id names a directory, never a path: no separators, no parent hop.
-    if (snapshot_id.isEmpty() || snapshot_id.contains(QLatin1Char('/')) ||
-        snapshot_id.contains(QLatin1Char('\\')) || snapshot_id == QLatin1String("..")) {
+    if (!valid_snapshot_id(snapshot_id)) {
         if (error) *error = QStringLiteral("Invalid backup name.");
         return false;
     }
@@ -253,10 +261,29 @@ bool apply_pending_library_restore(const std::filesystem::path& backup_root,
                         .value(QStringLiteral("id"))
                         .toString();
     marker_file.close();
+    // A marker that can never be honoured is dropped: it is the only thing that
+    // keeps the backup dialog's apply button disabled, so leaving it would lock
+    // the feature for good. A failure *while* restoring keeps it for a retry.
+    const auto drop_marker = [&marker] {
+        std::error_code ignored;
+        std::filesystem::remove(marker, ignored);
+    };
+    if (!valid_snapshot_id(id)) {
+        // A marker naming a path is refused before anything is resolved.
+        drop_marker();
+        if (error)
+            *error = QStringLiteral(
+                "The scheduled library restore names an invalid backup; it was dropped.");
+        return false;
+    }
     const auto directory = backup_root / fs_path(id);
     QFile manifest(path_text(directory / k_manifest_name));
-    if (id.isEmpty() || !manifest.open(QIODevice::ReadOnly)) {
-        if (error) *error = QStringLiteral("The scheduled library restore is unreadable.");
+    if (!manifest.open(QIODevice::ReadOnly)) {
+        drop_marker();
+        if (error)
+            *error = QStringLiteral(
+                "The scheduled library restore is unreadable (the backup is gone); it was "
+                "dropped.");
         return false;
     }
     const auto files = QJsonDocument::fromJson(manifest.readAll())

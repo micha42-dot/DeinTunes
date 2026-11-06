@@ -7,7 +7,11 @@
 #include <QApplication>
 #include <QEventLoop>
 #include <QLabel>
+#include <QMouseEvent>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QToolButton>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
@@ -48,17 +52,29 @@ void checks() {
     label(sidebar, "sidebarDeviceName");
     label(sidebar, "sidebarDeviceDetail");
     label(sidebar, "sidebarDeviceSummary");
-    auto* eject = label(sidebar, "sidebarEject");
+    auto* eject = sidebar.findChild<QPushButton*>(QStringLiteral("sidebarEject"));
+    require(eject != nullptr, "The eject button of the reference card is missing");
     auto* tag_fixes = label(sidebar, "sidebarTagFixes");
+    // The count of the row is the reference's badge (SidebarNavButton
+    // .setBadgeCount), a label of its own so it can never be elided away.
+    auto* tag_badge = label(sidebar, "sidebarTagFixesBadge");
     auto* save = label(sidebar, "sidebarSave");
     require(!save->isVisible(), "The save indicator starts visible");
 
-    // ── German labels of the reference order ──────────────────────────────
-    const char* german[] = {"Gerät", "Musik", "Videos", "Podcasts", "Fotos"};
+    // ── German labels of the reference order (sidebar.py:1062) ────────────
+    const char* german[] = {"Musik", "Podcasts", "Hörbücher", "Serien", "Filme", "Videos", "Playlists"};
     for (int index = 0; index < kSidebarCategoryCount; ++index)
         require(category(sidebar, index)->text() == QString::fromUtf8(german[index]),
                 "A category label does not match the reference order");
     require(eject->text() == QString::fromUtf8("Auswerfen"), "The eject line is not labelled like the reference");
+    // The two section headers of the reference (sidebar.py:1027 and the library pane).
+    auto* device_section = sidebar.findChild<QLabel*>(QStringLiteral("sidebarSectionDevice"));
+    auto* maintenance_section = sidebar.findChild<QLabel*>(QStringLiteral("sidebarSectionMaintenance"));
+    auto* backups_row = sidebar.findChild<QPushButton*>(QStringLiteral("sidebarBackups"));
+    require(device_section && device_section->text() == QString::fromUtf8("AUF DIESEM IPOD") &&
+                maintenance_section && maintenance_section->text() == QString::fromUtf8("VERWALTUNG") &&
+                backups_row && backups_row->text() == QStringLiteral("Backups"),
+            "The sidebar sections of the reference are missing");
 
     // ── selection and the category callback ───────────────────────────────
     std::vector<int> reported;
@@ -80,11 +96,13 @@ void checks() {
     sidebar.selectCategory(kSidebarCategoryCount + 3);
     require(reported.size() == 3 && reported.back() == kSidebarMusicCategory,
             "An unknown category did not fall back to the music category");
-    sidebar.selectCategory(kSidebarDeviceCategory);
-    require(reported.size() == 4 && reported.back() == kSidebarDeviceCategory,
-            "The device category is not selectable");
+    // The reference has no device row: its card clears the selection instead.
+    sidebar.clearCategory();
+    require(sidebar.selectedCategory() == kSidebarDeviceCategory &&
+                !category(sidebar, kSidebarMusicCategory)->isChecked(),
+            "Clearing the selection left a row checked");
 
-    // ── capability gates (sidebar.py:1179/1193/1206) ──────────────────────
+    // ── capability gates (sidebar.py:1179/1193) ───────────────────────────
     sidebar.selectCategory(kSidebarVideoCategory);
     require(reported.back() == kSidebarVideoCategory, "The video category is not selectable");
     sidebar.setVideoVisible(false);
@@ -97,22 +115,17 @@ void checks() {
             "A hidden podcast category stays visible");
     sidebar.setPodcastVisible(true);
     require(category(sidebar, kSidebarPodcastCategory)->isVisible(), "A shown podcast category stays hidden");
-    sidebar.setPhotoVisible(false);
-    require(!category(sidebar, kSidebarPhotoCategory)->isVisible() && !sidebar.photoVisible(),
-            "A hidden photo category stays visible");
-    sidebar.setPhotoVisible(true);
-    require(category(sidebar, kSidebarPhotoCategory)->isVisible(), "A shown photo category stays hidden");
 
     // ── a row that exists but is not built yet stays visible and disabled ─
-    sidebar.selectCategory(kSidebarPhotoCategory);
-    require(reported.back() == kSidebarPhotoCategory, "The photo category is not selectable");
-    sidebar.setCategoryEnabled(kSidebarPhotoCategory, false);
-    require(category(sidebar, kSidebarPhotoCategory)->isVisible() &&
-                !category(sidebar, kSidebarPhotoCategory)->isEnabled(),
+    sidebar.selectCategory(kSidebarPlaylistCategory);
+    require(reported.back() == kSidebarPlaylistCategory, "The playlist category is not selectable");
+    sidebar.setCategoryEnabled(kSidebarPlaylistCategory, false);
+    require(category(sidebar, kSidebarPlaylistCategory)->isVisible() &&
+                !category(sidebar, kSidebarPlaylistCategory)->isEnabled(),
             "A disabled category must stay visible");
     require(reported.back() == kSidebarMusicCategory, "A disabled category kept the selection");
-    sidebar.setCategoryEnabled(kSidebarPhotoCategory, true);
-    require(category(sidebar, kSidebarPhotoCategory)->isEnabled(), "A re-enabled category stays disabled");
+    sidebar.setCategoryEnabled(kSidebarPlaylistCategory, true);
+    require(category(sidebar, kSidebarPlaylistCategory)->isEnabled(), "A re-enabled category stays disabled");
     // ── eject and tag-fix state (dynamic properties) ──────────────────────
     require(!sidebar.ejectAvailable() && !eject->isEnabled(), "Eject starts available");
     sidebar.setEjectAvailable(true);
@@ -126,16 +139,26 @@ void checks() {
     sidebar.setTagFixCount(12, 3);
     require(sidebar.tagFixCount() == 12 && tag_fixes->property("count").toInt() == 12,
             "The tag-fix count was not stored");
-    require(tag_fixes->text() == QString::fromUtf8("Tags vereinheitlichen (12)"),
-            "The tag-fix count is not shown");
-    require(tag_fixes->toolTip() == QString::fromUtf8("Normalisierbare Tag-Änderungen: 12 fields bei 3 tracks."),
+    // The count sits in the badge, not in the wording: appended to one label it
+    // ran past the sidebar width and lost its end.
+    require(tag_badge->text() == QStringLiteral("(12)") && tag_badge->isVisible(),
+            "The tag-fix count is not shown as the reference badge");
+    require(tag_fixes->toolTip() == QString::fromUtf8("Normalisierbare Tag-Änderungen: 12 fields bei 3 tracks.") &&
+                tag_badge->toolTip() == tag_fixes->toolTip(),
             "The tag-fix tooltip does not match the reference sentence");
+    settle();
+    // The badge keeps its room, so the wording next to it elides - the same trade
+    // SidebarNavButton makes. What must never happen is a box smaller than its text.
+    require(tag_fixes->sizeHint().width() <= tag_fixes->width() &&
+                tag_badge->sizeHint().width() <= tag_badge->width(),
+            "The tag-fix row asks for more room than it has");
     sidebar.setTagFixCount(1500, 1);
-    require(tag_fixes->text() == QString::fromUtf8("Tags vereinheitlichen (999+)"),
+    require(tag_badge->text() == QStringLiteral("(999+)"),
             "A large tag-fix count is not capped like the reference badge");
     sidebar.setTagFixCount(-3, -1);
     require(sidebar.tagFixCount() == 0, "A negative tag-fix count was not clamped");
-    require(tag_fixes->text() == QString::fromUtf8("Tags vereinheitlichen") &&
+    require(!tag_badge->isVisible() && tag_badge->text().isEmpty() &&
+                tag_fixes->text() == QString::fromUtf8("Tags vereinheitlichen") &&
                 tag_fixes->toolTip() ==
                     QString::fromUtf8("iPod-kompatible Tag-Korrekturen für die gesamte Mediathek prüfen und anwenden."),
             "The cleared tag-fix state does not match the reference");
@@ -157,13 +180,74 @@ void checks() {
             "The library summary does not match the reference format");
     require(sidebar.ejectAvailable(), "A connected device does not enable eject");
 
+    // ── device card of the reference (sidebar.py:159-320, :970-1021) ───────
+    auto* cover = sidebar.findChild<QLabel*>(QStringLiteral("sidebarCover"));
+    auto* capacity = sidebar.findChild<QWidget*>(QStringLiteral("sidebarCapacity"));
+    auto* select = sidebar.findChild<QPushButton*>(QStringLiteral("sidebarSelectDevice"));
+    auto* sync = sidebar.findChild<QPushButton*>(QStringLiteral("sidebarSyncSettings"));
+    auto* storage_value = sidebar.findChild<QLabel*>(QStringLiteral("sidebarStorageValue"));
+    auto* database_value = sidebar.findChild<QLabel*>(QStringLiteral("sidebarDatabaseValue"));
+    auto* storage_bar = sidebar.findChild<QProgressBar*>(QStringLiteral("sidebarStorageBar"));
+    auto* database_bar = sidebar.findChild<QProgressBar*>(QStringLiteral("sidebarDatabaseBar"));
+    auto* tech_toggle = sidebar.findChild<QToolButton*>(QStringLiteral("sidebarTechToggle"));
+    auto* tech_details = sidebar.findChild<QScrollArea*>(QStringLiteral("sidebarTechDetails"));
+    auto* rescan = sidebar.findChild<QPushButton*>(QStringLiteral("sidebarRescan"));
+    require(cover && !cover->pixmap().isNull(),
+            "The card lost the illustration of the reference (sidebar.py:159-164)");
+    require(select && select->text() == QString::fromUtf8("Auswählen…") && sync &&
+                sync->text() == QString::fromUtf8("Sync-Einstellungen…"),
+            "The command group of the reference is missing (sidebar.py:988-1020)");
+    require(tech_toggle && tech_details && tech_details->isHidden(),
+            "The technical details do not start collapsed (sidebar.py:343)");
+    require(capacity && capacity->isHidden(),
+            "The capacity block starts visible without disk info (sidebar.py:319)");
+    sidebar.setDeviceStorage(30ull * 1024 * 1024 * 1024, 27ull * 1024 * 1024 * 1024);
+    sidebar.setDatabaseStorage(1024 * 1024, 32ull * 1024 * 1024, QStringLiteral("iTunesDB"));
+    sidebar.setTechnicalValue(QStringLiteral("Model #"), QStringLiteral("MB029"));
+    settle();
+    require(capacity->isVisible(), "The capacity block stays hidden although disk info arrived");
+    require(storage_value->text() == QString::fromUtf8("27 GB frei") && storage_bar->value() == 10,
+            "The storage meter does not quote the reference (sidebar.py:731)");
+    require(database_value->text() == QString::fromUtf8("3% belegt") && database_bar->isVisible(),
+            "The database meter does not quote the reference (sidebar.py:815)");
+    require(sidebar.technicalValue(QStringLiteral("Model #")) == QStringLiteral("MB029"),
+            "A technical row did not take its value (sidebar.py:596)");
+    tech_toggle->click();
+    settle();
+    require(sidebar.technicalDetailsExpanded() && tech_details->isVisible() && rescan->isVisible(),
+            "The technical details do not expand (sidebar.py:521-529)");
+    tech_toggle->click();
+    require(!sidebar.technicalDetailsExpanded() && tech_details->isHidden(),
+            "The technical details do not collapse again");
+    sidebar.retranslate(true);
+    require(storage_value->text() == QStringLiteral("27 GB free") &&
+                database_value->text() == QStringLiteral("3% used"),
+            "The meters do not follow the language");
+    sidebar.retranslate(false);
+    require(storage_value->text() == QString::fromUtf8("27 GB frei"),
+            "Switching back to German did not rebuild the storage meter");
+    sidebar.clearDeviceInfo();
+    settle();
+    require(capacity->isHidden() && storage_value->text() == QString::fromUtf8("—") &&
+                database_value->text() == QString::fromUtf8("—") &&
+                sidebar.technicalValue(QStringLiteral("Model #")) == QString::fromUtf8("—"),
+            "Clearing the device leaves meters or technical rows behind (sidebar.py:1110-1118)");
+    // Clearing the card also disables the tag-fix row (sidebar.py:1110-1118); the
+    // earlier section left it available, so the following checks get that state back.
+    sidebar.setTagFixesAvailable(true);
+    sidebar.updateDeviceInfo(QStringLiteral("Michaels iPod"), QStringLiteral("iPod classic (6th Gen)"),
+                             1234, 100, 123456789, 5400000);
+    settle();
+
     // ── language switch rebuilds every label from the stored state ────────
     sidebar.retranslate(true);
-    require(category(sidebar, kSidebarDeviceCategory)->text() == QStringLiteral("Device") &&
-                category(sidebar, kSidebarMusicCategory)->text() == QStringLiteral("Music") &&
-                category(sidebar, kSidebarVideoCategory)->text() == QStringLiteral("Videos") &&
+    require(category(sidebar, kSidebarMusicCategory)->text() == QStringLiteral("Music") &&
                 category(sidebar, kSidebarPodcastCategory)->text() == QStringLiteral("Podcasts") &&
-                category(sidebar, kSidebarPhotoCategory)->text() == QStringLiteral("Photos"),
+                category(sidebar, kSidebarAudiobookCategory)->text() == QStringLiteral("Audiobooks") &&
+                category(sidebar, kSidebarSeriesCategory)->text() == QStringLiteral("TV Shows") &&
+                category(sidebar, kSidebarMovieCategory)->text() == QStringLiteral("Movies") &&
+                category(sidebar, kSidebarVideoCategory)->text() == QStringLiteral("Videos") &&
+                category(sidebar, kSidebarPlaylistCategory)->text() == QStringLiteral("Playlists"),
             "The English category labels are missing");
     require(eject->text() == QStringLiteral("Eject") && eject->toolTip() == QStringLiteral("Safely eject iPod"),
             "The English eject line is missing");
@@ -199,17 +283,21 @@ void checks() {
     // ── clear, reset and the device-less state (sidebar.py:1110/1214) ─────
     sidebar.clearDeviceInfo();
     settle();
-    require(name->text() == QString::fromUtf8("Kein Gerät verbunden") && !detail->isVisible() &&
+    // The narrower name column elides the text; the reference keeps the full text in
+    // the tooltip (sidebar.py:539-553), so the check reads both.
+    require(name->toolTip() == QString::fromUtf8("Kein Gerät verbunden") &&
+                name->text().startsWith(QString::fromUtf8("Kein Gerät")) && !detail->isVisible() &&
                 !summary->isVisible(),
-            "Clearing the device block left reference state behind");
+            (std::string("Clearing the device block left reference state behind: ") +
+             name->text().toStdString()).c_str());
     require(!save->isVisible() && !sidebar.ejectAvailable() && !sidebar.tagFixesAvailable() &&
                 sidebar.tagFixCount() == 0,
             "Clearing the device block left the state lines behind");
     require(category(sidebar, kSidebarVideoCategory)->isVisible() &&
                 category(sidebar, kSidebarPodcastCategory)->isVisible() &&
-                category(sidebar, kSidebarPhotoCategory)->isVisible(),
+                category(sidebar, kSidebarPlaylistCategory)->isVisible(),
             "Clearing the device block did not restore the capability gates");
-    sidebar.selectCategory(kSidebarPhotoCategory);
+    sidebar.selectCategory(kSidebarPlaylistCategory);
     reported.clear();
     sidebar.resetLibraryCategory();
     require(reported.size() == 1 && reported.back() == kSidebarMusicCategory &&
@@ -220,13 +308,53 @@ void checks() {
     sidebar.hide();
 }
 
+void tag_fix_row_is_clickable() {
+    // sidebar.py:1032: the tag-fix row opens the normalizer. The row is a QLabel,
+    // so it reports through the event filter; a click on an unavailable row must
+    // do nothing.
+    Sidebar sidebar(false);
+    sidebar.resize(288, 720);
+    sidebar.show();
+    settle();
+    int activations = 0;
+    sidebar.tag_fixes_activated = [&activations] { ++activations; };
+    auto* row = sidebar.findChild<QLabel*>(QStringLiteral("sidebarTagFixes"));
+    require(row != nullptr, "The sidebar has no tag-fix row");
+    const QPointF at(row->width() / 2.0, row->height() / 2.0);
+    QMouseEvent click(QEvent::MouseButtonRelease, at, at, Qt::LeftButton, Qt::LeftButton,
+                            Qt::NoModifier);
+    sidebar.setTagFixesAvailable(false);
+    QApplication::sendEvent(row, &click);
+    require(activations == 0, "An unavailable tag-fix row reacted to a click");
+    sidebar.setTagFixesAvailable(true);
+    sidebar.setTagFixCount(3, 2);
+    QApplication::sendEvent(row, &click);
+    require(activations == 1, "The tag-fix row does not open the normalizer");
+    require(row->cursor().shape() == Qt::PointingHandCursor,
+            "The tag-fix row does not look clickable");
+    // The badge is part of the row, so its own click opens the normalizer too
+    // (sidebar.py:1032 has one button with one badge).
+    auto* badge = sidebar.findChild<QLabel*>(QStringLiteral("sidebarTagFixesBadge"));
+    require(badge != nullptr && badge->isVisible(),
+            "The tag-fix count is missing from the clickable row");
+    const QPointF badge_at(badge->width() / 2.0, badge->height() / 2.0);
+    QMouseEvent badge_click(QEvent::MouseButtonRelease, badge_at, badge_at, Qt::LeftButton,
+                            Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(badge, &badge_click);
+    require(activations == 2 && badge->cursor().shape() == Qt::PointingHandCursor,
+            "A click on the tag-fix count does not open the normalizer");
+    sidebar.hide();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
     try {
         checks();
-        std::cout << "Validated the sidebar structure, categories, callbacks, state lines and languages\n";
+        tag_fix_row_is_clickable();
+        std::cout << "Validated the sidebar structure, categories, callbacks, state lines and "
+                     "languages, plus the clickable tag-fix row\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

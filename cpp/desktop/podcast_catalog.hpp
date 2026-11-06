@@ -42,6 +42,10 @@ public:
     // Loads <root>/iPod_Control/iOpenPodPodcasts/subscriptions.json. A malformed
     // file is reported and left untouched instead of being overwritten.
     bool open(const std::filesystem::path& device_root, std::string& error);
+    // The same catalog for the PC side (podcasts/local_store.py): stored under
+    // <library_directory>/podcasts/subscriptions.json, so subscribing, refreshing,
+    // removing and downloading work without a device.
+    bool open_local(const std::filesystem::path& library_directory, std::string& error);
     void close();
     bool opened() const;
     std::filesystem::path root() const;
@@ -85,6 +89,8 @@ private:
     mutable std::mutex mutex_;
     std::filesystem::path root_;
     bool opened_ = false;
+    // True when the file belongs to the PC (local_store.py) instead of a device.
+    bool local_ = false;
     std::string load_error_;
     std::vector<PodcastFeed> feeds_;
     PodcastProgress progress_, finished_;

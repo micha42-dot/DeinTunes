@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace deintunes::desktop::qt {
@@ -59,6 +60,17 @@ std::vector<TrackFieldValue> read_track_fields(const ipod::DatabaseContent& data
 // mapped by hand. Nothing when the database has no such track.
 std::optional<std::size_t> find_track_row(const ipod::DatabaseContent& database,
                                           std::uint32_t track_id);
+
+// trackEditorDialog.py:299-406 (_GROUP_OVERRIDES): the group a field is listed
+// under, "Advanced" for everything the reference does not assign.
+QString track_field_group(std::string_view key);
+// _READ_ONLY_FIELDS: values the writer must not touch because they are derived
+// from the media file, the ArtworkDB or the Store.
+bool track_field_read_only(std::string_view key);
+// _is_structural_key: raw or unknown record bytes (unk*, hash_*).
+bool track_field_structural(std::string_view key);
+// _is_field_editable: safe to write, not read-only and not structural.
+bool track_field_editable(std::string_view key);
 
 struct TrackEditDraft {
     std::vector<std::uint8_t> bytes;

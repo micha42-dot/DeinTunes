@@ -120,6 +120,8 @@ QVariant PodcastFeedModel::data(const QModelIndex& index, int role) const {
         default: return {};
         }
     }
+    if (role == Qt::DecorationRole && index.column() == 0)
+        return artwork_for ? QVariant::fromValue(artwork_for(feed)) : QVariant{};
     if (role == Qt::ToolTipRole) {
         auto tip = text_of(feed.feed_url);
         if (!feed.artwork_url.empty()) tip += QLatin1Char('\n') + text_of(feed.artwork_url);

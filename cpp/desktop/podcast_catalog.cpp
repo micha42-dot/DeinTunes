@@ -23,6 +23,7 @@ bool PodcastCatalog::open(const std::filesystem::path& device_root, std::string&
     }
     std::lock_guard lock(mutex_);
     root_ = device_root;
+    local_ = false;
     feeds_.clear();
     load_error_.clear();
     try {
@@ -38,12 +39,36 @@ bool PodcastCatalog::open(const std::filesystem::path& device_root, std::string&
     return true;
 }
 
+bool PodcastCatalog::open_local(const std::filesystem::path& library_directory,
+                                std::string& error) {
+    if (progress().active()) {
+        error = "Ein Vorgang läuft noch.";
+        return false;
+    }
+    std::lock_guard lock(mutex_);
+    root_ = local_podcast_directory(library_directory);
+    local_ = true;
+    feeds_.clear();
+    load_error_.clear();
+    try {
+        feeds_ = load_local_subscriptions(library_directory);
+        opened_ = true;
+    } catch (const std::exception& failure) {
+        load_error_ = failure.what();
+        opened_ = false;
+        error = load_error_;
+        return false;
+    }
+    return true;
+}
+
 void PodcastCatalog::close() {
     if (stop_) stop_->request_stop();
     if (worker_.joinable()) worker_.join();
     std::lock_guard lock(mutex_);
     root_.clear();
     opened_ = false;
+    local_ = false;
     feeds_.clear();
     load_error_.clear();
     progress_ = {};
@@ -116,11 +141,17 @@ void PodcastCatalog::finish(PodcastTask task, std::string message, std::string e
 
 void PodcastCatalog::store(std::vector<PodcastFeed> feeds) {
     std::filesystem::path root;
+    bool local = false;
     {
         std::lock_guard lock(mutex_);
         root = root_;
+        local = local_;
     }
-    save_subscriptions(root, feeds);
+    // A PC catalogue keeps the reference's host document; a device catalogue its own
+    // file. root_ is <library>/podcasts for the host case, so the parent is the
+    // library directory the reference stores under (local_store.py:34).
+    if (local) save_local_subscriptions(root.parent_path(), feeds);
+    else save_subscriptions(root, feeds);
 }
 
 void PodcastCatalog::launch(PodcastTask task, int feed_index, int episode_index, Work work) {

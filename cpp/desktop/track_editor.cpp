@@ -68,7 +68,7 @@ bool is_flag_key(std::string_view key) {
 }
 
 // The reference's _SAFE_EDITABLE_FIELDS; everything else is shown but not
-// written (trackEditorDialog.py:184-297, :716-719).
+// written (trackEditorDialog.py:184-297).
 bool is_safe_editable(std::string_view key) {
     static const std::set<std::string_view> safe = {
         "Title", "Artist", "Album", "Album Artist", "Genre", "Composer", "Grouping",
@@ -88,18 +88,72 @@ bool is_safe_editable(std::string_view key) {
     return safe.count(key) != 0;
 }
 
-// trackEditorDialog.py:299-341 (_GROUP_OVERRIDES); everything else is Advanced.
+// _READ_ONLY_FIELDS (trackEditorDialog.py:147-186): values the writer must not
+// touch, because they are derived from the file, ArtworkDB or the Store.
+bool is_read_only_field(std::string_view key) {
+    static const std::set<std::string_view> locked = {
+        "Location", "filetype", "child_count", "track_id", "db_track_id", "db_track_id_2",
+        "db_id_2_ref", "album_id", "artist_id_ref", "composer_id", "user_id", "visible",
+        "vbr_flag", "mp3_flag", "lyrics_flag", "purchased_aac_flag", "length", "size",
+        "size_2", "bitrate", "sample_rate_1", "sample_rate_2", "audio_format_flag",
+        "mpeg_audio_type", "pregap", "postgap", "sample_count", "encoder",
+        "gapless_audio_payload_size", "play_count_2", "app_rating", "artwork_count",
+        "artwork_size", "artwork_id_ref", "has_artwork", "store_track_id",
+        "store_encoder_version", "store_artist_id", "store_album_id", "store_content_flag",
+        "source_path", "source_relative_path", "Source Path", "Source Relative Path",
+        "podcast_flag",
+    };
+    return locked.count(key) != 0;
+}
+
+// _is_structural_key: raw or unknown record bytes, never editable.
+bool is_structural_key(std::string_view key) {
+    return key.starts_with("unk") || key.starts_with("hash_") || key == "sort_mhod_indicators";
+}
+
+// _is_field_editable.
+bool is_editable_field(std::string_view key) {
+    return is_safe_editable(key) && !is_read_only_field(key) && !is_structural_key(key);
+}
+
+// trackEditorDialog.py:299-406 (_GROUP_OVERRIDES), complete. Everything else is
+// Advanced.
 QString group_of(std::string_view key) {
     static const std::map<std::string_view, const char*> groups = {
-        {"filetype", "File"}, {"visible", "Options"}, {"compilation_flag", "Options"},
-        {"checked_flag", "Options"}, {"explicit_flag", "Options"},
-        {"skip_when_shuffling", "Options"}, {"remember_position", "Options"},
-        {"lyrics_flag", "Options"}, {"gapless_track_flag", "Options"},
-        {"gapless_album_flag", "Options"}, {"podcast_flag", "Podcast"},
-        {"use_podcast_now_playing_flag", "Podcast"}, {"not_played_flag", "Podcast"},
-        {"chapter_data", "Chapters"}, {"movie_flag", "Video"}, {"rating", "Playback"},
-        {"length", "Playback"}, {"start_time", "Playback"}, {"stop_time", "Playback"},
-        {"bookmark_time", "Playback"}, {"volume", "Playback"}, {"bpm", "Playback"},
+        {"child_count", "Advanced"},
+        {"source_path", "File"}, {"source_relative_path", "File"}, {"Source Path", "File"},
+        {"Source Relative Path", "File"},
+        {"track_id", "Identifiers"}, {"db_track_id", "Identifiers"},
+        {"db_track_id_2", "Identifiers"}, {"db_id_2_ref", "Identifiers"},
+        {"album_id", "Identifiers"}, {"artist_id_ref", "Identifiers"},
+        {"composer_id", "Identifiers"}, {"user_id", "Identifiers"},
+        {"filetype", "File"},
+        {"visible", "Options"}, {"compilation_flag", "Options"}, {"checked_flag", "Options"},
+        {"explicit_flag", "Options"}, {"skip_when_shuffling", "Options"},
+        {"remember_position", "Options"}, {"lyrics_flag", "Options"},
+        {"gapless_track_flag", "Options"}, {"gapless_album_flag", "Options"},
+        {"podcast_flag", "Podcast"}, {"use_podcast_now_playing_flag", "Podcast"},
+        {"not_played_flag", "Podcast"},
+        {"chapter_data", "Chapters"},
+        {"movie_flag", "Video"},
+        {"rating", "Playback"}, {"length", "Playback"}, {"start_time", "Playback"},
+        {"stop_time", "Playback"}, {"bookmark_time", "Playback"}, {"volume", "Playback"},
+        {"bitrate", "File"}, {"sample_rate_1", "File"}, {"sample_rate_2", "File"},
+        {"audio_format_flag", "File"}, {"mpeg_audio_type", "File"}, {"size_2", "File"},
+        {"pregap", "File"}, {"postgap", "File"}, {"sample_count", "File"},
+        {"encoder", "File"}, {"media_type", "File"}, {"gapless_audio_payload_size", "File"},
+        {"artwork_count", "Artwork"}, {"artwork_size", "Artwork"},
+        {"artwork_id_ref", "Artwork"}, {"has_artwork", "Artwork"},
+        {"date_added", "Dates"}, {"last_modified", "Dates"}, {"date_released", "Dates"},
+        {"last_played", "Dates"}, {"last_skipped", "Dates"},
+        {"date_added_to_itunes", "Dates"},
+        {"app_rating", "Playback"},
+        {"year", "Metadata"}, {"track_number", "Metadata"}, {"total_tracks", "Metadata"},
+        {"disc_number", "Metadata"}, {"total_discs", "Metadata"}, {"bpm", "Metadata"},
+        {"season_number", "Video"}, {"episode_number", "Video"},
+        {"store_track_id", "Store"}, {"store_encoder_version", "Store"},
+        {"store_artist_id", "Store"}, {"store_album_id", "Store"},
+        {"store_content_flag", "Store"},
     };
     const auto found = groups.find(key);
     if (found != groups.end()) return QString::fromLatin1(found->second);
@@ -237,6 +291,11 @@ QString header_value_of(const std::vector<ipod::HeaderField>& fields, const QStr
 
 } // namespace
 
+QString track_field_group(std::string_view key) { return group_of(key); }
+bool track_field_read_only(std::string_view key) { return is_read_only_field(key); }
+bool track_field_structural(std::string_view key) { return is_structural_key(key); }
+bool track_field_editable(std::string_view key) { return is_editable_field(key); }
+
 std::vector<TrackFieldSpec> track_field_specs(const ipod::DatabaseContent& database,
                                               std::size_t track_row) {
     // build_track_field_specs: the string fields, then the header fields the
@@ -251,7 +310,7 @@ std::vector<TrackFieldSpec> track_field_specs(const ipod::DatabaseContent& datab
         spec.kind = TrackFieldKind::text;
         spec.long_text = field.long_text;
         // Location and filetype are listed but stay read-only, like the reference.
-        spec.editable = is_safe_editable(field.key);
+        spec.editable = is_editable_field(field.key);
         spec.mhod_type = field.mhod_type;
         seen.insert(spec.key);
         specs.push_back(std::move(spec));
@@ -271,7 +330,7 @@ std::vector<TrackFieldSpec> track_field_specs(const ipod::DatabaseContent& datab
             spec.editable = false;
         } else {
             spec.kind = is_flag_key(field.name) ? TrackFieldKind::flag : TrackFieldKind::number;
-            spec.editable = is_safe_editable(field.name);
+            spec.editable = is_editable_field(field.name);
         }
         specs.push_back(std::move(spec));
     }
@@ -341,14 +400,21 @@ std::vector<ipod::Chapter> read_track_chapters(const ipod::DatabaseContent& data
         // out of a field list; the MHOD itself is left untouched.
         return chapters;
     }
-    // A chap atom is one chapter: start time plus the name text below it.
+    // A chap atom is one chapter: its start time and the name text below it.
     std::vector<const ipod::ChapterAtom*> pending;
     pending.push_back(&document.root);
     while (!pending.empty()) {
         const auto* atom = pending.back();
         pending.pop_back();
-        if (atom->type == "chap" && atom->start_ms)
-            chapters.push_back(ipod::Chapter{*atom->start_ms, atom->text.value_or("")});
+        if (atom->type == "chap" && atom->start_ms) {
+            std::string title;
+            for (const auto& child : atom->children)
+                if (child.type == "name" && child.text) {
+                    title = *child.text;
+                    break;
+                }
+            chapters.push_back(ipod::Chapter{*atom->start_ms, title});
+        }
         for (const auto& child : atom->children) pending.push_back(&child);
     }
     std::stable_sort(chapters.begin(), chapters.end(),

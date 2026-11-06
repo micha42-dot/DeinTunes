@@ -4,6 +4,7 @@
 #include "deintunes/ipod/photo_database.hpp"
 #include "deintunes/ipod/prefs_plist.hpp"
 #include "podcast_catalog.hpp"
+#include "podcast_feed_settings.hpp"
 #include "podcast_model.hpp"
 #include "podcast_tree_model.hpp"
 #include "storage_trim.hpp"
@@ -19,11 +20,13 @@
 #include <QAbstractTableModel>
 #include <QJsonObject>
 #include <QMainWindow>
+#include <QIcon>
 #include <QPixmap>
 #include <QTimer>
 #include <QTranslator>
 #include <atomic>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -33,6 +36,9 @@
 
 class QLineEdit;
 class QComboBox;
+class QSpinBox;
+class QFrame;
+class QIcon;
 class QTableView;
 class QTreeView;
 class QProgressBar;
@@ -66,6 +72,19 @@ class PlaybackJournal;
 class PlaybackStore;
 class TrackModel final : public QAbstractTableModel {
 public:
+    // gui/widgets/MBListView.py:563-587 gives every media type its own column set; the
+    // labels and the order are the template's. A column whose data the snapshot does
+    // not carry is left out instead of showing an empty value.
+    enum class Content { music, podcast, audiobook, video, playlist };
+    enum class Column { artwork, position, title, artist, album, genre, year, length, media_type,
+                        date_released, date_added };
+    struct ColumnInfo {
+        Column column;
+        const char* german;
+        const char* english;
+        const char* key; // settings key of `track_list_columns_by_content`
+        bool numeric;
+    };
     explicit TrackModel(QObject* parent = nullptr);
     int rowCount(const QModelIndex& parent = {}) const override;
     int columnCount(const QModelIndex& parent = {}) const override;
@@ -75,10 +94,27 @@ public:
     void sort(int column, Qt::SortOrder order) override;
     void replace(std::shared_ptr<const LibrarySnapshot> snapshot, std::shared_ptr<const std::vector<std::size_t>> rows);
     void language(bool english);
+    // Picks the template's column set for the content the window shows.
+    void content(Content value);
+    Content content() const { return content_; }
+    // settings.json `show_art_in_tracklist` (MBListView.py:634-649): the list shows a
+    // 32-px thumbnail in front of the fields instead of a pane beside the table.
+    void setArtwork(bool enabled);
+    bool artwork() const { return artwork_; }
+    const std::vector<ColumnInfo>& columns() const { return columns_; }
+    // Column index of a field in the visible set; -1 when the content hides it. The
+    // artwork column shifts every field, so no caller may hard-code an index.
+    int columnOf(Column column) const;
     const LibraryTrack* track(int row) const;
-    std::function<void(int, Qt::SortOrder)> requestSort;
+    std::function<void(TrackSort, Qt::SortOrder)> requestSort;
+    std::function<QIcon(const LibraryTrack&)> artwork_for;
 private:
+    // Builds the visible column list from the content set and the artwork switch.
+    void rebuildColumns();
     bool english_ = false;
+    bool artwork_ = false;
+    Content content_ = Content::music;
+    std::vector<ColumnInfo> columns_;
     std::shared_ptr<const LibrarySnapshot> snapshot_;
     std::shared_ptr<const std::vector<std::size_t>> rows_;
 };
@@ -144,7 +180,12 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 private:
     QString text(const char* german, const char* english) const;
+    // Root of the device the *active* library belongs to; empty for a PC index.
     std::optional<std::filesystem::path> deviceRoot() const;
+    // The same for a given snapshot: the device actions follow the active view, but
+    // "open the iPod's category" must find the device even while a PC index is open.
+    std::optional<std::filesystem::path> deviceRootOf(
+        const std::shared_ptr<const LibrarySnapshot>& snapshot) const;
     void startTransfer(const QStringList& files, ipod::MediaKind kind);
     void pollTransfer();
     void chooseFile();
@@ -166,7 +207,6 @@ private:
     // _open_device_category/_select_library_category), the music and video
     // categories also commit their media type to the open library.
     void showCategory(int category);
-    void applyCategoryFilter(MediaCategory category);
     // Re-applies the current page (clamped) and the selected category after a
     // rebuild (app.py:1216-1217).
     void applyPageState();
@@ -177,6 +217,12 @@ private:
     // Loads the subscriptions of the current device (or closes them for a PC
     // index), fills both tables and enables the actions that need a selection.
     void syncPodcasts();
+    // Opens the catalogue of one surface: the right sidebar row shows the iPod's
+    // subscriptions, the left pane row the PC's (sidebar.py:1062, podsyncHeader.py:70).
+    void openPodcasts(bool device_source);
+    // Artwork of one show: decoded once per file and cached; empty when the feed has
+    // no artwork file (podcastTree.py:188-194 puts the picture on the show row).
+    QIcon podcastIcon(const PodcastFeed& feed);
     void refreshPodcastViews();
     // Loads one show's episodes into the dock's episode table and keeps a valid
     // current row. Shared by the full refresh and a pick in the page tree.
@@ -201,6 +247,9 @@ private:
     // Edits the storage rules of the selected subscription (slots, fill mode,
     // clearing) and saves them on the device.
     void editPodcastSettings();
+    // Fills both strips from the selected show and disables them without one
+    // (podsyncHeader.py:249) - the strips save on every change.
+    void updatePodcastFeedSettings();
     // Applies those rules: removes the tracks the plan drops and transfers the
     // already downloaded episodes it wants, after a confirmation.
     void applyPodcastSlots();
@@ -216,6 +265,12 @@ private:
     // "Titel bearbeiten…": the reference's track editor (trackEditorDialog.py).
     // The dialog writes one database draft; file tags stay out for now.
     void editSelectedTrack();
+    // "Neu einlesen" of the library page: re-reads the open PC index
+    // (localMusicBrowser.py:267).
+    void rescanLibrary();
+    // "Tags bearbeiten…": writes Titel/Interpret/Album/Genre into the selected local
+    // file (localMusicBrowser.py:418-431 with the file-tag writer of jobs.py).
+    void editLocalFileTags();
     bool showTrackEditor(std::uint32_t track_id);
     // "Auswahl löschen…" (podsyncHeader.py:296-311 delete_selection): the open
     // view decides — a device track is removed from the iPod, a PC track leaves
@@ -233,6 +288,9 @@ private:
     // "Auf diesem PC" does the same for the saved PC index
     // (podsyncHeader.py:70 navigate(category) on the local library).
     void openLibraryCategory(int category);
+    // Whether a row of "Auf diesem PC" can navigate right now. "Podcasts" needs the
+    // PC catalogue only, every other row an open library index.
+    bool localCategoryReady(int category) const;
     // "Protokollordner öffnen" (podsyncHeader.py:205-213): the log folder below
     // the reference data directory, or the configured one.
     void openLogFolder();
@@ -283,6 +341,14 @@ private:
     void removeFromPlaylist();
     // Removes the selected rows from the PC index (the files stay untouched).
     void removeFromIndex();
+    // The iPod tag profile of the open device (family/generation from SysInfo,
+    // SQLite from the .itlp directory, shuffle from the family). A default profile
+    // when nothing is open.
+    TagProfile ipodProfile() const;
+    // "Auswahl markieren" / "Markierung der Auswahl aufheben"
+    // (podsyncHeader.py:169-178): the check box state of the *local* library, kept
+    // in the PC index (`unchecked` column). The device database is not touched.
+    void setLocalChecked(bool checked);
     void updatePlaylistActions();
     // Local playback of the selected PC file: the journal stores the position,
     // pause and completion; nothing is written to the device.
@@ -390,15 +456,30 @@ private:
         std::vector<std::string> details;
         std::string error;
     };
-    // Where downloaded episodes land on the PC; created on first use.
+    // Where downloaded episodes land on the PC; created on first use. Reference:
+    // local_store.py:39 keeps them under <library>/podcasts/downloads.
     std::optional<std::filesystem::path> podcastDirectory();
-    // Decodes the selected track's ArtworkDB image on demand and caches the
-    // last (device, image) pair; a missing or unreadable cover is not an error.
-    void updateCover(int row);
-    // Fills the detail column of the library page (title, artist, album, genre,
-    // year, duration, file/artwork) from the loaded library; row -1 is the empty
-    // state.
-    void updateLibraryDetail(int row);
+    // Root of the PC library: <data>/library with a portable data directory,
+    // ~/iOpenPod/library otherwise - the paths the Python application resolves in
+    // settings_paths.default_data_dir(). Shared by the host podcast store.
+    std::filesystem::path localLibraryDirectory() const;
+    // Names the podcast catalogue on the page: the open device or this PC.
+    void updatePodcastMode();
+    // Writes the podcast status to the page and to the dock (which is optional).
+    void setPodcastStatus(const QString& message);
+    // Thumbnail of one row for the artwork column: decoded once per (device, image)
+    // pair, cached, and empty when the track has no artwork or the file is unreadable.
+    QIcon artworkIcon(const LibraryTrack& track);
+    // Status line under the library list: the visible title count, with the picked
+    // album or artist in front of it (localMusicBrowser.py:341/361).
+    void updateLibraryStatus();
+    // Column of the visible set a group view reads: 1 album, 2 artist, 3 genre
+    // (localMusicBrowser.py:143 offers Titel, Alben, Künstler, Genres); -1 for titles.
+    int libraryGroupColumn(int mode) const;
+    // The column set of the track list (MBListView.py:563-587) and its widths from
+    // settings.json (`track_list_columns_by_content`, MBListView.py:663-676).
+    TrackModel::Content trackContent(const LibraryFilter& filter) const;
+    void applyColumnLayout();
     // Group list of the library page: albums or artists of the open collection
     // (libraryChrome.py:30-33 names Albums/Artists as library categories). The
     // list filters the track table through a proxy; "Titles" hides it.
@@ -429,9 +510,11 @@ private:
     QTreeView* pc_tree_;
     QProgressBar* progress_;
     QLabel* heading_;
-    QLabel* cover_ = nullptr;
-    QPixmap cover_pixmap_;
-    std::pair<std::string, std::uint32_t> cover_key_{};
+    // Artwork thumbnails by (device folder, ArtworkDB image id); empty icons are cached
+    // too, so a list without artwork does not retry the same file for every repaint.
+    std::map<std::pair<std::string, std::uint32_t>, QIcon> artwork_cache_;
+    // Podcast artwork by file path; the same rule applies to an unreadable picture.
+    std::map<std::string, QIcon> podcast_icon_cache_;
     // Identified device model, cached per opened device folder. SysInfo is
     // small, but the title updates on every language/theme change.
     QString device_label_;
@@ -457,7 +540,7 @@ private:
         *playlist_rules_ = nullptr, *playlist_delete_ = nullptr, *podcast_row_settings_ = nullptr,
         *marked_check_ = nullptr, *marked_uncheck_ = nullptr, *settings_ = nullptr,
         *overview_ = nullptr, *podcast_series_ = nullptr, *podcast_latest_ = nullptr,
-        *podcast_unplayed_ = nullptr, *quick_actions_ = nullptr, *previous_track_ = nullptr,
+        *podcast_unplayed_ = nullptr, *previous_track_ = nullptr,
         *next_track_ = nullptr, *select_device_ = nullptr, *rescan_device_ = nullptr,
         *manual_transfer_ = nullptr, *playlist_transfer_ = nullptr, *backups_ = nullptr,
         *storage_manage_ = nullptr, *tag_normalize_ = nullptr, *photos_ = nullptr,
@@ -532,15 +615,30 @@ private:
     QTableView* podcast_episode_table_ = nullptr;
     QProgressBar* podcast_progress_ = nullptr;
     QLabel* podcast_status_ = nullptr;
+    // The settings strip of the selected show (podcastBrowser.py:1984-2021). The page
+    // and the device dock each own one: "Podcast-Reiheneinstellungen" toggles the page's
+    // (podsyncHeader.py:54-55, :198-199), the dock's button its own.
+    PodcastFeedSettings* page_feed_settings_ = nullptr;
+    PodcastFeedSettings* dock_feed_settings_ = nullptr;
     QPushButton *podcast_subscribe_button_ = nullptr, *podcast_refresh_button_ = nullptr,
                 *podcast_download_button_ = nullptr, *podcast_send_button_ = nullptr,
                 *podcast_remove_button_ = nullptr, *podcast_settings_button_ = nullptr,
                 *podcast_apply_button_ = nullptr;
     QAction *podcast_show_ = nullptr, *podcast_subscribe_ = nullptr, *podcast_refresh_ = nullptr,
             *podcast_download_ = nullptr, *podcast_send_ = nullptr, *podcast_remove_ = nullptr,
-            *podcast_settings_ = nullptr, *podcast_apply_ = nullptr;
+            *podcast_apply_ = nullptr;
+    // The show the browser has selected, remembered independently of the view: a page
+    // switch resets the view's current row, and the reference's `_selected_feed` keeps
+    // the show (podcastBrowser.py).
+    int podcast_selected_row_ = -1;
+    int podcastSelectedFeedRow() const;
     QTimer podcast_poll_;
     std::filesystem::path podcast_root_;
+    // True while the catalogue is the PC's own file (no device open).
+    bool podcast_local_ = false;
+    // The device folder the browser was last switched to, so mounting an iPod switches
+    // the catalogue once and reading a music folder does not.
+    std::optional<std::filesystem::path> podcast_device_seen_;
     // Index of the next subscription of a running "refresh all" chain; -1 when
     // no chain is queued.
     int podcast_refresh_next_ = -1;

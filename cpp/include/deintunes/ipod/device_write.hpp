@@ -89,9 +89,11 @@ struct TransferCommitResult {
 //   8. release the lock.
 // Any failure or cancellation removes new payload files, restores replaced
 // artwork files, restores the previous database and deletes temporary files.
-// Existing media payload files are never overwritten. HASH72/HASHAB devices are
-// rejected explicitly: their signatures need the USB device UUID/HASHAB master
-// key, which is not ported yet.
+// Existing media payload files are never overwritten. HASH72 devices are signed
+// and verified (hash72.hpp); HASHAB devices are rejected explicitly: their
+// signature needs the device's USB UUID and the HASHAB master key, and the only
+// reference that ships with the port is a WASM blob without sources
+// (DESKTOP-PLAN.md §45).
 TransferCommitResult commit_transfer(const DeviceInfo& device, const TransferCommitRequest& request,
     std::stop_token stop = {});
 

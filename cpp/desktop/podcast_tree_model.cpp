@@ -64,6 +64,21 @@ QString PodcastTreeModel::description_of(int feed_row, int episode_row) const {
     return podcast_plain_description(episodes[static_cast<std::size_t>(episode_row)].description);
 }
 
+bool PodcastTreeModel::has_details(int feed_row, int episode_row) const {
+    const auto text = description_of(feed_row, episode_row);
+    if (text.isEmpty()) return false;
+    // Many feeds repeat the episode title in their notes (the user's library has 287 such
+    // episodes). The row shows that text already, and the reference's tooltip promises
+    // the *full* notes (podcastTree.py:182), so such an episode gets no expansion.
+    const auto* entry = feed(feed_row);
+    if (entry == nullptr || episode_row < 0 ||
+        static_cast<std::size_t>(episode_row) >= entry->episodes.size())
+        return false;
+    const auto title = QString::fromStdString(
+        entry->episodes[static_cast<std::size_t>(episode_row)].title).simplified();
+    return text.simplified().compare(title, Qt::CaseInsensitive) != 0;
+}
+
 void PodcastTreeModel::replace(std::vector<PodcastFeed> feeds) {
     beginResetModel();
     feeds_ = std::move(feeds);
@@ -155,7 +170,7 @@ int PodcastTreeModel::rowCount(const QModelIndex& parent) const {
         const auto feed_row = static_cast<int>((parent_id >> k_feed_shift) & k_row_mask);
         const auto episode_row = static_cast<int>(parent_id & k_row_mask);
         if (description_fetched_.count({feed_row, episode_row}) == 0) return 0;
-        return description_of(feed_row, episode_row).isEmpty() ? 0 : 1;
+        return has_details(feed_row, episode_row) ? 1 : 0;
     }
     const auto feed_row = static_cast<int>(parent_id);
     if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= fetched_.size()) return 0;
@@ -173,7 +188,7 @@ bool PodcastTreeModel::hasChildren(const QModelIndex& parent) const {
     if ((parent_id & k_child_marker) != 0) {
         const auto feed_row = static_cast<int>((parent_id >> k_feed_shift) & k_row_mask);
         const auto episode_row = static_cast<int>(parent_id & k_row_mask);
-        return !description_of(feed_row, episode_row).isEmpty();
+        return has_details(feed_row, episode_row);
     }
     return !visibleEpisodes(static_cast<int>(parent_id)).empty();
 }
@@ -185,7 +200,7 @@ bool PodcastTreeModel::canFetchMore(const QModelIndex& parent) const {
         const auto feed_row = static_cast<int>((parent_id >> k_feed_shift) & k_row_mask);
         const auto episode_row = static_cast<int>(parent_id & k_row_mask);
         return description_fetched_.count({feed_row, episode_row}) == 0 &&
-               !description_of(feed_row, episode_row).isEmpty();
+               has_details(feed_row, episode_row);
     }
     const auto feed_row = static_cast<int>(parent_id);
     if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= fetched_.size()) return false;
@@ -267,6 +282,16 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     }
     const auto& feed = feeds_[static_cast<std::size_t>(place.feed)];
     const bool show = place.isShow();
+    if (role == Qt::DecorationRole && index.column() == 0)
+        return artwork_for ? QVariant::fromValue(artwork_for(feed)) : QVariant{};
+    if (!show && role == DescriptionRole) {
+        // The notes of an episode row, painted as its second line
+        // (podcastShowDelegate.py:52-59).
+        return description_of(place.feed, place.episode).simplified();
+    }
+    if (!show && role == Qt::ToolTipRole && has_details(place.feed, place.episode))
+        return english_ ? QStringLiteral("Expand to read the full show notes.")
+                        : QStringLiteral("Aufklappen, um die vollständige Inhaltsangabe zu lesen.");
 
     const PodcastEpisode* episode = nullptr;
     if (!show) {

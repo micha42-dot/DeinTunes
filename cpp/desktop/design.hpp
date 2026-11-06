@@ -149,7 +149,7 @@ QWidget { color: {text_primary}; }
 #headerBrand { color: {text_primary}; font-size: {font_xl}pt; font-weight: 700; }
 #headerConnection { color: {text_tertiary}; font-size: {font_xs}pt; font-weight: 600; padding: 5px 10px; }
 #podsyncLibrary { background: {background_alt}; border: none; border-right: 1px solid {border_subtle}; }
-#librarySectionLocal, #librarySectionDevice { color: {text_secondary}; font-size: {font_sidebar_section}pt; font-weight: 600; background: transparent; border: none; padding: 0 4px 2px 4px; }
+#librarySectionLocal { color: {text_secondary}; font-size: {font_sidebar_section}pt; font-weight: 600; background: transparent; border: none; padding: 0 4px 2px 4px; }
 #podsyncLibrary QPushButton { text-align: left; padding: 0px {sidebar_row_padding}px; min-height: {sidebar_row_height}px; border: none; border-radius: {sidebar_row_radius}px; background: transparent; color: {text_primary}; font-size: {font_sidebar}pt; font-weight: 400; }
 #podsyncLibrary QPushButton:hover { background: {surface_hover}; }
 #podsyncLibrary QPushButton:pressed { background: {surface}; }

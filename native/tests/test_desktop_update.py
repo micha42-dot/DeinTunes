@@ -1,6 +1,9 @@
 """Real filesystem update/rollback checks, confined to temporary installations."""
 import hashlib
 import importlib.util
+import os
+import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -135,3 +138,47 @@ def test_resource_needed_by_release_is_kept_and_cleanup_rolls_back_on_error(tmp_
     with pytest.raises(OSError, match="injected cleanup"):
         updater.update_installation(target, archive, tmp_path / "backups", apply=True)
     assert contents(target) == before
+
+
+def _run_same_named_program(path):
+    """Start a real process named DeinTunes.exe; a copy of cmd.exe holds the handle."""
+    shutil.copyfile(Path(os.environ["WINDIR"]) / "System32" / "cmd.exe", path)
+    return subprocess.Popen([str(path), "/c", "ping -n 8 127.0.0.1 >nul"],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows process check")
+def test_update_ignores_a_same_named_program_outside_the_installation(tmp_path):
+    """The C++ preview is also called DeinTunes.exe; it must not block this update."""
+    target = installation(tmp_path)
+    archive = release(tmp_path)
+    preview = tmp_path / "preview"
+    preview.mkdir()
+    process = _run_same_named_program(preview / "DeinTunes.exe")
+    try:
+        assert process.poll() is None
+        result = updater.update_installation(target, archive, tmp_path / "backups", apply=True)
+        assert result["changed_program_files"] == 2
+        assert (target / "DeinTunes.exe").read_bytes() == b"new executable"
+    finally:
+        process.kill()
+        process.wait()
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows process check")
+def test_update_refuses_while_this_installation_runs(tmp_path):
+    """A running program of the target installation still blocks every change."""
+    target = installation(tmp_path)
+    archive = release(tmp_path)
+    process = _run_same_named_program(target / "DeinTunes.exe")
+    try:
+        assert process.poll() is None
+        with pytest.raises(RuntimeError, match="installation is running"):
+            updater.update_installation(target, archive, tmp_path / "backups", apply=True)
+        assert not (tmp_path / "backups").exists()
+        assert (target / "PodSync.exe").is_file()
+    finally:
+        process.kill()
+        process.wait()
+

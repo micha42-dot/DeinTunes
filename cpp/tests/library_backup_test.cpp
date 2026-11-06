@@ -132,6 +132,32 @@ int main(int argc, char** argv) {
         require(!apply_pending_library_restore(library_backup_root(settings), settings, library,
                                               &error),
                 "a second start has nothing left to do");
+
+        // A marker that can never be honoured is dropped and reported: otherwise it
+        // would keep the backup dialog's apply button disabled forever.
+        {
+            const auto marker = library_backup_root(settings) / ".pending-restore.json";
+            write_text(marker, R"({"id":"../escape"})");
+            require(has_pending_library_restore(library_backup_root(settings)),
+                    "the planted marker exists");
+            require(!apply_pending_library_restore(library_backup_root(settings), settings,
+                                                   library, &error),
+                    "an invalid id must not be applied");
+            require(error.contains(QStringLiteral("invalid")),
+                    "the refusal must name the cause: " + error.toStdString());
+            require(!has_pending_library_restore(library_backup_root(settings)),
+                    "an impossible marker is dropped");
+            // A marker naming a snapshot that is gone is dropped as well.
+            write_text(marker, R"({"id":"1999-01-01_00-00-00"})");
+            require(!apply_pending_library_restore(library_backup_root(settings), settings,
+                                                   library, &error),
+                    "a missing snapshot must not be applied");
+            require(error.contains(QStringLiteral("unreadable")),
+                    "the refusal must name the cause: " + error.toStdString());
+            require(!has_pending_library_restore(library_backup_root(settings)),
+                    "a marker without a backup is dropped");
+        }
+        std::cout << "restore refusals ok\n";
         std::cout << "restore ok\n";
     } catch (const std::exception& failure) {
         std::cerr << "library-backup: " << failure.what() << "\n";

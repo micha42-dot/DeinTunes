@@ -32,6 +32,8 @@ public:
     std::function<void()> changed;
 
 private:
+    // `require_ascending` is off only for sorting, which repairs the order.
+    std::vector<ipod::Chapter> collect(QString* error, bool require_ascending) const;
     void add_row(std::uint32_t start_ms, const QString& title);
     void append_chapter();
     void remove_selected();

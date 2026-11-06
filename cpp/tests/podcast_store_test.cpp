@@ -150,6 +150,65 @@ void checks() {
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         require(text == "not json", "A rejected file was modified");
     }
+
+    // ── host-owned store (podcasts/local_store.py) ─────────────────────────
+    {
+        const auto library = temp.path / "data" / "library";
+        const auto target = local_podcast_subscriptions_path(library);
+        require(target == library / "podcasts" / "subscriptions.json",
+                "The host store does not use <library>/podcasts/subscriptions.json");
+        require(load_local_subscriptions(library).empty(),
+                "A missing host file must load as an empty list");
+        // The reference keeps these beside the feed list; the port must not drop them.
+        std::filesystem::create_directories(target.parent_path());
+        {
+            std::ofstream out(target, std::ios::binary);
+            out << R"({"version":1,"download_directory":"D:/audio",)"
+                   R"("download_roots":["D:/audio"],"imported_devices":["X1"],"feeds":[]})";
+        }
+        auto host_feed = feed();
+        host_feed.description = "Beschreibung";
+        // An episode that is really on disk keeps its downloaded state, one that is not
+        // loses the transient on-device status.
+        const auto present = temp.path / "episode.mp3";
+        { std::ofstream out(present, std::ios::binary); out << "audio"; }
+        host_feed.episodes[1].downloaded_path = present.string();
+        save_local_subscriptions(library, std::vector<PodcastFeed>{host_feed});
+        const auto after = load_local_subscriptions(library);
+        require(after.size() == 1 && after.front().episodes.size() == 3,
+                "The host file must keep every episode, not only the local ones");
+        require(after.front().description == "Beschreibung", "The feed description was lost");
+        const PodcastEpisode* was_on_ipod = nullptr;
+        const PodcastEpisode* never_on_ipod = nullptr;
+        for (const auto& entry : after.front().episodes) {
+            require(entry.ipod_db_track_id == 0, "A device track id reached the host file");
+            if (entry.guid == "ep-2") was_on_ipod = &entry;
+            if (entry.guid == "ep-3") never_on_ipod = &entry;
+        }
+        require(was_on_ipod && was_on_ipod->status == std::string(podcast_status_downloaded),
+                "A present file did not become a downloaded host episode");
+        require(never_on_ipod && never_on_ipod->status == std::string(podcast_status_not_downloaded),
+                "A missing file kept the transient on-iPod status");
+        // A raw read proves the untouched keys really stayed in the document.
+        std::ifstream in(target, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        require(text.find("download_directory") != std::string::npos &&
+                    text.find("download_roots") != std::string::npos &&
+                    text.find("imported_devices") != std::string::npos,
+                "Keys the reference stores beside the list were dropped");
+        // A malformed host file is refused instead of being overwritten.
+        {
+            std::ofstream out(target, std::ios::binary | std::ios::trunc);
+            out << "not json";
+        }
+        bool rejected = false;
+        try {
+            save_local_subscriptions(library, std::vector<PodcastFeed>{host_feed});
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        require(rejected, "A malformed host file was overwritten");
+    }
 }
 
 QJsonObject to_json(const PodcastEpisode& episode) {

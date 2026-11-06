@@ -23,3 +23,5 @@ coverage/
 htmlcov/
 /cpp/build*/
 /cpp/.cache/
+# Screenshots and the widget dump of cpp/tests/ui_shots.cpp are generated artifacts.
+/ui-shots/
