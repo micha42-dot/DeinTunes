@@ -44,6 +44,11 @@ public:
     // fall back to the first visible one (sidebar.py:1145).
     void selectCategory(int category, bool force_emit = false);
     int selectedCategory() const noexcept { return selected_; }
+    // library_navigation.py:75-76: the View menu marks the matching row as selected
+    // without firing the category callback (setSelected of the reference button).
+    void markCategory(int category);
+    // library_navigation.py:13: "Sync-Einstellungen…" needs an open device.
+    void setSyncSettingsAvailable(bool available);
 
     // sidebar.py:1120 setEjectAvailable — the reference enables its eject
     // button; the port greys the state line because the eject itself stays in

@@ -2410,3 +2410,63 @@ Breite der Liste (vorher 854 px, 8 px abgeschnitten), ohne Befunde in de und en.
 Test: mit gemountetem Gerät bleibt der Gerätekatalog beim Lesen eines Musikordners
 bestehen, und die PC-Zeile öffnet danach weiterhin die PC-Datei.
 
+## 64. Gerätekarte: Cover, Speicher-/Datenbank-Balken, technische Details, Knopfreihe
+
+Die vier Punkte aus §60/§61 sind gebaut, alle nach `sidebar.py`:
+
+| Element | Vorlage | Port |
+|---|---|---|
+| Cover | `:159-164` 64×88 `icon_label`, Fallback `ipodIllustration.ipod_placeholder()` (`:459-463`) | `sidebarCover`, dieselbe Zeichnung in `ipodPlaceholder()` (96×136-Grundfläche, gleiche Farben/Geometrie) |
+| Speicher | `:211-277` „Speicher", Balken 6 px, Wert `{v0:.0f} GB frei` (`:731`) | `sidebarCapacity`, `storageManageButton`, `sidebarStorageBar`, `sidebarStorageValue` |
+| Datenbank | `:279-316` „Datenbank", Balken 5 px, Wert `{v0}% belegt` (`:815`) | `sidebarDatabaseStorage`, `sidebarDatabaseBar`, `sidebarDatabaseValue` |
+| Technische Details | `:322-443` `QToolButton`, Scrollbereich max. 260 px, Abschnitte Identity / USB / SCSI / Database / Capabilities / Storage | `sidebarTechToggle` (Pfeil dreht), `sidebarTechDetails` (`deviceTechnicalContent`), Zeilenlabels wörtlich wie die Vorlage |
+| Knopfreihe | `:988-1020` „Auswählen…" + „Auswerfen" (:190, in der Zeile umgehängt :1008), „Sync-Einstellungen…", „Neu einlesen" im Tech-Inhalt (:1009) | `sidebarSelectDevice`, `sidebarEject` (jetzt ein Knopf), `sidebarSyncSettings`, `sidebarRescan` |
+
+Werte kommen aus der Geräteprüfung, nicht aus der Bibliothek: `ipod::inspect_device`
+(Modellnummer kanonisch, Seriennummer, FireWire-GUID, Datenbankversion, Hash-Verfahren),
+`std::filesystem::space` (Kapazität/frei, Balken = belegter Anteil) und die
+Dateigröße der Datenbank. Die **Datenbankgrenze** folgt `device/capabilities.py:26-27`
+und `:576-595`: 32 MiB, für einen iPod der 5./5.5. Generation ab 60 GB 64 MiB. Die
+Knöpfe lösen dieselben Slots wie das Gerätemenü aus (`chooseDevice`, `rescanDevice`,
+`ejectDevice`, `showStorageManagement`, Sync-Seite), die Knöpfe tragen
+`button_css("secondary", "sm")` als 9-pt-Schrift mit kleiner, zentrierter Polsterung —
+mit der 10-pt-Regel der Leiste (`design.hpp:163`) wurden „Auswählen…" und „Auswerfen"
+sonst abgeschnitten. Der Gerätename kürzt wie die Vorlage (`:539-553`) und führt den
+vollen Text im Tooltip; die Kürzung folgt jetzt der eigenen Breite (Resize-Haken),
+weil der Name neben dem Cover weniger Platz hat.
+
+**Grenzen, die der Port nicht überschreitet:** Es gibt keinen Produktfoto-Speicher, also
+zeigt das Cover die neutrale Zeichnung der Vorlage. Zeilen ohne Quelle in der
+Geräteprüfung (Firmware, Board, USB, SCSI, Konferenzen, Codecs, Formate außer den
+Artwork-IDs) bleiben „—"; die Vorlage füllt sie aus `SysInfoExtended`, das der Port nicht
+liest. „Art Formats" listet die Format-IDs der Port-Tabelle, nicht die Pixelmaße der
+Vorlage.
+
+Abnahme: `ctest` 65/65 (Sidebar-Test: Cover, beide Balken mit `27 GB frei` / `3% belegt`,
+Auf-/Zuklappen, Sprachwechsel, Zurücksetzen; Fenster-Test: nach dem Öffnen des
+Fixtures-Geräts sind Balken sichtbar, `MA623`, `32.0 MB`, FireWire-GUID, Auswerfen aktiv).
+`ui-shots` ohne Befunde in de und en — die vorher gemeldeten Abschneidungen an Name und
+Knopfreihe sind weg.
+
+## 65. Verdrahtung: Auswahl-Befehle, Suchfeld und die iPod-Menüs
+
+Sechs Stellen waren an den falschen Empfänger gehängt; alle nach der Vorlage:
+
+| Symptom | Ursache | Vorlage / Korrektur |
+|---|---|---|
+| Suchfeld der PC-Seite startete eine Geräteabfrage und füllte das Geräte-Suchfeld | beide `QLineEdit` spiegelten sich gegenseitig in `search_` | `localMusicBrowser.py:212-220` verbindet den Text mit `grid.setSearchFilter`, und `MBGridView.py:148-151` filtert **nach Titel**. Der Port hat jetzt `LibraryProxy::setSearchText` (Titel, ohne Groß/Klein); die beiden Spiegel-Verbindungen sind weg |
+| Kopieren, „Auswahl löschen…", „Markiert", Playlist hinzufügen/entfernen, „Index entfernen" taten auf der PC-Seite nichts | alle lasen `table_->selectionModel()` — die **versteckte Gerätetabelle**; die PC-Seite zeigt den Proxy | `podsyncHeader.py:169-311` wirkt auf die Auswahl der sichtbaren Ansicht: neue `selectedModelRows()` bildet Proxy-Zeilen auf das Modell ab, alle sechs Befehle nutzen sie; beide Tabellen melden Auswahländerungen an `updateDeviceActions/updatePlaylistActions/updatePlaybackActions` |
+| „Tags bearbeiten…" konnte die **falsche Datei** bearbeiten | Zeilennummer der Proxy-Ansicht wurde als Modellzeile benutzt | `localMusicBrowser.py:418-431` bearbeitet den gewählten Titel: die Zeile wird jetzt über den Proxy aufgelöst |
+| Ansicht → „Auf diesem iPod" → **Podcasts** zeigte nur die Geräteseite | `openDeviceCategory()` fiel für Kategorie 1 in `default:` | `library_navigation.py:54-57` öffnet den Podcast-Browser; der Zweig ruft `openPodcasts(true)` + Podcast-Seite. Jeder Eintrag markiert außerdem die passende Seitenleisten-Zeile (`:75-76`, neues `Sidebar::markCategory` ohne Rückmeldung) |
+| iPod-Menü und Seitenleiste waren gesperrt, solange ein PC-Ordner vorn stand | Freigabe hing an `deviceRootOf(snapshot_)` (der **angezeigten** Quelle) | `library_navigation.py:17-20/33-39` prüft `device_manager.device_path`, also das **gemountete** Gerät (`deviceRootOf(device_snapshot_)`). Die Zeilen sind jetzt klickbar und der Klick schaltet auf die Gerätebibliothek um |
+| „Sync-Einstellungen…" war ohne Gerät bedienbar | Knopf blieb immer aktiv | `library_navigation.py:13` (`syncButton.setEnabled(has_device)`); neues `Sidebar::setSyncSettingsAvailable` folgt `updateDeviceActions` |
+| „Bibliotheksübersicht" tat ohne Gerät nichts | `showCategory("Musik")` → `openDeviceCategory(0)` kehrt ohne Gerät zurück | `podsyncHeader.py:63` `navigate("Tracks")` zeigt die Titel der Quelle vorn: mit Gerät die iPod-Titel, sonst die PC-Bibliotheksseite |
+
+Nebenbei: die Aktion „Kopieren" hat jetzt den Objektnamen `copySelection` (Tests greifen
+sie ohne Menüpfad).
+
+Abnahme: `ctest` 65/65 mit neuen Prüfungen — Suchfeld filtert nach Titel und lässt das
+Geräte-Suchfeld unberührt; Kopieren und „Auswahl löschen…" arbeiten auf der
+PC-Auswahl; „Auf diesem iPod" → Musik markiert die Zeile, → Podcasts öffnet die
+Geräte-Abos; `ui-shots` ohne Befunde in de und en.
+

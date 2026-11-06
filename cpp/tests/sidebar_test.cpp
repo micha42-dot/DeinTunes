@@ -167,7 +167,11 @@ void checks() {
     auto* name = label(sidebar, "sidebarDeviceName");
     auto* detail = label(sidebar, "sidebarDeviceDetail");
     auto* summary = label(sidebar, "sidebarDeviceSummary");
-    require(name->text() == QString::fromUtf8("Kein Gerät verbunden"), "The empty device block is not labelled");
+    // The name elides against its narrow column; the full text stays in the tooltip
+    // (sidebar.py:539-553), so both are checked.
+    require(name->toolTip() == QString::fromUtf8("Kein Gerät verbunden") &&
+                name->text().startsWith(QString::fromUtf8("Kein Gerät")),
+            "The empty device block is not labelled");
     require(!detail->isVisible() && !summary->isVisible(), "The empty device block shows a model or a summary");
     sidebar.updateDeviceInfo(QStringLiteral("Michaels iPod"), QStringLiteral("iPod classic (6th Gen)"),
                              1234, 100, 123456789, 5400000);
@@ -197,6 +201,18 @@ void checks() {
     require(select && select->text() == QString::fromUtf8("Auswählen…") && sync &&
                 sync->text() == QString::fromUtf8("Sync-Einstellungen…"),
             "The command group of the reference is missing (sidebar.py:988-1020)");
+    // library_navigation.py:13 gates the sync entry with the device; :75-76 marks a
+    // row from the View menu without reporting a category change.
+    sidebar.setSyncSettingsAvailable(true);
+    require(sync->isEnabled(), "The sync entry does not follow the device gate");
+    sidebar.setSyncSettingsAvailable(false);
+    require(!sync->isEnabled(), "The sync entry stays enabled without a device");
+    reported.clear();
+    sidebar.markCategory(kSidebarVideoCategory);
+    require(sidebar.selectedCategory() == kSidebarVideoCategory && reported.empty() &&
+                category(sidebar, kSidebarVideoCategory)->isChecked(),
+            "markCategory reported a change or left the row unchecked");
+    sidebar.selectCategory(kSidebarMusicCategory);
     require(tech_toggle && tech_details && tech_details->isHidden(),
             "The technical details do not start collapsed (sidebar.py:343)");
     require(capacity && capacity->isHidden(),

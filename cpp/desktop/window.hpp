@@ -363,6 +363,10 @@ private:
     std::vector<int> playbackRows();
     // Row of that list mapped into the model; -1 when nothing is selected.
     int visibleRow() const;
+    // Every selected row of the view in front, mapped into the model: the library
+    // page shows the proxy, the device page the model itself. Copy, delete, marked,
+    // playlist and index commands all read the same list.
+    std::vector<int> selectedModelRows() const;
     void togglePlaybackPause();
     void stopPlayback();
     void pollPlayback();

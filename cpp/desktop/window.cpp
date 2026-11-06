@@ -230,6 +230,40 @@ int default_column_width(TrackModel::Column column) {
     }
     return 120;
 }
+
+// The library page's filter (localMusicBrowser.py:212-220): the search field narrows
+// the visible titles, case-insensitive, exactly like MBGridView.setSearchFilter
+// (:148-151 - "items whose title contains query"). The album/artist list keeps its
+// own column filter; both narrow the same proxy.
+class LibraryProxy final : public QSortFilterProxyModel {
+public:
+    explicit LibraryProxy(QObject* parent = nullptr) : QSortFilterProxyModel(parent) {}
+    void setSearchText(const QString& text) {
+        const auto next = text.trimmed();
+        if (search_ == next) return;
+        beginFilterChange();
+        search_ = next;
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    }
+    QString searchText() const { return search_; }
+
+protected:
+    bool filterAcceptsRow(int row, const QModelIndex& parent) const override {
+        if (!search_.isEmpty()) {
+            auto* model = sourceModel();
+            const auto title = model ? static_cast<TrackModel*>(model)->columnOf(TrackModel::Column::title)
+                                     : -1;
+            if (title >= 0) {
+                const auto value = model->index(row, title, parent).data(Qt::DisplayRole).toString();
+                if (!value.contains(search_, Qt::CaseInsensitive)) return false;
+            }
+        }
+        return QSortFilterProxyModel::filterAcceptsRow(row, parent);
+    }
+
+private:
+    QString search_;
+};
 } // namespace
 TrackModel::TrackModel(QObject* parent) : QAbstractTableModel(parent), columns_(template_columns(content_)) {}
 int TrackModel::rowCount(const QModelIndex& parent) const { return !parent.isValid() && rows_ ? static_cast<int>(rows_->size()) : 0; }
@@ -504,7 +538,7 @@ Window::Window(bool english) : english_(english) {
     file->addSeparator();
     exit_ = file->addAction(QString{}); exit_->setShortcut(QKeySequence::Quit); connect(exit_, &QAction::triggered, this, &QWidget::close);  // podsyncHeader.py:48
     auto edit = header_menus_->addMenu(QString{}); edit->setObjectName("editMenu"); edit_menu_ = edit;
-    copy_ = edit->addAction(QString{}); copy_->setShortcut(QKeySequence::Copy); connect(copy_, &QAction::triggered, this, &Window::copySelection);
+    copy_ = edit->addAction(QString{}); copy_->setObjectName("copySelection"); copy_->setShortcut(QKeySequence::Copy); connect(copy_, &QAction::triggered, this, &Window::copySelection);
     delete_selection_ = edit->addAction(QString{}); delete_selection_->setObjectName("deleteSelection");
     delete_selection_->setEnabled(false);
     connect(delete_selection_, &QAction::triggered, this, &Window::deleteSelection);
@@ -549,7 +583,14 @@ Window::Window(bool english) : english_(english) {
     connect(settings_, &QAction::triggered, this, [this] { setPage(kPageSettings); });
     auto view = header_menus_->addMenu(QString{}); view->setObjectName("viewMenu"); view_menu_ = view;
     overview_ = view->addAction(QString{}); overview_->setObjectName("viewOverview");        // podsyncHeader.py:63
-    connect(overview_, &QAction::triggered, this, [this] { showCategory(kSidebarMusicCategory); });
+    connect(overview_, &QAction::triggered, this, [this] {
+        // podsyncHeader.py:63 navigate("Tracks"): the overview shows the tracks of the
+        // library in front. The port's PC overview is its library page; with no source
+        // at all the library page explains that no index is open.
+        if (deviceRootOf(snapshot_)) showCategory(kSidebarMusicCategory);
+        else if (snapshot_ && snapshot_->host_index) openLibraryCategory(kMusicCategoryRow);
+        else setPage(kPageLibrary);
+    });
     view_local_menu_ = view->addMenu(QString{}); view_local_menu_->setObjectName("viewLocalMenu");     // :66
     view_device_menu_ = view->addMenu(QString{}); view_device_menu_->setObjectName("viewDeviceMenu");  // :67
     for (int index = 0; index < kMediaCategoryCount; ++index) {
@@ -890,8 +931,8 @@ Window::Window(bool english) : english_(english) {
     auto* library_table = new QTableView; library_table->setObjectName(QStringLiteral("libraryTable"));
     // The table sits behind a proxy so the album/artist list can filter it
     // without touching the library query (the source model stays the one virtual
-    // TrackModel of the open collection).
-    library_proxy_ = new QSortFilterProxyModel(this);
+    // TrackModel of the open collection). The search field narrows it by title.
+    library_proxy_ = new LibraryProxy(this);
     library_proxy_->setSourceModel(tracks_);
     library_proxy_->setFilterCaseSensitivity(Qt::CaseSensitive);
     library_table->setModel(library_proxy_);
@@ -946,11 +987,14 @@ Window::Window(bool english) : english_(english) {
     filter_layout->addWidget(library_filter, 1);
     page_layout->addWidget(filter_row);
     connect(library_filter, &QLineEdit::textChanged, this, [this](const QString& value) {
-        if (search_ && search_->text() != value) search_->setText(value);
-    });
-    connect(search_, &QLineEdit::textChanged, this, [this](const QString& value) {
-        if (auto* field = findChild<QLineEdit*>(QStringLiteral("libraryFilter")); field && field->text() != value)
-            field->setText(value);
+        // The reference filters its grid by title (localMusicBrowser.py:212-220 with
+        // MBGridView.setSearchFilter at :148-151). The device page's search field is a
+        // different control and keeps its own text - the port used to mirror both into
+        // each other, so typing here ran a device query and filled that field.
+        if (auto* filter = static_cast<LibraryProxy*>(library_proxy_)) {
+            filter->setSearchText(value);
+            updateLibraryStatus();
+        }
     });
     // ── track list and its album/artist list (localMusicBrowser.py:160-209) ──
     // The reference shows the album/artist cards beside the track list and a status
@@ -1461,12 +1505,19 @@ Window::Window(bool english) : english_(english) {
         auto filter = requested_; filter.sort = key; filter.ascending = order == Qt::AscendingOrder; submit(std::move(filter));
     };
     table_->horizontalHeader()->setSortIndicator(0, Qt::AscendingOrder); table_->setSortingEnabled(true);
-    copy_->setEnabled(false); connect(table_->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
-        copy_->setEnabled(table_->selectionModel()->hasSelection());
+    // Every selection-driven action follows the view in front (podsyncHeader.py:216-278
+    // re-derives the menu actions; the port does it on the selection change as well, so
+    // the library page and the device page drive the same enablement).
+    const auto refresh_from_selection = [this] {
         updateDeviceActions();
         updatePlaylistActions();
         updatePlaybackActions();
-    });
+    };
+    connect(table_->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+            refresh_from_selection);
+    if (auto* library_table = findChild<QTableView*>(QStringLiteral("libraryTable")))
+        connect(library_table->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+                refresh_from_selection);
     connect(table_, &QTableView::doubleClicked, this, [this](const QModelIndex&) { playSelected(); });
     connect(tree_->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex& current) {
         activateSource(false, current);
@@ -2138,12 +2189,19 @@ void Window::updateDeviceActions() {
     if (photos_) photos_->setEnabled(device);          // podsyncHeader.py:271 supports_photo
     // The iPod menu follows the open device (podsyncHeader.py:97-104).
     if (rescan_device_) rescan_device_->setEnabled(device);
-    // The card's "Neu einlesen" (sidebar.py:990/1009) mirrors that entry.
-    if (sidebar_) sidebar_->setRescanAvailable(device);
+    // The card's "Neu einlesen" (sidebar.py:990/1009) mirrors that entry, and
+    // "Sync-Einstellungen…" needs a device exactly like it (library_navigation.py:13-14).
+    if (sidebar_) {
+        sidebar_->setRescanAvailable(device);
+        sidebar_->setSyncSettingsAvailable(device);
+    }
     if (manual_transfer_) manual_transfer_->setEnabled(device);
     // "Auswahl löschen…" follows the open view (podsyncHeader.py:296-311).
+    // "Kopieren" follows the selection of the view in front, not only the device list.
+    if (copy_) copy_->setEnabled(!selectedModelRows().empty());
     if (delete_selection_) {
-        const bool selection = table_ && table_->selectionModel() && table_->selectionModel()->hasSelection();
+        // The selection can live in either view (podsyncHeader.py:296-311).
+        const bool selection = !selectedModelRows().empty();
         const bool local_index = snapshot_ && snapshot_->host_index && !busy_ && selection;
         delete_selection_->setEnabled(local_index || (device && selection));
     }
@@ -2154,7 +2212,11 @@ void Window::updateDeviceActions() {
     // "Auf diesem PC" needs an open library (podsyncHeader.py:70) - except
     // "Podcasts": the PC's subscriptions are its own file and need no index
     // (localCategoryReady).
-    for (QAction* action : view_device_actions_) if (action) action->setEnabled(device);
+    // The "Auf diesem iPod" rows belong to the mounted iPod (library_navigation.py:33-39
+    // checks device_path), so they also work while a PC folder is shown - the click then
+    // switches to the device library.
+    const bool device_present = deviceRootOf(device_snapshot_).has_value() && !busy_;
+    for (QAction* action : view_device_actions_) if (action) action->setEnabled(device_present);
     // The right sidebar's music and video rows belong to the device browser:
     // library_navigation.py:17-20 disables the device shortcuts without a device, so
     // they never fall back to the PC library. They follow a *loaded* iPod, because
@@ -2162,9 +2224,8 @@ void Window::updateDeviceActions() {
     if (sidebar_) {
         // The seven rows of sidebar.py:1062 belong to the iPod; without a loaded
         // device they stay visible but unclickable ("Podcasts" keeps working because
-        // the PC subscriptions are a file of their own). The state comes from the shown
-        // snapshot, which is what the card above the rows reports as well.
-        const bool device_loaded = deviceRootOf(snapshot_).has_value() && !busy_;
+        // the PC subscriptions are a file of their own).
+        const bool device_loaded = device_present;
         for (int index = 0; index < kSidebarCategoryCount; ++index)
             sidebar_->setCategoryEnabled(index, device_loaded || index == kSidebarPodcastCategory);
         // "Backups" needs a device directory (sidebar.py:1029-1031).
@@ -2200,9 +2261,22 @@ void Window::openDeviceCategory(int category) {
     // podsyncHeader.py:71 window._open_device_category(value): the device browser
     // shows that category. The right sidebar and the "Auf diesem iPod" rows are about
     // the iPod, so they must never filter the open PC index instead.
-    // No iPod library loaded: nothing to show (and never the PC index). The shown
-    // snapshot is the device library exactly when it is not a host index.
-    if (!deviceRootOf(snapshot_)) return;
+    // No iPod library loaded: nothing to show (and never the PC index). The device is
+    // the mounted iPod, not the page in front: library_navigation.py:33-39 checks
+    // window.device_manager.device_path, so the entry also works while a PC folder is
+    // shown and then switches to the device library.
+    if (!deviceRootOf(device_snapshot_)) return;
+    // library_navigation.py:54-57: "Podcasts" opens the podcast browser, never the
+    // device track list. The port fell through to the plain device page here, so the
+    // View entry showed nothing.
+    if (category == kPodcastCategoryRow) {
+        if (sidebar_) sidebar_->markCategory(kSidebarPodcastCategory);
+        openPodcasts(true);
+        setPage(kPagePodcasts);
+        return;
+    }
+    // library_navigation.py:75-76 marks the matching sidebar row as selected.
+    if (sidebar_) sidebar_->markCategory(category);
     setPage(kPageDevice);
     // The location bar names the category, like the local variant does.
     if (category >= 0 && category < kMediaCategoryCount)
@@ -3312,8 +3386,11 @@ void Window::updateSidebarInfo() {
 }
 void Window::copySelection() {
     QStringList lines;
-    for (const auto& index : table_->selectionModel()->selectedRows()) {
-        const auto row = tracks_->track(index.row()); if (row) lines.push_back(optional(row->title) + QLatin1Char('\t') + optional(row->artist) + QLatin1Char('\t') + optional(row->album));
+    for (const auto row : selectedModelRows()) {
+        const auto* track = tracks_->track(row);
+        if (track)
+            lines.push_back(optional(track->title) + QLatin1Char('\t') + optional(track->artist) +
+                            QLatin1Char('\t') + optional(track->album));
     }
     if (!lines.empty()) QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
 }
@@ -3923,9 +4000,9 @@ void Window::removePodcast() {
 void Window::deleteSelection() {
     // podsyncHeader.py:296-311: the open view decides. A device track goes
     // through the confirmed removal, a PC track leaves the library index; the
-    // media files themselves stay where they are.
-    if (!snapshot_ || !table_ || !table_->selectionModel() || !table_->selectionModel()->hasSelection())
-        return;
+    // media files themselves stay where they are. The selection is read from the
+    // view in front (the library page maps its proxy rows).
+    if (!snapshot_ || selectedModelRows().empty()) return;
     if (snapshot_->host_index) removeFromIndex();
     else removeSelectedTrack();
 }
@@ -3944,7 +4021,11 @@ void Window::editLocalFileTags() {
     // localMusicBrowser.py:418-431: the dialog edits Titel, Interpret, Album and Genre
     // of one selected local file; the values go into the file's own tag.
     auto* table = findChild<QTableView*>(QStringLiteral("libraryTable"));
-    const auto row = table && table->currentIndex().isValid() ? table->currentIndex().row() : -1;
+    const auto current = table ? table->currentIndex() : QModelIndex{};
+    // The library page shows the proxy; its row is not the model row.
+    const auto source = library_proxy_ && current.isValid() ? library_proxy_->mapToSource(current)
+                                                            : current;
+    const auto row = source.isValid() ? source.row() : -1;
     const auto* track = tracks_ ? tracks_->track(row) : nullptr;
     if (track == nullptr || !track->local_path) {
         QMessageBox::information(this, text("Tags bearbeiten", "Edit tags"),
@@ -5880,6 +5961,30 @@ int Window::visibleRow() const {
     return table_ ? table_->currentIndex().row() : -1;
 }
 
+std::vector<int> Window::selectedModelRows() const {
+    // podsyncHeader.py:169-311 acts on the selection of the view in front. The library
+    // page shows the proxy, so its rows are mapped back before they address a track;
+    // reading only the device table made every command a no-op on the PC page.
+    std::vector<int> rows;
+    auto* library_table = findChild<QTableView*>(QStringLiteral("libraryTable"));
+    if (library_table && library_table->isVisible() && library_proxy_ &&
+        library_table->selectionModel()) {
+        const auto selected = library_table->selectionModel()->selectedRows();
+        rows.reserve(selected.size());
+        for (const auto& index : selected) {
+            const auto source = library_proxy_->mapToSource(index);
+            if (source.isValid()) rows.push_back(source.row());
+        }
+        if (!rows.empty()) return rows;
+    }
+    if (table_ && table_->selectionModel()) {
+        const auto selected = table_->selectionModel()->selectedRows();
+        rows.reserve(rows.size() + selected.size());
+        for (const auto& index : selected) rows.push_back(index.row());
+    }
+    return rows;
+}
+
 std::vector<int> Window::playbackRows() {
     // app.py:776-782 takes the visible list as the queue; the library page is
     // filtered by its album/artist proxy, so its rows map back to the model.
@@ -6022,7 +6127,9 @@ void Window::pollPlayback() {
 }
 void Window::updatePlaylistActions() {
     const bool local = snapshot_ && snapshot_->host_index && !busy_;
-    const bool selection = table_ && table_->selectionModel() && table_->selectionModel()->hasSelection();
+    // The selection of the view in front counts, not only the device table
+    // (podsyncHeader.py:244 gates on the library rows being selected).
+    const bool selection = !selectedModelRows().empty();
     if (playlist_add_) playlist_add_->setEnabled(local && selection);
     if (playlist_remove_) playlist_remove_->setEnabled(local && selection);
     if (index_remove_) index_remove_->setEnabled(local && selection);
@@ -6036,12 +6143,12 @@ void Window::updatePlaylistActions() {
 void Window::setLocalChecked(bool checked) {
     // podsyncHeader.py:169-178: the check box state of the *local* library lives in
     // the PC index; the device database is not touched.
-    if (!snapshot_ || !snapshot_->host_index || !table_ || !table_->selectionModel()) return;
-    const auto rows = table_->selectionModel()->selectedRows();
+    if (!snapshot_ || !snapshot_->host_index) return;
+    const auto rows = selectedModelRows();
     std::vector<std::filesystem::path> files;
     files.reserve(static_cast<std::size_t>(rows.size()));
-    for (const auto& index : rows) {
-        const auto* track = tracks_->track(index.row());
+    for (const auto row : rows) {
+        const auto* track = tracks_->track(row);
         if (!track || !track->local_path) continue;
         files.push_back(*track->local_path);
     }
@@ -6067,11 +6174,11 @@ void Window::setLocalChecked(bool checked) {
     openHostIndex(path(snapshot_->source_path), snapshot_->configuration);
 }
 void Window::addToPlaylist() {
-    const auto rows = table_->selectionModel()->selectedRows();
+    const auto rows = selectedModelRows();
     std::vector<std::filesystem::path> files;
     QString start = QDir::homePath();
-    for (const auto& index : rows) {
-        const auto* track = tracks_->track(index.row());
+    for (const auto row : rows) {
+        const auto* track = tracks_->track(row);
         if (!track || !track->local_path) continue;
         if (files.empty()) start = QFileInfo(path(*track->local_path)).absolutePath();
         files.push_back(*track->local_path);
@@ -6107,11 +6214,11 @@ void Window::addToPlaylist() {
     }
 }
 void Window::removeFromPlaylist() {
-    const auto rows = table_->selectionModel()->selectedRows();
+    const auto rows = selectedModelRows();
     std::vector<std::filesystem::path> files;
     QString start = QDir::homePath();
-    for (const auto& index : rows) {
-        const auto* track = tracks_->track(index.row());
+    for (const auto row : rows) {
+        const auto* track = tracks_->track(row);
         if (!track || !track->local_path) continue;
         if (files.empty()) start = QFileInfo(path(*track->local_path)).absolutePath();
         files.push_back(*track->local_path);
@@ -6140,10 +6247,10 @@ void Window::removeFromIndex() {
                                       "Only PC index entries can be removed."), 5000);
         return;
     }
-    const auto rows = table_->selectionModel()->selectedRows();
+    const auto rows = selectedModelRows();
     std::vector<std::filesystem::path> files;
-    for (const auto& index : rows) {
-        const auto* track = tracks_->track(index.row());
+    for (const auto row : rows) {
+        const auto* track = tracks_->track(row);
         if (track && track->local_path) files.push_back(*track->local_path);
     }
     if (files.empty()) {

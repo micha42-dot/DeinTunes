@@ -477,6 +477,8 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
     sync_settings_button_ = new QPushButton;                        // sidebar.py:1013
     sync_settings_button_->setObjectName(QStringLiteral("sidebarSyncSettings"));
     sync_settings_button_->setCursor(Qt::PointingHandCursor);
+    // library_navigation.py:13 enables it with a device only.
+    sync_settings_button_->setEnabled(false);
     connect(sync_settings_button_, &QPushButton::clicked, this, [this] {
         if (sync_settings_activated) sync_settings_activated();
     });
@@ -539,6 +541,19 @@ void Sidebar::selectCategory(int category, bool force_emit) {
 void Sidebar::applySelection() {
     for (int index = 0; index < kSidebarCategoryCount; ++index)
         if (categories_[index]) categories_[index]->setChecked(index == selected_);
+}
+
+void Sidebar::markCategory(int category) {
+    // library_navigation.py:75-76: display_category sets the reference button's
+    // selected state; the port marks the same row without reporting the change, so a
+    // View-menu jump cannot re-enter showCategory().
+    if (category < 0 || category >= kSidebarCategoryCount) return;
+    selected_ = category;
+    applySelection();
+}
+
+void Sidebar::setSyncSettingsAvailable(bool available) {
+    if (sync_settings_button_) sync_settings_button_->setEnabled(available);
 }
 
 bool Sidebar::categoryShown(int category) const {

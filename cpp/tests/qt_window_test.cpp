@@ -11,6 +11,7 @@
 #include <QAbstractItemModelTester>
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QDir>
 #include <QDockWidget>
 #include <QElapsedTimer>
@@ -333,26 +334,6 @@ void checks() {
     window.setPage(kPageDevice);
     require(window.findChild<QLabel*>("sidebarDeviceName")->text() == "Unk iPod",
             "The sidebar does not name the opened library (app.py:1456 fallback)");
-    // The card of the reference: cover, both meters, the technical rows and the
-    // command group follow the open device (sidebar.py:159-320, :970-1021). The
-    // window speaks English here, so the meters use its wording.
-    require(sidebar->ejectAvailable() &&
-                window.findChild<QPushButton*>("sidebarEject")->isEnabled(),
-            "The card's eject button is not enabled for the open device");
-    require(window.findChild<QWidget*>("sidebarCapacity")->isVisible(),
-            "The storage block of the card stays hidden");
-    require(window.findChild<QLabel*>("sidebarStorageValue")->text().contains("GB free"),
-            "The storage value does not quote the free space (sidebar.py:731)");
-    require(window.findChild<QLabel*>("sidebarDatabaseValue")->text().contains("% used"),
-            "The database meter of the card is missing (sidebar.py:815)");
-    require(sidebar->technicalValue("Model #") == "MA623",
-            "The technical details do not list the canonical model number");
-    require(sidebar->technicalValue("DB Limit") == "32.0 MB",
-            "The technical details do not list the reference's database limit");
-    require(sidebar->technicalValue("FW GUID").contains("0011223344556677"),
-            "The technical details do not list the FireWire GUID");
-    require(!window.findChild<QScrollArea*>("sidebarTechDetails")->isVisible(),
-            "The technical details start expanded (sidebar.py:343)");
     // "Auf diesem PC -> Podcasts" is the one PC row that needs no index: the host
     // subscriptions are the PC's own file (localCategoryReady).
     auto* pc_podcasts = window.findChild<QPushButton*>("libraryLocal1");
@@ -885,9 +866,46 @@ void checks() {
                 window.findChild<QPushButton*>("libraryEditTags") != nullptr &&
                 window.findChild<QComboBox*>("librarySort") == nullptr,
             "The library toolbar does not follow the reference layout");
-    library_filter->setText("Track");
-    require(search->text() == "Track", "The library search does not reach the filter path");
+    // The library search narrows the list by title (localMusicBrowser.py:212-220 with
+    // MBGridView.setSearchFilter at :148-151); it is not the device page's search field.
+    // The port used to mirror both fields into each other, so typing here started a
+    // device query and filled that field.
+    const auto unfiltered_rows = library_proxy->rowCount();
+    require(unfiltered_rows > 0, "The library list is empty before the search");
+    QStringList titles_before;
+    for (int row = 0; row < unfiltered_rows; ++row)
+        titles_before << library_proxy->index(row, 1).data().toString();
+    const auto first_title = titles_before.value(0);
+    // The device page's search field must keep its own text, whatever it was.
+    const auto device_search_before = search->text();
+    library_filter->setText(first_title);
+    require(library_proxy->rowCount() >= 1 && search->text() == device_search_before,
+            "The library search ran through the device search field");
+    library_filter->setText("no such title");
+    require(library_proxy->rowCount() == 0,
+            "The library search does not narrow the list by title");
     library_filter->clear();
+    require(library_proxy->rowCount() == unfiltered_rows,
+            "Clearing the library search kept the list filtered");
+    // The commands act on the selection of the view in front; the library page shows
+    // the proxy, so copy, delete and the marked entries map back to the model
+    // (podsyncHeader.py:169-311). Reading only the device table made them no-ops here.
+    window.setPage(kPageLibrary);
+    settle(window);
+    library_table->setCurrentIndex(library_proxy->index(0, 0));
+    settle(window);
+    {
+        const auto detail = QStringLiteral("page %1, selection %2, rows %3, delete %4")
+                                .arg(window.currentPage())
+                                .arg(library_table->selectionModel()->hasSelection() ? 1 : 0)
+                                .arg(library_proxy->rowCount())
+                                .arg(window.findChild<QAction*>("deleteSelection")->isEnabled() ? 1 : 0)
+                                .toStdString();
+        require(window.findChild<QAction*>("deleteSelection")->isEnabled(), detail.c_str());
+    }
+    window.findChild<QAction*>("copySelection")->trigger();
+    require(QApplication::clipboard()->text().contains(first_title),
+            "Copying a library selection copied nothing");
     search->clear();
     // The podcast page must offer a manual feed poll next to the dock button.
     require(window.findChild<QPushButton*>("podcastPageRefresh") != nullptr,
@@ -1081,6 +1099,38 @@ void checks() {
         require(window.currentPage() == kPagePodcasts &&
                     (podcast_hint().contains("Gerät") || podcast_hint().contains("device")),
                 "The sidebar's podcast row opened the PC catalogue");
+        // The View menu's "Auf diesem iPod" rows open the category and mark the
+        // sidebar row (podsyncHeader.py:71, library_navigation.py:54-57/75-76). The
+        // Podcasts entry used to fall through to the plain device page.
+        window.findChild<QAction*>("viewDevice0")->trigger(); settle(window);
+        require(window.currentPage() == kPageDevice &&
+                    sidebar->selectedCategory() == kSidebarMusicCategory,
+                "The device menu does not follow or mark its category");
+        window.findChild<QAction*>("viewDevice1")->trigger(); settle(window);
+        require(window.currentPage() == kPagePodcasts &&
+                    sidebar->selectedCategory() == kSidebarPodcastCategory &&
+                    (podcast_hint().contains("Gerät") || podcast_hint().contains("device")),
+                "The device menu's Podcasts entry does not open the device catalogue");
+        // The card of the reference: cover, both meters, the technical rows and the
+        // command group follow the open device (sidebar.py:159-320, :970-1021). The
+        // window speaks English here, so the meters use its wording.
+        require(sidebar->ejectAvailable() &&
+                    window.findChild<QPushButton*>("sidebarEject")->isEnabled(),
+                "The card's eject button is not enabled for the open device");
+        require(window.findChild<QWidget*>("sidebarCapacity")->isVisible(),
+                "The storage block of the card stays hidden");
+        require(window.findChild<QLabel*>("sidebarStorageValue")->text().contains("GB free"),
+                "The storage value does not quote the free space (sidebar.py:731)");
+        require(window.findChild<QLabel*>("sidebarDatabaseValue")->text().contains("% used"),
+                "The database meter of the card is missing (sidebar.py:815)");
+        require(sidebar->technicalValue("Model #") == "MA623",
+                "The technical details do not list the canonical model number");
+        require(sidebar->technicalValue("DB Limit") == "32.0 MB",
+                "The technical details do not list the reference's database limit");
+        require(sidebar->technicalValue("FW GUID").contains("0011223344556677"),
+                "The technical details do not list the FireWire GUID");
+        require(!window.findChild<QScrollArea*>("sidebarTechDetails")->isVisible(),
+                "The technical details start expanded (sidebar.py:343)");
         // Reading a PC music folder must not look like a disconnect: the iPod stays
         // mounted, so the browser keeps the catalogue it shows (syncPodcasts).
         window.openHostIndex(host); settle(window);
