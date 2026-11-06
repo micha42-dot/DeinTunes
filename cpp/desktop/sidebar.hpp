@@ -49,6 +49,9 @@ public:
     void markCategory(int category);
     // library_navigation.py:13: "Sync-Einstellungen…" needs an open device.
     void setSyncSettingsAvailable(bool available);
+    // podcastDrag.py:31-36: the row under a drag is marked with podsyncDropActive;
+    // -1 clears every mark.
+    void setDropTarget(int category);
 
     // sidebar.py:1120 setEjectAvailable — the reference enables its eject
     // button; the port greys the state line because the eject itself stays in

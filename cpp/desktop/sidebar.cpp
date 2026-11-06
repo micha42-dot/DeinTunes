@@ -12,6 +12,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QFont>
@@ -141,6 +142,9 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     // sidebar.py:960-967: named frame, outer margin, control gap, fixed width.
     setObjectName(QStringLiteral("sidebar"));
     setFixedWidth(kWidth);
+    // The pane is the drop target of the reference (window_layout.py:72-81); the window
+    // installs its filter and resolves the row under the cursor (podcastDrag.py:11-18).
+    setAcceptDrops(true);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
     layout->setSpacing(kGap);
@@ -237,32 +241,27 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
 // ── builders of the device card (sidebar.py:970-1021) ────────────────────────
 
 void Sidebar::buildDeviceCard(QVBoxLayout* device_layout) {
-    // Header row: the illustration keeps the reference's 64x88 box
-    // (sidebar.py:159-164); name and model sit beside it (:166-188).
-    auto* header_row = new QHBoxLayout;
-    header_row->setContentsMargins(0, 0, 0, 0);
-    header_row->setSpacing(8);
+    // Order requested for the pane: name, type, illustration, library summary, all
+    // centred. The reference arranges the same elements as cover left / name right
+    // (sidebar.py:159-188); only the arrangement changes here, not the content.
+    device_name_label_ = makeSidebarLabel("sidebarDeviceName", true);        // :170 name_label
+    device_name_label_->setAlignment(Qt::AlignHCenter);
+    // The name elides against its own width (sidebar.py:539-553); the label reports
+    // every width change so the elided text never outgrows its row.
+    device_name_label_->installEventFilter(this);
+    device_layout->addWidget(device_name_label_);
+    device_detail_label_ = makeSidebarLabel("sidebarDeviceDetail", false);   // :181 model_label
+    device_detail_label_->setAlignment(Qt::AlignHCenter);
+    device_layout->addWidget(device_detail_label_);
     device_cover_ = new QLabel;
     device_cover_->setObjectName(QStringLiteral("sidebarCover"));
-    device_cover_->setFixedSize(64, 88);
+    device_cover_->setFixedSize(64, 88);                                     // :161
     device_cover_->setAlignment(Qt::AlignCenter);
     device_cover_->setPixmap(ipodPlaceholder().scaled(64, 88, Qt::KeepAspectRatio,
                                                       Qt::SmoothTransformation));
-    header_row->addWidget(device_cover_);
-    auto* name_column = new QVBoxLayout;
-    name_column->setContentsMargins(0, 0, 0, 0);
-    name_column->setSpacing(4);
-    device_name_label_ = makeSidebarLabel("sidebarDeviceName", true);        // :170 name_label
-    device_detail_label_ = makeSidebarLabel("sidebarDeviceDetail", false);   // :181 model_label
-    // The name elides against its own width (sidebar.py:539-553); the label reports
-    // every width change so the elided text never outgrows the row beside the cover.
-    device_name_label_->installEventFilter(this);
-    name_column->addWidget(device_name_label_);
-    name_column->addWidget(device_detail_label_);
-    name_column->addStretch(1);
-    header_row->addLayout(name_column, 1);
-    device_layout->addLayout(header_row);
+    device_layout->addWidget(device_cover_, 0, Qt::AlignHCenter);
     device_summary_label_ = makeSidebarLabel("sidebarDeviceSummary", false); // :205
+    device_summary_label_->setAlignment(Qt::AlignHCenter);
     device_layout->addWidget(device_summary_label_);
     buildCapacityBlock(device_layout);
     buildTechnicalDetails(device_layout);
@@ -554,6 +553,21 @@ void Sidebar::markCategory(int category) {
 
 void Sidebar::setSyncSettingsAvailable(bool available) {
     if (sync_settings_button_) sync_settings_button_->setEnabled(available);
+}
+
+void Sidebar::setDropTarget(int category) {
+    // podcastDrag.py:31-36: only the row under the cursor carries podsyncDropActive;
+    // the stylesheet paints the accent frame of window_layout.py:76-78.
+    for (int index = 0; index < kSidebarCategoryCount; ++index) {
+        auto* row = categories_[index];
+        if (!row) continue;
+        const bool active = index == category;
+        if (row->property("podsyncDropActive").toBool() == active) continue;
+        row->setProperty("podsyncDropActive", active);
+        row->style()->unpolish(row);
+        row->style()->polish(row);
+        row->update();
+    }
 }
 
 bool Sidebar::categoryShown(int category) const {

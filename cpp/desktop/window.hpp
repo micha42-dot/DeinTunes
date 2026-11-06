@@ -238,6 +238,16 @@ private:
 
     void pollPodcasts();
     void subscribePodcast();
+    // podsyncHeader.py:188 "Podcast-Abos importieren…": reads an OPML/iTunes XML
+    // (subscription_import.py) and subscribes the new addresses one at a time, because
+    // the catalogue runs one task at a time (subscriptionImport.py:66-140 shows one
+    // status per row for the same reason).
+    void importPodcastSubscriptions();
+    void startNextPodcastImport();
+    // The visible selection of the library page goes to the mounted iPod; the kind
+    // follows the rows (podcastDrag.py:21-28). The same startTransfer() the drop and
+    // the Device menu use.
+    void transferSelectedToDevice();
     void refreshPodcast();
     // "Alle Feeds aktualisieren" (podsyncHeader.py:176): one worker at a time,
     // the next subscription starts when the previous run finished.
@@ -548,7 +558,9 @@ private:
         *next_track_ = nullptr, *select_device_ = nullptr, *rescan_device_ = nullptr,
         *manual_transfer_ = nullptr, *playlist_transfer_ = nullptr, *backups_ = nullptr,
         *storage_manage_ = nullptr, *tag_normalize_ = nullptr, *photos_ = nullptr,
-        *track_edit_ = nullptr, *open_logs_ = nullptr;
+        *track_edit_ = nullptr, *open_logs_ = nullptr,
+        // LocalMusicBrowser.py:380-390 context menu and the transfer access point.
+        *library_edit_tags_ = nullptr, *library_remove_ = nullptr, *transfer_to_ipod_ = nullptr;
     std::array<QAction*, kMediaCategoryCount> view_local_actions_{}, view_device_actions_{};
     // "Podcastreihen"/"Neueste Podcasts": one presentation at a time
     // (podsyncHeader.py:201-202).
@@ -646,6 +658,14 @@ private:
     // Index of the next subscription of a running "refresh all" chain; -1 when
     // no chain is queued.
     int podcast_refresh_next_ = -1;
+    // "Podcast-Abos importieren…": the addresses still to subscribe, the counts for
+    // the closing message and whether the running task belongs to the import.
+    QAction* podcast_import_ = nullptr;
+    QStringList podcast_import_queue_;
+    int podcast_import_total_ = 0;
+    int podcast_import_added_ = 0;
+    int podcast_import_failed_ = 0;
+    bool podcast_import_running_ = false;
     // Local playback: one file at a time, tracked by the host-owned journal.
     std::unique_ptr<LocalPlayer> player_;
     std::unique_ptr<PlaybackStore> playback_store_;

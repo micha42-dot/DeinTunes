@@ -164,6 +164,8 @@ QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {acc
 #sidebar QPushButton:hover { background: {surface_hover}; }
 #sidebar QPushButton:checked { background: {surface_raised}; color: {text_primary}; font-weight: 600; }
 #sidebar QPushButton:disabled { color: {text_disabled}; background: transparent; }
+/* a drop over a category row marks that row (podcastDrag.py:31-36) */
+#sidebar QPushButton[podsyncDropActive="true"] { border: 2px solid {accent}; }
 #sidebar QLabel { background: transparent; border: none; }
 #locationBar { color: {text_primary}; font-size: {font_sm}pt; font-weight: 600; background: {canvas}; border: none; border-bottom: 1px solid {border_subtle}; }
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px 8px; color: {text_primary}; selection-background-color: {accent}; selection-color: {canvas}; }

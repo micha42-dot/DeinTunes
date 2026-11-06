@@ -2470,3 +2470,66 @@ Geräte-Suchfeld unberührt; Kopieren und „Auswahl löschen…" arbeiten auf d
 PC-Auswahl; „Auf diesem iPod" → Musik markiert die Zeile, → Podcasts öffnet die
 Geräte-Abos; `ui-shots` ohne Befunde in de und en.
 
+## 66. Podcast-Abos importieren (OPML und iTunes-XML)
+
+Der Menüpunkt fehlte vollständig. Die Vorlage fügt ihn **oben** ins Datei-Menü ein
+(`podsyncHeader.py:188-189`), liest die Datei ohne Schreibzugriff
+(`podcasts/subscription_import.py`) und zeigt vor dem Abonnieren eine Vorschau
+(`subscriptionImport.py:14-53`).
+
+| Teil | Vorlage | Port |
+|---|---|---|
+| `feed_key` | `:28-36`: nur HTTP(S), Schema und Host klein, Pfad/Query in Originalschreibweise (private Tokens), Fragment weg, Steuerzeichen abgelehnt | `subscription_import.cpp::feed_key` |
+| OPML | `:84-85`: `outline` mit `xmlUrl`, Titel aus `title`, sonst `text` | QXmlStreamReader, Attribut in beiden Schreibweisen |
+| iTunes-XML | `:86-100`: `Tracks` → `dict` → `Podcast URL` / `Podcast Feed URL` / `Feed URL`, Titel aus `Album`, sonst `Name` | derselbe Durchlauf; die Track-ID-`key`-Elemente landen nicht im Elementstapel |
+| Grenzen | `:18-19` 256 MiB, `:59-60` Entity/NUL, `:51-55` eindeutig je `feed_key`, erster Titel gewinnt | identisch |
+| Vorschau | `subscriptionImport.py:36-52`: Tabelle Podcast / Feed-Adresse / Status, „Bereits abonniert" (`:73-80`), Schaltfläche „Ausgewählte Abos importieren" | `podcastImportDialog` mit `podcastImportTable` und `podcastImportStart` |
+| Ablauf | bis zu vier parallele Fetches mit Status je Zeile (`:15`) | nacheinander, weil der Katalog **einen** Task fährt; `pollPodcasts()` hängt den nächsten an, zählt Erfolg/Fehler und bricht bei einem Fehler nicht ab |
+
+**Grenze:** Der binäre ITL-Leser der Vorlage (`:111-173`) entschlüsselt den Rumpf mit
+AES-ECB; der Krypto-Zugriff des Ports signiert nur Geräteblöcke
+(`crypto_provider.hpp:60`, höchstens zwei 16-Byte-Blöcke). Eine `.itl`-Datei wird
+deshalb mit dem Hinweis der Vorlage abgelehnt, die Mediathek in iTunes als XML zu
+exportieren — nichts wird geraten.
+
+Abnahme: `ctest` **66/66** (neuer Test `subscription-import`: `feed_key`-Normalisierung,
+OPML mit Dublette und ungültiger Adresse, iTunes-XML mit `Podcast URL`/`Feed URL`/Nicht-
+Podcast-Track, Entity-, Fremd-Wurzel-, kaputte XML- und ITL-Ablehnung). Fenster-Test:
+der Eintrag steht an erster Stelle des Datei-Menüs. `ui-shots` ohne Befunde.
+
+## 67. Übertragen auf den iPod: Rechtsklick und Ablegen
+
+**Die Ursache.** `Window::startTransfer()` nahm das Ziel aus dem **angezeigten** Snapshot
+(`deviceRoot()`). Auf der PC-Seite ist das kein Gerät, also brach jeder Transfer mit
+„Kein Gerät geöffnet." ab — auch der Drop auf die Geräteseite und der Menüpunkt. Jetzt
+kommt das Ziel aus `deviceRootOf(device_snapshot_)`, und `transfer_database_path_` zeigt
+auf die **Gerätedatenbank** statt auf den PC-Index (der nach dem Transfer neu gelesen
+wird).
+
+**Rechtsklick (Vorlage).** Die Vorlage hat dafür eigene Wege, die der Port nicht hatte:
+
+| Stelle | Vorlage | Port |
+|---|---|---|
+| Podcast-Baum (Seite) | `podcastTree.py:206-219`: Zeile unter dem Cursor wird gewählt, dann „Folgen laden", **„Auf den iPod"**, „Download entfernen…", „Abonnement entfernen…"; auf dem Gerät „Vom iPod entfernen…" | Kontextmenü auf `podcastPageTree`, setzt erst die Dock-Auswahl (`selectPodcastTreeRow`) und hängt die vorhandenen Aktionen ein |
+| Podcast-Dock (Folgenliste) | `localPodcastBrowser.py:302-320`: dieselben Befehle | Kontextmenü auf `podcastEpisodes` |
+| PC-Bibliothek | `localMusicBrowser.py:369-390`: Zeile unter dem Cursor, Playlist-Untermenü, „Tags bearbeiten…", „Vom PC entfernen…" | Menü mit `libraryEditTagsAction`, `libraryRemoveAction` (Index entfernen) und dem Zugang **„Auf den iPod übertragen…"** — derselbe `startTransfer()` wie Drop und Gerätemenü |
+
+**Ablegen auf den iPod.** Die Vorlage nimmt den Drop am Fenster an und bestimmt die
+Kategorie über die **Seitenleisten-Zeile unter dem Cursor** (`podcastDrag.py:11-18`), die
+Zeile wird mit `podsyncDropActive` markiert (`:31-36`, Stil `window_layout.py:76-78`).
+Der Port hängte den Drop bisher nur an den Sichtbereich der Gerätetabelle — die ist auf
+der PC-Seite unsichtbar, also war der dokumentierte Weg unerreichbar. Jetzt ist die
+**Seitenleiste** das Ziel: `Sidebar::setAcceptDrops(true)`, `Sidebar::setDropTarget()` markiert
+genau eine Zeile, `Window::eventFilter` löst die Zeile unter dem Cursor auf und überträgt
+als Musik/Podcast/Hörbuch. Der Filter wird erst am Ende des Konstruktors installiert —
+vorher darf kein halb gebautes Fenster ein Ereignis sehen (ein Absturz aus diesem Grund
+wurde dabei gefunden und behoben).
+
+**Grenze:** Die Zeilen „Serien", „Filme", „Videos" nehmen keinen Drop an, weil
+`ipod::MediaKind` (media_addition.hpp:8) nur Musik, Podcast und Hörbuch kennt; die
+Vorlage hat einen Video-Typ. Das ist im Code als solches benannt.
+
+Abnahme: `ctest` **66/66** — neu: Seitenleiste nimmt Drops an, `setDropTarget` markiert
+genau eine Zeile und räumt wieder auf; Fenster-Test prüft die drei Kontextmenü-Aktionen
+und `sidebar.acceptDrops()`. `ui-shots` ohne Befunde.
+

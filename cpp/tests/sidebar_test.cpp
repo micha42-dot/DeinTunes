@@ -201,6 +201,15 @@ void checks() {
     require(select && select->text() == QString::fromUtf8("Auswählen…") && sync &&
                 sync->text() == QString::fromUtf8("Sync-Einstellungen…"),
             "The command group of the reference is missing (sidebar.py:988-1020)");
+    // podcastDrag.py:11-36: the pane accepts drops and marks the row under the cursor.
+    require(sidebar.acceptDrops(), "The sidebar does not accept drops");
+    sidebar.setDropTarget(kSidebarAudiobookCategory);
+    require(category(sidebar, kSidebarAudiobookCategory)->property("podsyncDropActive").toBool() &&
+                !category(sidebar, kSidebarMusicCategory)->property("podsyncDropActive").toBool(),
+            "setDropTarget does not mark only the row under the cursor");
+    sidebar.setDropTarget(-1);
+    require(!category(sidebar, kSidebarAudiobookCategory)->property("podsyncDropActive").toBool(),
+            "setDropTarget did not clear the mark");
     // library_navigation.py:13 gates the sync entry with the device; :75-76 marks a
     // row from the View menu without reporting a category change.
     sidebar.setSyncSettingsAvailable(true);

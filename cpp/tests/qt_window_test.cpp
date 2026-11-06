@@ -842,6 +842,27 @@ void checks() {
             "The smart playlist templates are not offered");
     require(window.findChild<QMenu*>("fileMenu")->findChild<QMenu*>("podcastMenu"),
             "The podcast menu is not nested in the file menu");
+    // podsyncHeader.py:188-189: the subscription import sits at the top of the file menu.
+    {
+        auto* file_menu = window.findChild<QMenu*>("fileMenu");
+        auto* podcast_import = window.findChild<QAction*>("podcastImport");
+        QStringList first_actions;
+        for (int index = 0; index < std::min(3, static_cast<int>(file_menu->actions().size())); ++index)
+            first_actions << (file_menu->actions()[index]->objectName().isEmpty()
+                                  ? file_menu->actions()[index]->text()
+                                  : file_menu->actions()[index]->objectName());
+        const auto detail = QStringLiteral("import %1, first %2")
+                                .arg(podcast_import ? podcast_import->objectName() + QStringLiteral("/") +
+                                                          podcast_import->text()
+                                                    : QStringLiteral("<missing>"))
+                                .arg(first_actions.join(QStringLiteral(", ")))
+                                .toStdString();
+        require(podcast_import &&
+                    podcast_import->text().contains(QStringLiteral("Podcast"), Qt::CaseInsensitive) &&
+                    !file_menu->actions().isEmpty() &&
+                    file_menu->actions().first() == podcast_import,
+                detail.c_str());
+    }
     auto* device_menu = window.findChild<QMenu*>("deviceMenu");
     auto* tools_menu = window.findChild<QMenu*>("deviceToolsMenu");
     require(device_menu && tools_menu && tools_menu->parentWidget() == device_menu,
@@ -866,6 +887,15 @@ void checks() {
                 window.findChild<QPushButton*>("libraryEditTags") != nullptr &&
                 window.findChild<QComboBox*>("librarySort") == nullptr,
             "The library toolbar does not follow the reference layout");
+    // localMusicBrowser.py:380-390: the library context menu carries its commands, and
+    // the transfer entry is the access point for the reference's drop gesture
+    // (app.py:3241-3327). The sidebar is the drop target of window_layout.py:72-81.
+    require(window.findChild<QAction*>("libraryEditTagsAction") != nullptr &&
+                window.findChild<QAction*>("libraryRemoveAction") != nullptr &&
+                window.findChild<QAction*>("transferToIpodAction") != nullptr,
+            "The library context menu is missing its commands");
+    require(window.findChild<QWidget*>("sidebar")->acceptDrops(),
+            "The sidebar does not accept drops");
     // The library search narrows the list by title (localMusicBrowser.py:212-220 with
     // MBGridView.setSearchFilter at :148-151); it is not the device page's search field.
     // The port used to mirror both fields into each other, so typing here started a

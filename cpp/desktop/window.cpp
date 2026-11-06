@@ -25,6 +25,7 @@
 #include "podcast_store.hpp"
 #include "podcast_sync.hpp"
 #include "storage_report.hpp"
+#include "subscription_import.hpp"
 #include "storage_breakdown.hpp"
 #include "storage_trim.hpp"
 #include "file_tags.hpp"
@@ -81,6 +82,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProgressBar>
+#include <QTableWidget>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QPlainTextEdit>
@@ -454,6 +456,11 @@ Window::Window(bool english) : english_(english) {
     header_menus_->setObjectName("headerMenus");
     header_menus_->setNativeMenuBar(false);
     auto file = header_menus_->addMenu(QString{}); file->setObjectName("fileMenu"); file_menu_ = file;
+    // podsyncHeader.py:188-189: "Podcast-Abos importieren…" is inserted at the top of
+    // the file menu. The port keeps that position; the entry reads an OPML/iTunes XML.
+    podcast_import_ = file->addAction(QString{}); podcast_import_->setObjectName("podcastImport");
+    connect(podcast_import_, &QAction::triggered, this, &Window::importPodcastSubscriptions);
+    file->addSeparator();
     // Port-only: the reference manages a library, this port opens a database
     // file or the saved PC index.
     open_ = file->addAction(QString{}); open_->setShortcut(QKeySequence::Open); connect(open_, &QAction::triggered, this, &Window::chooseFile);
@@ -952,13 +959,31 @@ Window::Window(bool english) : english_(english) {
     // Context menu of the library list (gui/widgets/trackContextMenu.py): the
     // same actions the device page offers, so both lists behave alike.
     library_table->setContextMenuPolicy(Qt::CustomContextMenu);
+    // localMusicBrowser.py:369-390: the reference selects the row under the cursor and
+    // offers the playlist submenu, "Tags bearbeiten…" and "Vom PC entfernen…". The
+    // transfer entry is the port's access point for the reference's gesture (drag onto
+    // the iPod, Device menu -> manual transfer); it runs the same startTransfer().
+    library_edit_tags_ = new QAction(this); library_edit_tags_->setObjectName("libraryEditTagsAction");
+    connect(library_edit_tags_, &QAction::triggered, this, &Window::editLocalFileTags);
+    library_remove_ = new QAction(this); library_remove_->setObjectName("libraryRemoveAction");
+    connect(library_remove_, &QAction::triggered, this, &Window::removeFromIndex);
+    transfer_to_ipod_ = new QAction(this); transfer_to_ipod_->setObjectName("transferToIpodAction");
+    connect(transfer_to_ipod_, &QAction::triggered, this, &Window::transferSelectedToDevice);
     connect(library_table, &QWidget::customContextMenuRequested, this, [this, library_table](const QPoint& point) {
+        const auto index = library_table->indexAt(point);
+        if (!index.isValid()) return;
+        if (!library_table->selectionModel()->isSelected(index))
+            library_table->setCurrentIndex(index);
         QMenu menu(this);
         menu.addAction(copy_);
         menu.addSeparator();
         menu.addAction(playlist_add_);
         menu.addAction(playlist_remove_);
         menu.addSeparator();
+        menu.addAction(library_edit_tags_);
+        menu.addAction(library_remove_);
+        menu.addSeparator();
+        menu.addAction(transfer_to_ipod_);
         menu.addAction(playback_play_);
         menu.exec(library_table->viewport()->mapToGlobal(point));
     });
@@ -1115,6 +1140,29 @@ Window::Window(bool english) : english_(english) {
     // heights are off (podcastTree.py:179).
     podcast_tree_view_->setItemDelegate(new PodcastRowDelegate(podcast_tree_view_));
     podcast_tree_view_->setUniformRowHeights(false);
+    // podcastTree.py:206-219: the PC catalogue's rows offer the episode commands, the
+    // device rows the removal. The tree is the second surface of the dock's actions, so
+    // a right-click moves the two dock selections first and then reuses the actions.
+    podcast_tree_view_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(podcast_tree_view_, &QWidget::customContextMenuRequested, this,
+            [this](const QPoint& point) {
+                const auto index = podcast_tree_view_->indexAt(point);
+                if (!index.isValid()) return;
+                if (!podcast_tree_view_->selectionModel()->isSelected(index))
+                    podcast_tree_view_->setCurrentIndex(index);
+                selectPodcastTreeRow(index);
+                QMenu menu(this);
+                if (podcasts_ && podcast_local_) {
+                    menu.addAction(podcast_download_);
+                    menu.addAction(podcast_send_);
+                    menu.addSeparator();
+                    menu.addAction(podcast_remove_);
+                } else if (podcasts_ && podcasts_->opened()) {
+                    menu.addAction(podcast_remove_);
+                }
+                menu.exec(podcast_tree_view_->viewport()->mapToGlobal(point));
+            });
+
     podcast_tree_view_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     podcast_tree_view_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     podcast_tree_view_->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -1431,6 +1479,25 @@ Window::Window(bool english) : english_(english) {
     // The models live with the podcast page above; the dock only shows them.
     podcast_feed_table_ = new QTableView; podcast_feed_table_->setObjectName("podcastFeeds"); podcast_feed_table_->setModel(podcast_feeds_);
     podcast_episode_table_ = new QTableView; podcast_episode_table_->setObjectName("podcastEpisodes"); podcast_episode_table_->setModel(podcast_episode_filter_);
+    // localPodcastBrowser.py:302-320: the dock's episode list offers the same commands
+    // as the page tree ("Auf den iPod", load, remove).
+    podcast_episode_table_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(podcast_episode_table_, &QWidget::customContextMenuRequested, this,
+            [this](const QPoint& point) {
+                const auto index = podcast_episode_table_->indexAt(point);
+                if (!index.isValid()) return;
+                if (!podcast_episode_table_->selectionModel()->isSelected(index))
+                    podcast_episode_table_->setCurrentIndex(index);
+                QMenu menu(this);
+                if (podcasts_ && podcast_local_) {
+                    menu.addAction(podcast_download_);
+                    menu.addAction(podcast_send_);
+                    menu.addSeparator();
+                }
+                if (podcasts_ && podcasts_->opened()) menu.addAction(podcast_remove_);
+                menu.exec(podcast_episode_table_->viewport()->mapToGlobal(point));
+            });
+
     for (auto* view : {podcast_feed_table_, podcast_episode_table_}) {
         view->setSelectionBehavior(QAbstractItemView::SelectRows); view->setSelectionMode(QAbstractItemView::SingleSelection);
         view->setEditTriggers(QAbstractItemView::NoEditTriggers); view->setAlternatingRowColors(true); view->setShowGrid(false);
@@ -1486,6 +1553,11 @@ Window::Window(bool english) : english_(english) {
     // the track table is the visible surface, so it is the drop target.
     table_->viewport()->setAcceptDrops(true);
     table_->viewport()->installEventFilter(this);
+    // The sidebar is the drop target of the reference (window_layout.py:72-81,
+    // podcastDrag.py:11-18): the pane accepts the drop, the row under the cursor
+    // decides the category. Installed after the whole construction, so no half-built
+    // window sees an event.
+    sidebar_->installEventFilter(this);
     // The library page's table refits its columns when its own viewport changes size
     // too (MBListView refits its list on resize); without this a resized page keeps the
     // old widths and the last column ends under the pane's right edge. Only the resize
@@ -1571,6 +1643,8 @@ void Window::retranslate() {
     device_menu_->setTitle(text("&iPod", "&iPod"));
     help_menu_->setTitle(text("&Hilfe", "&Help"));
     new_menu_->setTitle(text("Neu", "New"));
+    // podsyncHeader.py:188
+    podcast_import_->setText(text("Podcast-Abos importieren…", "Import podcast subscriptions…"));
     new_playlist_->setText(text("Playlist…", "Playlist…"));
     new_smart_playlist_->setText(text("Intelligente Playlist…", "Smart playlist…"));
     if (preset_menu_ != nullptr)
@@ -1693,6 +1767,11 @@ void Window::retranslate() {
         button->setText(text("Neu einlesen", "Rescan"));
     if (auto* button = findChild<QPushButton*>(QStringLiteral("libraryEditTags")))
         button->setText(text("Tags bearbeiten…", "Edit tags…"));
+    // localMusicBrowser.py:387-389 (context menu) and the transfer access point.
+    if (library_edit_tags_) library_edit_tags_->setText(text("Tags bearbeiten…", "Edit tags…"));
+    if (library_remove_) library_remove_->setText(text("Vom PC entfernen…", "Remove from the PC…"));
+    if (transfer_to_ipod_) transfer_to_ipod_->setText(text("Auf den iPod übertragen…",
+                                                           "Transfer to the iPod…"));
     if (library_group_) {
         // localMusicBrowser.py:143: Titel, Alben, Künstler, Genres.
         const char* view_de[] = {"Titel", "Alben", "Künstler", "Genres"};
@@ -3407,6 +3486,72 @@ std::optional<std::filesystem::path> Window::deviceRootOf(
     return control.parent_path();
 }
 bool Window::eventFilter(QObject* watched, QEvent* event) {
+    // A half-built window must not see an event: the filter is installed at the end of
+    // the constructor, but Qt may deliver events earlier on some platforms.
+    if (!table_ || !sidebar_) return QMainWindow::eventFilter(watched, event);
+    // A media drop onto the sidebar transfers into the category row under the cursor
+    // (podcastDrag.py:11-18, app.py:3241-3327). Only music, podcasts and audiobooks
+    // have a transfer kind; the other rows reject the drop.
+    if (sidebar_ && watched == sidebar_ &&
+        (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove ||
+         event->type() == QEvent::DragLeave || event->type() == QEvent::Drop)) {
+        const auto row_under = [this](const QPoint& position) {
+            const auto global = sidebar_->mapToGlobal(position);
+            for (int index = 0; index < kSidebarCategoryCount; ++index) {
+                auto* row = sidebar_->categoryButton(index);
+                if (!row || !row->isVisible() || !row->isEnabled()) continue;
+                if (row->rect().contains(row->mapFromGlobal(global))) return index;
+            }
+            return -1;
+        };
+        const auto kind_of = [](int category) {
+            if (category == kSidebarMusicCategory) return ipod::MediaKind::music;
+            if (category == kSidebarPodcastCategory) return ipod::MediaKind::podcast;
+            if (category == kSidebarAudiobookCategory) return ipod::MediaKind::audiobook;
+            return ipod::MediaKind::music;
+        };
+        const auto transferable = [this](int category) {
+            return category == kSidebarMusicCategory || category == kSidebarPodcastCategory ||
+                   category == kSidebarAudiobookCategory;
+        };
+        const auto device_ready = [this] {
+            return deviceRootOf(device_snapshot_).has_value() && !transfer_->progress().active();
+        };
+        if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {
+            auto* drag = static_cast<QDragMoveEvent*>(event);
+            const auto category = row_under(drag->position().toPoint());
+            const bool allowed = device_ready() && transferable(category) &&
+                                 drag->mimeData()->hasUrls();
+            sidebar_->setDropTarget(allowed ? category : -1);
+            if (allowed) drag->acceptProposedAction(); else drag->ignore();
+            return true;
+        }
+        if (event->type() == QEvent::DragLeave) {
+            sidebar_->setDropTarget(-1);
+            return true;
+        }
+        sidebar_->setDropTarget(-1);
+        auto* drop = static_cast<QDropEvent*>(event);
+        const auto category = row_under(drop->position().toPoint());
+        if (!device_ready() || !transferable(category)) {
+            drop->ignore();
+            return true;
+        }
+        QStringList files;
+        for (const auto& url : drop->mimeData()->urls()) {
+            if (!url.isLocalFile()) continue;
+            const auto suffix = QFileInfo(url.toLocalFile()).suffix().toLower();
+            if (suffix == "mp3" || suffix == "m4a" || suffix == "m4b")
+                files.push_back(url.toLocalFile());
+        }
+        if (files.isEmpty()) {
+            drop->ignore();
+            return true;
+        }
+        startTransfer(files, kind_of(category));
+        drop->acceptProposedAction();
+        return true;
+    }
     // The library page's table only needs the resize refit: its drops are not device
     // transfers (that target stays the device table below).
     if (auto* library_table = findChild<QTableView*>(QStringLiteral("libraryTable"));
@@ -3480,7 +3625,10 @@ bool Window::eventFilter(QObject* watched, QEvent* event) {
     return QMainWindow::eventFilter(watched, event);
 }
 void Window::startTransfer(const QStringList& files, ipod::MediaKind kind) {
-    const auto root = deviceRoot();
+    // The target is the mounted iPod, not the page in front: a drop onto the sidebar
+    // or a transfer from the PC library happens while a PC index is shown
+    // (window_layout.py:72-81 accepts the drop on the window, app.py:3241-3327).
+    const auto root = deviceRootOf(device_snapshot_);
     if (!root) {
         statusBar()->showMessage(text("Kein Gerät geöffnet.", "No device is open."));
         return;
@@ -3508,7 +3656,8 @@ void Window::startTransfer(const QStringList& files, ipod::MediaKind kind) {
     std::vector<std::filesystem::path> paths;
     paths.reserve(static_cast<std::size_t>(files.size()));
     for (const auto& file : files) paths.push_back(fs_path(file));
-    transfer_database_path_ = path(snapshot_->source_path);
+    // Re-open the device database after the transfer, not the PC index in front.
+    transfer_database_path_ = device_snapshot_ ? path(device_snapshot_->source_path) : QString{};
     try {
         transfer_->start(*root, std::move(paths), kind);
     } catch (const std::exception& error) {
@@ -3855,6 +4004,17 @@ void Window::pollPodcasts() {
                 podcast_refresh_next_ = -1;
             }
         }
+        // The import chain of "Podcast-Abos importieren…" continues after this run; a
+        // failed feed does not abort the others (subscriptionImport.py:66-140 reports
+        // one status per row for the same reason). Counted here, because only the
+        // finished task says whether the subscription worked.
+        if (podcast_import_running_) {
+            if (finished->task == PodcastTask::failed) ++podcast_import_failed_;
+            else ++podcast_import_added_;
+            podcast_import_running_ = false;
+            startNextPodcastImport();
+            return;
+        }
         return;
     }
     const auto progress = podcasts_->progress();
@@ -3918,6 +4078,132 @@ void Window::subscribePodcast() {
     refreshPodcastViews();
     podcast_poll_.start();
 }
+
+void Window::importPodcastSubscriptions() {
+    // podsyncHeader.py:188 "Podcast-Abos importieren…": the file is only read here
+    // (subscription_import.py:39-55) and previewed before anything is subscribed
+    // (subscriptionImport.py:14-53 row table with "Bereits abonniert" markers).
+    if (!podcasts_ || !podcasts_->opened()) {
+        statusBar()->showMessage(text("Kein Abo-Katalog geöffnet.",
+                                      "No subscription catalogue is open."), 5000);
+        return;
+    }
+    QString start = QDir::homePath();
+    if (const auto portable = qEnvironmentVariable("PODSYNC_NATIVE_DATA_DIR"); !portable.isEmpty())
+        start = portable + "/data/library";
+    const auto selected = QFileDialog::getOpenFileName(
+        this, text("Podcast-Abos importieren", "Import podcast subscriptions"), start,
+        text("Podcast-Abos und iTunes-Mediatheken (*.opml *.xml);;Alle Dateien (*)",
+             "Podcast subscriptions and iTunes libraries (*.opml *.xml);;All files (*)"));
+    if (selected.isEmpty()) return;
+    QString error;
+    const auto references = read_subscriptions(fs_path(selected), error);
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, text("Import nicht möglich", "Import failed"), error);
+        return;
+    }
+    if (references.empty()) {
+        statusBar()->showMessage(text("Die Datei enthält keine Abo-Adressen.",
+                                      "The file has no subscription addresses."), 6000);
+        return;
+    }
+    // Already subscribed addresses stay out of the import (:73-80).
+    std::set<QString> known;
+    for (const auto& feed : podcasts_->feeds())
+        if (const auto key = feed_key(QString::fromStdString(feed.feed_url))) known.insert(*key);
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("podcastImportDialog"));
+    dialog.setWindowTitle(text("Podcast-Abos importieren", "Import podcast subscriptions"));
+    dialog.resize(820, 460);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* message = new QLabel;
+    message->setObjectName(QStringLiteral("podcastImportMessage"));
+    message->setWordWrap(true);
+    layout->addWidget(message);
+    auto* table = new QTableWidget(0, 3);
+    table->setObjectName(QStringLiteral("podcastImportTable"));
+    table->setHorizontalHeaderLabels({text("Podcast", "Podcast"),
+                                      text("Feed-Adresse", "Feed address"),
+                                      text("Status", "Status")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+    table->setColumnWidth(0, 220);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->setColumnWidth(2, 150);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setRowCount(static_cast<int>(references.size()));
+    int fresh = 0;
+    for (int row = 0; row < static_cast<int>(references.size()); ++row) {
+        const auto& reference = references[static_cast<std::size_t>(row)];
+        const bool present = known.count(reference.url) > 0;
+        auto* title = new QTableWidgetItem(reference.title.isEmpty() ? text("Podcast", "Podcast")
+                                                                    : reference.title);
+        title->setToolTip(reference.title);
+        table->setItem(row, 0, title);
+        table->setItem(row, 1, new QTableWidgetItem(reference.url));
+        table->setItem(row, 2,
+                       new QTableWidgetItem(present ? text("Bereits abonniert", "Already subscribed")
+                                                    : text("Neu", "New")));
+        if (!present) ++fresh;
+    }
+    layout->addWidget(table);
+    auto* progress = new QProgressBar;
+    progress->setObjectName(QStringLiteral("podcastImportProgress"));
+    progress->setRange(0, 0);
+    progress->hide();
+    layout->addWidget(progress);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* start_button = buttons->addButton(
+        text("Ausgewählte Abos importieren", "Import selected subscriptions"),
+        QDialogButtonBox::ActionRole);
+    start_button->setObjectName(QStringLiteral("podcastImportStart"));
+    start_button->setEnabled(fresh > 0);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, [&dialog] { dialog.reject(); });
+    connect(start_button, &QPushButton::clicked, &dialog, [&dialog] { dialog.accept(); });
+    layout->addWidget(buttons);
+    message->setText(text("%1 Abo-Adresse(n) gefunden, %2 neu.",
+                          "%1 subscription address(es), %2 new.")
+                         .arg(references.size())
+                         .arg(fresh));
+    if (dialog.exec() != QDialog::Accepted) return;
+    podcast_import_queue_.clear();
+    for (const auto& reference : references)
+        if (!known.count(reference.url)) podcast_import_queue_ << reference.url;
+    podcast_import_total_ = static_cast<int>(podcast_import_queue_.size());
+    podcast_import_added_ = 0;
+    podcast_import_failed_ = 0;
+    podcast_import_running_ = false;
+    statusBar()->showMessage(text("%1 Abo(s) werden importiert…", "Importing %1 subscription(s)…")
+                                 .arg(podcast_import_total_));
+    startNextPodcastImport();
+}
+
+void Window::startNextPodcastImport() {
+    if (!podcasts_ || !podcasts_->opened()) return;
+    // The catalogue runs one task at a time; pollPodcasts() continues the chain.
+    if (podcasts_->progress().active()) return;
+    if (podcast_import_queue_.isEmpty()) {
+        const auto message = text("%1 Abo(s) importiert, %2 fehlgeschlagen.",
+                                  "%1 subscription(s) imported, %2 failed.")
+                                 .arg(podcast_import_added_)
+                                 .arg(podcast_import_failed_);
+        podcast_progress_->hide();
+        setPodcastStatus(message);
+        statusBar()->showMessage(message);
+        refreshPodcastViews();
+        updatePodcastActions();
+        return;
+    }
+    const auto url = podcast_import_queue_.takeFirst();
+    podcast_import_running_ = true;
+    setPodcastStatus(text("Abo wird geladen: ", "Loading subscription: ") + url);
+    podcasts_->subscribe(url.toStdString());
+    podcast_progress_->setRange(0, 0);
+    podcast_progress_->show();
+    refreshPodcastViews();
+    podcast_poll_.start();
+}
+
+
 
 void Window::refreshPodcast() {
     if (!podcasts_ || podcasts_->progress().active()) return;
@@ -4126,6 +4412,34 @@ void Window::rescanDevice() {
     const auto source = path(snapshot_->source_path);
     if (snapshot_->host_index) openHostIndex(source, snapshot_->configuration);
     else openDatabase(source);
+}
+
+void Window::transferSelectedToDevice() {
+    // The reference transfers by dragging onto the iPod (app.py:3241-3327); the same
+    // files can be sent from the selection. podcastDrag.py:21-28 derives the kind from
+    // the track, so a podcast row goes to the podcast list, an audiobook to the books.
+    if (!deviceRootOf(device_snapshot_).has_value()) {
+        statusBar()->showMessage(text("Kein Gerät geöffnet.", "No device is open."));
+        return;
+    }
+    QStringList files;
+    bool podcast = false, audiobook = false;
+    for (const auto row : selectedModelRows()) {
+        const auto* track = tracks_->track(row);
+        if (!track || !track->local_path) continue;
+        files << path(*track->local_path);
+        if (track->category == MediaCategory::podcasts) podcast = true;
+        else if (track->category == MediaCategory::audiobooks) audiobook = true;
+    }
+    if (files.isEmpty()) {
+        statusBar()->showMessage(text("Die Auswahl enthält keine lokalen Dateien.",
+                                      "The selection has no local files."), 5000);
+        return;
+    }
+    const auto kind = podcast ? ipod::MediaKind::podcast
+                      : audiobook ? ipod::MediaKind::audiobook
+                                  : ipod::MediaKind::music;
+    startTransfer(files, kind);
 }
 
 void Window::chooseManualTransfer() {
