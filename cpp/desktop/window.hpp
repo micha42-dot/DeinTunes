@@ -227,6 +227,9 @@ private:
     // Loads one show's episodes into the dock's episode table and keeps a valid
     // current row. Shared by the full refresh and a pick in the page tree.
     void applyPodcastFeedSelection(int feed_row);
+    // The same with a catalogue snapshot the caller already holds (refreshPodcastViews):
+    // another copy of the subscription vector is what made a refresh crawl.
+    void applyPodcastFeedSelection(int feed_row, const std::vector<PodcastFeed>& feeds);
     // Enables the actions that need a feed or an episode selection.
     void updatePodcastActions();
     // The page's grouped tree: reopens the shows that were expanded before the
@@ -244,6 +247,22 @@ private:
     // status per row for the same reason).
     void importPodcastSubscriptions();
     void startNextPodcastImport();
+    // One episode of the catalogue, addressed by feed and episode position. A show row
+    // of the two podcast menus expands to its episodes (podcastTree.py:240-250
+    // selected_rows), and those commands act on the rows under the cursor instead of
+    // the dock's selection (podcastTree.py:206-219, localPodcastBrowser.py:304-320).
+    struct PodcastRow {
+        int feed = -1;
+        int episode = -1;
+    };
+    std::vector<PodcastRow> podcastRowsOfFeed(int feed_row) const;
+    // "Folgen laden": one download per row, chained because the catalogue runs one task
+    // at a time (localPodcastBrowser.py:287-292 starts one download per selected row).
+    void downloadPodcastRows(std::vector<PodcastRow> rows);
+    void startNextPodcastDownload();
+    // "Auf den iPod": one batch for every downloaded row, the same transfer the drop
+    // and the Device menu use (podcastTree.py:211, podcastBrowser.py:3006-3025).
+    void transferPodcastRows(std::vector<PodcastRow> rows);
     // The visible selection of the library page goes to the mounted iPod; the kind
     // follows the rows (podcastDrag.py:21-28). The same startTransfer() the drop and
     // the Device menu use.
@@ -655,9 +674,9 @@ private:
     // The device folder the browser was last switched to, so mounting an iPod switches
     // the catalogue once and reading a music folder does not.
     std::optional<std::filesystem::path> podcast_device_seen_;
-    // Index of the next subscription of a running "refresh all" chain; -1 when
-    // no chain is queued.
-    int podcast_refresh_next_ = -1;
+    // True while the running task is the single "refresh all" worker run; its status
+    // names how many feeds could be updated (podcastBrowser.py:2644-2666).
+    bool podcast_refresh_running_ = false;
     // "Podcast-Abos importieren…": the addresses still to subscribe, the counts for
     // the closing message and whether the running task belongs to the import.
     QAction* podcast_import_ = nullptr;

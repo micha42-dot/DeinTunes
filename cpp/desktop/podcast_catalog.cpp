@@ -5,6 +5,7 @@
 #include "podcast_download.hpp"
 #include "podcast_fetch.hpp"
 #include "podcast_store.hpp"
+#include <algorithm>
 #include <set>
 #include <stdexcept>
 
@@ -75,6 +76,8 @@ void PodcastCatalog::close() {
     finished_ = {};
     has_finished_ = false;
     done_ = false;
+    // A closed catalogue must not keep the store suspended for its next opening.
+    store_suspended_ = false;
 }
 
 bool PodcastCatalog::opened() const {
@@ -154,6 +157,17 @@ void PodcastCatalog::store(std::vector<PodcastFeed> feeds) {
     else save_subscriptions(root, feeds);
 }
 
+void PodcastCatalog::suspend_store(bool suspended) {
+    // The worker tasks read this flag, so a suspended store never races with them:
+    // the write itself is skipped, not deferred inside the worker.
+    store_suspended_ = suspended;
+}
+
+void PodcastCatalog::flush_store() {
+    if (store_suspended_) return;
+    store(snapshot_feeds());
+}
+
 void PodcastCatalog::launch(PodcastTask task, int feed_index, int episode_index, Work work) {
     if (worker_.joinable()) worker_.join();
     stop_ = std::make_shared<std::stop_source>();
@@ -214,10 +228,51 @@ void PodcastCatalog::refresh(int index) {
             feeds_[static_cast<std::size_t>(index)] = fetched;
         }
         publish(PodcastTask::saving);
-        store(snapshot_feeds());
+        // A "refresh all" run stores once at its end (suspend_store): rewriting the
+        // complete subscription document after each feed is what made the window
+        // crawl. A single refresh still writes immediately.
+        if (!store_suspended_) store(snapshot_feeds());
         finish(PodcastTask::fetching, fetched.title, {});
     });
 }
+
+void PodcastCatalog::refresh_all() {
+    // The template fetches the feeds one after another inside one worker, collects the
+    // failures and then calls store.update_feeds once (podcastBrowser.py:2612-2623).
+    // The port ran one task per feed, and each task rewrote the complete subscription
+    // document and rebuilt the whole episode tree - with 61 feeds of tens of megabytes
+    // that is what made the window crawl.
+    const auto feeds = snapshot_feeds();
+    if (feeds.empty()) return;
+    launch(PodcastTask::fetching, -1, -1, [this, feeds](std::stop_token stop) {
+        int refreshed = 0;
+        for (const auto& wanted : feeds) {
+            if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
+            try {
+                const auto fetched = fetch_feed(wanted.feed_url, wanted);
+                std::lock_guard lock(mutex_);
+                // A subscription removed during the run stays removed; the URL is the
+                // identity the store uses (podcast_store.cpp), not the index.
+                const auto entry = std::find_if(feeds_.begin(), feeds_.end(),
+                                                [&](const PodcastFeed& candidate) {
+                                                    return candidate.feed_url == fetched.feed_url;
+                                                });
+                if (entry != feeds_.end()) *entry = fetched;
+                ++refreshed;
+            } catch (const std::exception&) {
+                // "Failed to refresh %s" (podcastBrowser.py:2621): one dead feed does not
+                // abort the others, and the count reports how many worked.
+            }
+        }
+        publish(PodcastTask::saving);
+        store(snapshot_feeds());
+        // "<refreshed>/<total>": the window turns it into the template's
+        // "Refreshed {v0}; {v1} feed{v2} could not update" (podcastBrowser.py:2644-2666).
+        finish(PodcastTask::fetching,
+               std::to_string(refreshed) + "/" + std::to_string(feeds.size()), {});
+    });
+}
+
 
 void PodcastCatalog::remove(int index) {
     const auto existing = feed(index);

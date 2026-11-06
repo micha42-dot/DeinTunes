@@ -2533,3 +2533,52 @@ Abnahme: `ctest` **66/66** — neu: Seitenleiste nimmt Drops an, `setDropTarget`
 genau eine Zeile und räumt wieder auf; Fenster-Test prüft die drei Kontextmenü-Aktionen
 und `sidebar.acceptDrops()`. `ui-shots` ohne Befunde.
 
+## 68. Aktualisieren aller Feeds: ein Lauf, ein Speichern, ein Listenaufbau
+
+Gemeldet: Beim Aktualisieren der Abos ist die App „kurz vor dem Absturz“, sie wird immer
+langsamer. Ursache war eine Abweichung von der Vorlage, die mit dem Port-Dokument (61 Abos,
+23 259 Folgen mit Beschreibungen, ~29 MB) zur Last wurde:
+
+| Schritt | Vorlage | Port (vorher) |
+|---|---|---|
+| Feeds holen | **ein** Worker läuft über alle Abos (`podcastBrowser.py:2612-2623`, `_refresh_all`) | eine Kette: ein Worker je Abo, vom Fenster nacheinander gestartet |
+| Speichern | **ein** `store.update_feeds(...)` nach der Schleife (`:2623`) | `PodcastCatalog::refresh()` schrieb nach **jedem** Abo die komplette `subscriptions.json` (61 × 29 MB) |
+| Listen | **ein** `_refresh_feed_list()` nach dem Lauf (`:2651`) | `refreshPodcastViews()` nach jedem Abo: Feed-Tabelle plus Baum mit 23 259 Zeilen, je zwei bis drei Kopien des 29-MB-Vektors |
+| Status | **einer** für den Lauf (`:2600` „Refreshing {v0} feeds…“), Ergebnis aus `:2644-2666` | erfundene Fortschrittszeile „Feeds werden aktualisiert: n/61“ |
+
+Jetzt wie die Vorlage:
+
+- `PodcastCatalog::refresh_all()` (`podcast_catalog.cpp`): **ein** Worker, Schleife über alle
+  Abos; ein fehlschlagender Feed bricht die anderen nicht ab (`:2620-2622`), am Ende **ein**
+  `store(snapshot_feeds())` und ein Ergebnis `"<ok>/<gesamt>"` (`:2644-2666`). Ein während
+  des Laufs entferntes Abo bleibt entfernt — die Zuordnung läuft über die `feed_url`, nicht
+  über den Index.
+- `Window::refreshAllPodcasts()` startet genau diesen Lauf und setzt **eine** Statuszeile
+  (`podcastBrowser.py:2600`; leerer Katalog: „No subscriptions to refresh“, `:2596`).
+  `pollPodcasts()` überschreibt sie während des Laufs nicht mehr mit „Feed wird geladen…“
+  und baut Feed-Tabelle und Baum **einmal** am Ende (`:2651`).
+- Der Status nach dem Lauf nennt die Zahl und die Ausfälle („Aktualisiert: 58; 3 Feeds
+  konnten nicht aktualisiert werden“, Vorlage `:2644-2666`; kein Erfolg ⇒ „Podcasts konnten
+  nicht aktualisiert werden“, `:2674`).
+- `refreshPodcastViews()` kommt mit **einer** Kopie des Katalogs aus: der Snapshot geht in
+  die Feed-Tabelle, wird per `std::move` an den Baum gegeben, und
+  `applyPodcastFeedSelection(row, feeds)` nimmt denselben Snapshot statt den Katalog erneut
+  zu fragen (vorher drei Kopien je Aufbau).
+- Der Import-Lauf (`podcastImportStart` → `startNextPodcastImport`) speichert ebenfalls
+  **einmal** am Ende (`suspend_store`/`flush_store`) und baut die Listen einmal; die
+  Statuszeile je Adresse bleibt, weil `subscriptionImport.py:66-140` je Zeile meldet.
+- Ein Klick auf eine Sendung baute vorher ebenfalls alles neu (`currentRowChanged` →
+  `refreshPodcastViews()`), also bei jedem Klick eine Katalogkopie und ein Baum-Reset. Jetzt
+  liest er nur die Folgen dieser Sendung — `applyPodcastFeedSelection()` fragt den Katalog
+  über `feed(row)` statt `feeds()`, wie die Vorlage `_show_episodes(updated)` für die
+  gewählte Sendung aufruft (`podcastBrowser.py:2654-2660`).
+
+Grenze: `Escape` bricht einen Feed-Abruf nicht mitten im Netzwerk ab (`fetch_feed` bekommt
+kein Stop-Token); der Lauf endet nach dem laufenden Abo. Das war vorher genauso — jetzt
+kostet es einen statt 61 Speichervorgänge.
+
+Abnahme: `ctest` **66/66** — neu im Katalog-Test: ein gesperrtes Speichern lässt die Datei
+unverändert (Schreibzeit), das eine Speichern am Ende behält das Abo, `refresh_all()` meldet
+`"1/1"` und behält das Abo. `ui-shots` ohne Befunde.
+
+

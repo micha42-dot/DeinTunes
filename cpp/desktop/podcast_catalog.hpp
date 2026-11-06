@@ -56,6 +56,16 @@ public:
     // Fetches the URL and stores it, or refreshes the entry with that URL.
     void subscribe(const std::string& url);
     void refresh(int index);
+    // Refreshes every stored feed. The template loops over the subscriptions inside one
+    // worker and writes the document once afterwards (podcastBrowser.py:2612-2623
+    // _refresh_all -> store.update_feeds), so the port does the same instead of running
+    // one task (and one full store plus list rebuild) per feed.
+    void refresh_all();
+    // "Alle Feeds aktualisieren" writes the subscription file once at the end: the
+    // port's PC file carries every episode description (tens of megabytes), so a store
+    // after each of the feeds rewrote the whole document again and again.
+    void suspend_store(bool suspended);
+    void flush_store();
     // Removes the subscription from the device; the downloaded episodes stay.
     void remove(int index);
     // Downloads one episode of a feed into `directory` and stores the new state.
@@ -98,6 +108,9 @@ private:
     std::thread worker_;
     std::shared_ptr<std::stop_source> stop_ = std::make_shared<std::stop_source>();
     std::atomic<bool> done_{false};
+    // "Alle Feeds aktualisieren" sets this so the per-feed tasks skip the store; the
+    // window flushes once when the chain ends.
+    std::atomic<bool> store_suspended_{false};
 };
 
 } // namespace deintunes::desktop::qt

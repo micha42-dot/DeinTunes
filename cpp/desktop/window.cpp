@@ -535,7 +535,7 @@ Window::Window(bool english) : english_(english) {
         reader_.cancel(); poll_.stop(); debounce_.stop(); snapshot_.reset(); candidate_.reset(); host_snapshot_.reset(); device_snapshot_.reset(); host_filter_ = {}; device_filter_ = {};
         tracks_->replace({}, {}); sources_->replace({}); pc_sources_->replace({}); pc_tree_->hide(); tree_->hide();
         podcast_poll_.stop(); podcast_progress_->hide(); podcasts_->close(); podcast_root_.clear();
-        podcast_refresh_next_ = -1;
+        podcast_refresh_running_ = false;
         podcast_feeds_->replace({}); podcast_episodes_->replace({}); setPodcastStatus(QString{}); podcast_dock_->hide();
         opening_ = false; committed_ = {}; requested_ = {}; setBusy(false); heading_->clear(); search_->clear(); close_->setEnabled(false); retranslate(); statusBar()->clearMessage();
         // Closing a database shows no device: the card returns to its empty state
@@ -1530,7 +1530,13 @@ Window::Window(bool english) : english_(english) {
     connect(podcast_feed_table_->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
             [this](const QModelIndex& current) {
                 if (current.isValid()) podcast_selected_row_ = current.row();
-                refreshPodcastViews();
+                // Selecting a show only re-reads that show's episodes: the template calls
+                // _show_episodes(updated) for the selected feed (podcastBrowser.py:2654-2660)
+                // and does not rebuild the catalogue or the tree. Rebuilding them here made
+                // every click in the list copy tens of megabytes.
+                applyPodcastFeedSelection(current.isValid() ? current.row() : podcast_selected_row_);
+                updatePodcastActions();
+                updatePodcastFeedSettings();
             });
     connect(podcast_subscribe_button_, &QPushButton::clicked, this, &Window::subscribePodcast);
     connect(podcast_refresh_button_, &QPushButton::clicked, this, &Window::refreshPodcast);
@@ -1543,7 +1549,7 @@ Window::Window(bool english) : english_(english) {
     playback_poll_.setInterval(500); connect(&playback_poll_, &QTimer::timeout, this, &Window::pollPlayback);
     cancel_ = new QAction(this); cancel_->setShortcut(QKeySequence(Qt::Key_Escape)); addAction(cancel_); connect(cancel_, &QAction::triggered, this, [this] {
         if (transfer_->progress().active()) { transfer_->cancel(); return; }
-        if (podcasts_ && podcasts_->progress().active()) { podcast_refresh_next_ = -1; podcasts_->cancel(); return; }
+        if (podcasts_ && podcasts_->progress().active()) { podcast_refresh_running_ = false; podcasts_->cancel(); return; }
         if (import_running_) { if (import_stop_) import_stop_->request_stop(); return; }
         debounce_.stop(); reader_.cancel();
     });
@@ -3769,7 +3775,7 @@ void Window::openPodcasts(bool device_source) {
             return;
         }
         podcast_poll_.stop();
-        podcast_refresh_next_ = -1;
+        podcast_refresh_running_ = false;
         podcast_progress_->hide();
         podcast_root_.clear();
         std::string error;
@@ -3860,7 +3866,18 @@ int Window::podcastSelectedFeedRow() const {
 
 void Window::applyPodcastFeedSelection(int feed_row) {
     if (feed_row >= 0) podcast_selected_row_ = feed_row;
-    const auto feeds = podcasts_ ? podcasts_->feeds() : std::vector<PodcastFeed>{};
+    // One show's episodes only. Asking the catalogue for the whole vector here copied
+    // every subscription (the feed model keeps its own copy for the table), which turned
+    // each click in the show list into a multi-megabyte stall.
+    const auto feed = podcasts_ ? podcasts_->feed(feed_row) : std::nullopt;
+    podcast_episodes_->replace(feed ? feed->episodes : std::vector<PodcastEpisode>{});
+    if (feed_row >= 0 && podcast_episode_filter_->rowCount() > 0 &&
+        !podcast_episode_table_->currentIndex().isValid())
+        podcast_episode_table_->setCurrentIndex(podcast_episode_filter_->index(0, 0));
+}
+
+void Window::applyPodcastFeedSelection(int feed_row, const std::vector<PodcastFeed>& feeds) {
+    if (feed_row >= 0) podcast_selected_row_ = feed_row;
     podcast_episodes_->replace(feed_row >= 0 && feed_row < static_cast<int>(feeds.size())
                                    ? feeds[static_cast<std::size_t>(feed_row)].episodes
                                    : std::vector<PodcastEpisode>{});
@@ -3948,7 +3965,10 @@ void Window::refreshPodcastViews() {
         }
     auto selected = podcast_feed_table_->currentIndex().row();
     if (selected < 0) selected = podcastSelectedFeedRow();
-    const auto feeds = podcasts_ ? podcasts_->feeds() : std::vector<PodcastFeed>{};
+    // The catalogue's vector carries every episode description (the reference's file
+    // does the same): one copy into the feed model, one move into the tree, and the
+    // episode rows are taken from the same vector instead of asking the catalogue again.
+    auto feeds = podcasts_ ? podcasts_->feeds() : std::vector<PodcastFeed>{};
     podcast_feeds_->replace(feeds);
     auto row = selected;
     if (row < 0 || row >= static_cast<int>(feeds.size())) row = feeds.empty() ? -1 : 0;
@@ -3957,10 +3977,10 @@ void Window::refreshPodcastViews() {
         if (row >= 0) podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(row, 0));
         else podcast_feed_table_->clearSelection();
     }
-    applyPodcastFeedSelection(row);
+    applyPodcastFeedSelection(row, feeds);
     // The tree reads the whole catalogue, the dock's episode table one show.
     if (podcast_tree_) {
-        podcast_tree_->replace(feeds);
+        podcast_tree_->replace(std::move(feeds));
         restorePodcastTreeExpansion(expanded);
     }
     updatePodcastActions();
@@ -3975,35 +3995,42 @@ void Window::pollPodcasts() {
         podcast_poll_.stop();
         podcast_progress_->hide();
         podcast_progress_->setRange(0, 0);
-        refreshPodcastViews();
+        const bool refresh_run = podcast_refresh_running_;
+        podcast_refresh_running_ = false;
         QString message;
         if (finished->task == PodcastTask::failed && finished->error == "Abgebrochen") {
             message = text("Abgebrochen.", "Cancelled.");
         } else if (finished->task == PodcastTask::failed) {
             message = QString::fromUtf8(finished->error.c_str());
             last_error_ = message;
+        } else if (refresh_run) {
+            // "Refreshed {v0} feed{v1}" and, with failures, "Refreshed {v0}; {v1}
+            // feed{v2} could not update" (podcastBrowser.py:2644-2666); refresh_all()
+            // reports "<refreshed>/<total>".
+            const auto reported = QString::fromStdString(finished->message);
+            const int refreshed = reported.section(QLatin1Char('/'), 0, 0).toInt();
+            const int total = reported.section(QLatin1Char('/'), 1, 1).toInt();
+            const int failed = total - refreshed;
+            message = text("Aktualisiert: ", "Refreshed: ") + QString::number(refreshed) +
+                      (refreshed == 1 ? text(" Feed", " feed") : text(" Feeds", " feeds"));
+            if (failed > 0)
+                message += QStringLiteral("; ") + QString::number(failed) +
+                           (failed == 1 ? text(" Feed konnte nicht aktualisiert werden",
+                                               " feed could not be updated")
+                                        : text(" Feeds konnten nicht aktualisiert werden",
+                                               " feeds could not be updated"));
+            // "Podcasts could not refresh" (:2674).
+            if (refreshed == 0)
+                message = text("Podcasts konnten nicht aktualisiert werden",
+                               "Podcasts could not refresh");
         } else {
             message = text("Fertig: ", "Finished: ") + QString::fromStdString(finished->message);
         }
         setPodcastStatus(message);
         statusBar()->showMessage(message);
-        // The chain of "Alle Feeds aktualisieren" starts its next subscription
-        // now that this run finished; a failed feed does not abort the others.
-        if (podcast_refresh_next_ >= 0) {
-            const auto feeds = podcasts_->feeds();
-            if (podcast_refresh_next_ < static_cast<int>(feeds.size())) {
-                const int next = podcast_refresh_next_++;
-                podcasts_->refresh(next);
-                setPodcastStatus(text("Feeds werden aktualisiert: ", "Refreshing feeds: ") +
-                                         QString::number(next + 1) + QStringLiteral("/") +
-                                         QString::number(static_cast<int>(feeds.size())));
-                podcast_progress_->show();
-                refreshPodcastViews();
-                podcast_poll_.start();
-            } else {
-                podcast_refresh_next_ = -1;
-            }
-        }
+        // One list rebuild for the whole run: the template calls _refresh_feed_list()
+        // after its single worker finished (podcastBrowser.py:2651).
+        refreshPodcastViews();
         // The import chain of "Podcast-Abos importieren…" continues after this run; a
         // failed feed does not abort the others (subscriptionImport.py:66-140 reports
         // one status per row for the same reason). Counted here, because only the
@@ -4036,7 +4063,10 @@ void Window::pollPodcasts() {
                                       "Saving the subscription on the device…"));
     } else {
         podcast_progress_->setRange(0, 0);
-        setPodcastStatus(text("Feed wird geladen…", "Loading the feed…"));
+        // A running "refresh all" keeps its own status ("Refreshing {v0} feeds…",
+        // podcastBrowser.py:2600); the 120 ms poll must not overwrite it per feed.
+        if (!podcast_refresh_running_)
+            setPodcastStatus(text("Feed wird geladen…", "Loading the feed…"));
     }
 }
 
@@ -4174,6 +4204,11 @@ void Window::importPodcastSubscriptions() {
     podcast_import_running_ = false;
     statusBar()->showMessage(text("%1 Abo(s) werden importiert…", "Importing %1 subscription(s)…")
                                  .arg(podcast_import_total_));
+    // The chain subscribes one address after another and every subscribe would rewrite
+    // the complete subscription document, so the stores wait for the end of the chain
+    // (the template's subscriptionImport writes its document after each row, but its
+    // store is small; this catalogue carries every episode description).
+    podcasts_->suspend_store(true);
     startNextPodcastImport();
 }
 
@@ -4189,6 +4224,10 @@ void Window::startNextPodcastImport() {
         podcast_progress_->hide();
         setPodcastStatus(message);
         statusBar()->showMessage(message);
+        // One store and one list rebuild for the whole import run (see the suspend in the
+        // import handler); the closing count names the result.
+        podcasts_->suspend_store(false);
+        podcasts_->flush_store();
         refreshPodcastViews();
         updatePodcastActions();
         return;
@@ -4199,7 +4238,8 @@ void Window::startNextPodcastImport() {
     podcasts_->subscribe(url.toStdString());
     podcast_progress_->setRange(0, 0);
     podcast_progress_->show();
-    refreshPodcastViews();
+    // The per-subscription rebuild waited for the end of the chain: each one copied the
+    // whole subscription vector and reset the episode tree.
     podcast_poll_.start();
 }
 
@@ -4224,21 +4264,22 @@ void Window::refreshPodcast() {
 
 void Window::refreshAllPodcasts() {
     if (!podcasts_ || !podcasts_->opened() || podcasts_->progress().active()) return;
-    // The worker handles exactly one feed, so the chain stores the next index
-    // and pollPodcasts() starts it when the current run finished
-    // (podsyncHeader.py:176 browser._on_refresh_all).
-    const auto feeds = podcasts_->feeds();
-    if (feeds.empty()) {
-        setPodcastStatus(text("Noch keine Abos.", "No subscriptions yet."));
+    // The template refreshes every feed inside one worker run (podcastBrowser.py:2612-2623
+    // _refresh_all), reports one status for the run (:2600 "Refreshing {v0} feeds…") and
+    // rebuilds the lists once afterwards (:2651 _refresh_feed_list). The port's per-feed
+    // chain stored the complete subscription document and rebuilt the episode tree after
+    // every single feed, which is what made the window crawl.
+    const int count = static_cast<int>(podcasts_->feeds().size());
+    if (count == 0) {
+        setPodcastStatus(text("Keine Abos zum Aktualisieren", "No subscriptions to refresh"));
         return;
     }
-    podcast_refresh_next_ = 1;
-    podcasts_->refresh(0);
+    podcast_refresh_running_ = true;
+    podcasts_->refresh_all();
     setPodcastStatus(text("Feeds werden aktualisiert: ", "Refreshing feeds: ") +
-                             QStringLiteral("1/") + QString::number(static_cast<int>(feeds.size())));
+                     QString::number(count));
     podcast_progress_->setRange(0, 0);
     podcast_progress_->show();
-    refreshPodcastViews();
     podcast_poll_.start();
 }
 

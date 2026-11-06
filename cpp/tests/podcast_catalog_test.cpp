@@ -142,6 +142,36 @@ void checks(const fs::path& base) {
     feeds = catalog.feeds();
     require(feeds.size() == 1 && feeds[0].episodes.size() == 2, "Refreshing changed the episodes");
 
+    // ── store batching of "Alle Feeds aktualisieren" ──────────────────────────────
+    // The chain suspends the store and writes once at its end: the PC file carries every
+    // episode description, so one write per feed rewrote tens of megabytes over and over
+    // (which is what made the window crawl with 61 subscriptions).
+    const auto subscriptions_file =
+        root / "iPod_Control" / "iOpenPodPodcasts" / "subscriptions.json";
+    require(fs::exists(subscriptions_file), "The subscription file was not written");
+    const auto saved_time = fs::last_write_time(subscriptions_file);
+    catalog.suspend_store(true);
+    catalog.refresh(0);
+    const auto batched = wait_for(catalog);
+    require(batched && batched->task == PodcastTask::done, "The batched refresh did not finish");
+    require(fs::last_write_time(subscriptions_file) == saved_time,
+            "A refresh with a suspended store must not rewrite the subscription file");
+    catalog.flush_store();
+    require(fs::last_write_time(subscriptions_file) == saved_time,
+            "A suspended flush must not rewrite the subscription file");
+    catalog.suspend_store(false);
+    catalog.flush_store();
+    require(load_subscriptions(root).size() == 1,
+            "The single store at the end of the chain lost the subscription");
+
+    // ── refresh_all: one run for every feed (podcastBrowser.py:2612-2623) ─────────
+    catalog.refresh_all();
+    const auto all = wait_for(catalog);
+    require(all && all->task == PodcastTask::done, "Refreshing all feeds did not finish");
+    require(all->message == "1/1",
+            "refresh_all must report <refreshed>/<total>, got \"" + all->message + "\"");
+    require(load_subscriptions(root).size() == 1, "refresh_all dropped the subscription");
+
     // ── download ─────────────────────────────────────────────────────────
     catalog.download(0, 0, directory);
     const auto downloaded = wait_for(catalog);
