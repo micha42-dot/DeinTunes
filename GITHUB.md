@@ -1,18 +1,18 @@
 # DeinTunes auf GitHub veröffentlichen
 
-Stand: 14. Oktober 2026. Ein lokales Git-Repository ist initialisiert.
-Der eigene DeinTunes-Code steht unter MIT; die Komponenten behalten ihre Lizenzen.
-Es wurde nichts hochgeladen und kein GitHub-Remote angelegt. Die vorbereitete
-Windows-Testpipeline prüft Lint und Regressionen mit Python 3.12.14 und den
-festgehaltenen Paketversionen. Ein Lauf auf GitHub steht bis zur Veröffentlichung aus.
+Stand: 7. November 2026. Der C++-Desktop ist die aktive Anwendung; die alte
+Python-/Qt-App wurde aus dem Repository entfernt. `native/src/iopenpod` bleibt
+als Python-Referenz (Parity-Orakel) für den C++-Build erhalten. Es wurde nichts
+hochgeladen und kein GitHub-Remote angelegt. Die C++-Pipeline prüft Generatoren,
+CTest, Parity-Programme und das eigenständige Deployment.
 
 ## Was gehört wohin?
 
 | Ort | Inhalt |
 | --- | --- |
-| Git-Repository | `native/src`, `native/tests`, `scripts`, Anforderungen, Dokumentation, Ressourcen und Lizenzhinweise |
-| GitHub Releases | Geprüfte Windows-ZIP, passende Quelltext-ZIP und deren SHA-256-Dateien |
-| Nur lokal | `.venv`, `runtime`, Datenbanken, heruntergeladene Medien, QA-Ausgaben und persönliche Rückfallsicherungen |
+| Git-Repository | `native/src`, `cpp`, `scripts` (C++-Generatoren/Prüfungen), Anforderungen, Dokumentation, Ressourcen und Lizenzhinweise |
+| GitHub Releases | Geprüfte C++-Windows-App aus `cpp/build-Qt-Release/app` und deren SHA-256-Datei |
+| Nur lokal | `.venv`, `runtime`, `cpp/build-*`, `cpp/.cache`, Datenbanken, heruntergeladene Medien, QA-Ausgaben und persönliche Rückfallsicherungen |
 
 Die `.gitignore` schließt diese lokalen Ordner aus. `release` bleibt auf dem PC
 erhalten und wird nicht ins Git-Repository aufgenommen. Die früheren
@@ -26,11 +26,11 @@ Programm-ZIPs werden daher als Release-Anhänge verteilt.
 
 - `LICENSE` und [Komponentenhinweise](THIRD_PARTY.md) mit veröffentlichen.
   Die ursprüngliche MIT-Lizenz bleibt in `native/LICENSE-iOpenPod` erhalten.
-  Die freie PyQt6-Version und Mutagen bringen zusätzliche GPL-Pflichten mit;
+  Mutagen-Referenztests und das mitgelieferte Qt unterliegen eigenen Lizenzen;
   Lizenzhinweise und erforderlichen korrespondierenden Quelltext für das
   Gesamtpaket bereitstellen. Die eigene MIT-Lizenz ersetzt diese Pflichten nicht.
-- Autor und Grundlage sind im README und im Über-Dialog genannt.
-  Mitgelieferte Komponentenhinweise liegen unter `native/src/iopenpod/assets/licenses`.
+- Autor und Grundlage sind im README genannt.
+  Mitgelieferte C++-Komponentenhinweise liegen unter `cpp/resources/licenses`.
 - Hardware-Abnahme an einem echten iPod durchführen. Ein getestetes Modell samt
   Firmware und Einschränkungen in den Release-Notizen nennen. Die bisherigen
   automatischen Tests ersetzen diese Abnahme nicht.
@@ -75,16 +75,14 @@ Nach Prüfung der Komponentenpflichten und Abnahme kann das Repository öffentli
 Nach Tests und mit festgelegter Lizenz aus dem freigegebenen Stand bauen:
 
 ```powershell
-.venv\Scripts\python.exe scripts/build_desktop.py
-.venv\Scripts\python.exe scripts/package_native.py
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_cpp_desktop.ps1 -Deploy
 ```
 
-Diese Befehle ersetzen die lokalen aktuellen Release-Pakete; alte freigegebene
-Versionen vorher getrennt aufbewahren. Auf GitHub unter **Releases → Draft a new
+Dieser Befehl ersetzt die lokale aktuelle App unter `cpp/build-Qt-Release/app`;
+alte freigegebene Versionen vorher getrennt aufbewahren. Auf GitHub unter **Releases → Draft a new
 release** einen Versions-Tag für genau diesen Commit wählen und anhängen:
 
 - `DeinTunes-desktop-windows.zip` und `.sha256`
-- `DeinTunes-native.zip` und `.sha256`
 
 Die Notizen nennen Windows-Version, getestete iPods, manuelle Standardverwaltung
 und bekannte Grenzen. Erst den Entwurf prüfen, dann veröffentlichen.
@@ -93,7 +91,7 @@ und bekannte Grenzen. Erst den Entwurf prüfen, dann veröffentlichen.
 ## Entwicklung und Beiträge
 
 Die lokale Einrichtung und Prüfungen stehen in [CONTRIBUTING.md](CONTRIBUTING.md).
-Für den ersten öffentlichen Stand sind außerdem automatische Windows-Prüfungen
+Für den ersten öffentlichen Stand sind außerdem automatische C++-Prüfungen
 auf GitHub und eine kleine Liste getesteter Gerätemodelle sinnvoll. Ein
 automatischer Release-Upload sollte erst folgen, wenn Build und Geräte-Abnahme
 für einen konkreten Stand bestätigt sind.
