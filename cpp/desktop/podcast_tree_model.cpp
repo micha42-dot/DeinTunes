@@ -298,6 +298,12 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
         // (podcastShowDelegate.py:52-59).
         return description_of(place.feed, place.episode).simplified();
     }
+    if (!show && role == Qt::ToolTipRole && presentation_ == PodcastPresentation::unplayed) {
+        // The flat unplayed view cannot expand a description row, so its tooltip
+        // carries the complete show notes instead.
+        const auto notes = description_of(place.feed, place.episode);
+        if (!notes.isEmpty()) return notes;
+    }
     if (!show && role == Qt::ToolTipRole && has_details(place.feed, place.episode))
         return english_ ? QStringLiteral("Expand to read the full show notes.")
                         : QStringLiteral("Aufklappen, um die vollständige Inhaltsangabe zu lesen.");
@@ -311,7 +317,7 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     }
 
     if (role == ListenedRole) return !show && podcast_episode_is_listened(*episode);
-    if (!show && presentation_ != PodcastPresentation::shows) {
+    if (!show && presentation_ == PodcastPresentation::unplayed) {
         // The flat list has no show row above the episode, so the row itself names
         // the show, the date and the length for the card delegate.
         if (role == ShowTitleRole) return QString::fromStdString(feed.title);

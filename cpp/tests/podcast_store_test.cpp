@@ -48,11 +48,13 @@ PodcastFeed feed() {
     value.clear_when_listened = true;
     value.clear_older_than = "1_week";
     value.clear_method = "replace";
+    value.favorite = true;
     auto downloaded = episode("ep-1", "Folge 1", 1700000000);
     downloaded.status = std::string(podcast_status_downloaded);
     downloaded.downloaded_path = "C:/cache/ep1.mp3";
     downloaded.play_count = 2;
     downloaded.last_played = 1700000500;
+    downloaded.disliked = true;
     auto on_ipod = episode("ep-2", "Folge 2", 1700000100);
     on_ipod.status = std::string(podcast_status_on_ipod);
     on_ipod.ipod_db_track_id = 987654;
@@ -82,6 +84,7 @@ void checks() {
     require(restored.episode_slots == 5 && restored.fill_mode == "next" && restored.clear_when_listened &&
                 restored.clear_older_than == "1_week" && restored.clear_method == "replace",
         "Per-feed settings were lost");
+    require(restored.favorite, "The favorite mark was lost");
     require(restored.episodes.size() == 2, "Episodes without local state must not be stored");
     for (const auto& entry : restored.episodes) require(entry.guid != "ep-3", "A stateless episode was stored");
     const PodcastEpisode* downloaded = nullptr;
@@ -95,6 +98,7 @@ void checks() {
                 downloaded->downloaded_path == "C:/cache/ep1.mp3" && downloaded->play_count == 2 &&
                 downloaded->last_played == 1700000500,
         "Downloaded episode state was lost");
+    require(downloaded->disliked, "The dislike mark was lost");
     require(on_ipod->status == std::string(podcast_status_on_ipod) && on_ipod->ipod_db_track_id == 987654 &&
                 on_ipod->listened_override.has_value() && *on_ipod->listened_override,
         "On-iPod episode state was lost");
@@ -117,6 +121,8 @@ void checks() {
         fetched.language = "";
         fetched.category = "";
         fetched.last_refreshed = 1800000000.0;
+        // A refreshed feed carries the parser default; the stored mark must survive.
+        fetched.favorite = false;
         fetched.episodes.clear();
         auto first = episode("ep-1", "Folge 1", 1700000000);
         fetched.episodes.push_back(first);
@@ -127,11 +133,13 @@ void checks() {
             "Empty fetched metadata replaced stored values");
         require(merged.last_refreshed == 1800000000.0, "Refresh timestamp was not taken from the fetched feed");
         require(merged.episode_slots == 5 && merged.fill_mode == "next", "Per-feed settings were lost on merge");
+        require(merged.favorite, "The favorite mark was lost on merge");
         require(merged.episodes.size() == 3, "Merge lost or invented episodes");
         require(merged.episodes.front().guid == "ep-1" &&
                     merged.episodes.front().status == std::string(podcast_status_downloaded) &&
                     merged.episodes.front().play_count == 2,
             "Merge dropped the local episode state");
+        require(merged.episodes.front().disliked, "The dislike mark was lost on merge");
         require(merged.episodes[1].guid == "ep-9", "New episodes must keep the feed order");
         require(merged.episodes[2].guid == "ep-2" &&
                     merged.episodes[2].status == std::string(podcast_status_on_ipod),

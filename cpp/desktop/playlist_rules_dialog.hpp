@@ -22,6 +22,7 @@ class QDateTimeEdit;
 class QDialogButtonBox;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 class QSpinBox;
 class QToolButton;
 class QVBoxLayout;
@@ -144,6 +145,9 @@ private:
     // Objekte einschränken" belongs to the same block and stays greyed while
     // the limit is off and it is not already active.
     void sync_limit_state();
+    // The "Einschränkung" switch owns the whole criteria block: the rules, the
+    // "Regel/Gruppe hinzufügen" buttons follow its state on load and on toggle.
+    void sync_rules_state();
     SmartPreferences preferences() const;
 
     TextPair text_;
@@ -153,6 +157,8 @@ private:
     QCheckBox* rules_check_ = nullptr;
     QLineEdit* title_ = nullptr;
     SmartRuleGroupWidget* rules_ = nullptr;
+    QPushButton* add_rule_button_ = nullptr;
+    QPushButton* add_group_button_ = nullptr;
     QCheckBox* limit_check_ = nullptr;
     QSpinBox* limit_value_ = nullptr;
     QComboBox* limit_type_ = nullptr;

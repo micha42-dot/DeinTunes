@@ -136,6 +136,30 @@ void checks() {
     model.fetchMore(model.index(1, 0));
     require(model.rowCount(model.index(1, 0)) == 2, "both episodes must be back");
 
+    // ── "Ungespielt": the flat list of the unheard episodes with card data. ──
+    model.presentation(PodcastPresentation::unplayed);
+    require(model.rowCount() == 3, "the unplayed view must hold only the unheard episodes");
+    require(shown(model, model.index(0, 0)) == "A1", "the unplayed view must start with the newest");
+    require(model.data(model.index(0, 0), PodcastTreeModel::ShowTitleRole).toString() == "Show A",
+            "an unplayed row must name its show");
+    require(model.data(model.index(0, 0), PodcastTreeModel::DateTextRole).toString() ==
+                podcast_date_label(3000),
+            "an unplayed row must carry its date");
+    const auto unplayed_place = model.location(model.index(0, 0));
+    require(unplayed_place.feed == 0 && unplayed_place.episode == 1,
+            "an unplayed row must name its catalogue row");
+    require(model.data(model.index(1, 0), PodcastTreeModel::DurationTextRole).toString() ==
+                "1:01:01",
+            "an unplayed row must carry its length");
+    require(model.data(model.index(1, 0), PodcastTreeModel::ShowTitleRole).toString() == "Show B",
+            "the second unplayed row names the wrong show");
+    require(!model.hasChildren(model.index(0, 0)), "the unplayed list is flat");
+    // The flat "Neueste Podcasts" list keeps its table columns instead of the card.
+    model.presentation(PodcastPresentation::latest);
+    require(model.data(model.index(0, 0), PodcastTreeModel::ShowTitleRole).toString().isEmpty(),
+            "the latest list must not use the card layout");
+    model.presentation(PodcastPresentation::shows);
+
     // ── The active language reaches header and status. ──
     model.language(true);
     require(model.headerData(0, Qt::Horizontal, Qt::DisplayRole).toString() == "Podcast / Episode",

@@ -664,24 +664,42 @@ Window::Window(bool english) : english_(english) {
     podcast_presentation_group_->addAction(podcast_latest_);
     // "Podcastreihen" keeps the feed's own order, "Neueste Podcasts" sorts the
     // episode list by date; the page's tree follows the same switch
-    // (podsyncHeader.py:201-202, podcastTree.py:91).
-    connect(podcast_series_, &QAction::triggered, this, [this] {
+    // (podsyncHeader.py:201-202, podcastTree.py:91). Choosing a presentation also
+    // leaves the flat "Ungespielt" view, because they are three views of the same
+    // catalogue rather than a filter on top of one of them.
+    const auto leaveUnplayedView = [this] {
+        if (!podcast_unplayed_ || !podcast_unplayed_->isChecked()) return;
+        QSignalBlocker block(podcast_unplayed_);
+        podcast_unplayed_->setChecked(false);
+        if (podcast_episode_filter_) podcast_episode_filter_->unplayedOnly(false);
+        if (podcast_tree_) podcast_tree_->unplayedOnly(false);
+    };
+    connect(podcast_series_, &QAction::triggered, this, [this, leaveUnplayedView] {
+        leaveUnplayedView();
         if (podcast_episode_filter_) podcast_episode_filter_->sort(-1);
-        if (podcast_tree_) podcast_tree_->presentation(PodcastPresentation::shows);
+        setPodcastPresentation(PodcastPresentation::shows);
     });
-    connect(podcast_latest_, &QAction::triggered, this, [this] {
+    connect(podcast_latest_, &QAction::triggered, this, [this, leaveUnplayedView] {
+        leaveUnplayedView();
         // Column 1 carries the ISO date, so a text sort is a date sort.
         if (podcast_episode_filter_) podcast_episode_filter_->sort(1, Qt::DescendingOrder);
-        if (podcast_tree_) podcast_tree_->presentation(PodcastPresentation::latest);
+        setPodcastPresentation(PodcastPresentation::latest);
     });
     podcast_view_menu_->addSeparator();
     podcast_unplayed_ = podcast_view_menu_->addAction(QString{}); podcast_unplayed_->setObjectName("podcastUnplayed");
     podcast_unplayed_->setCheckable(true); podcast_unplayed_->setEnabled(false);
     // "Nur ungespielte Folgen" (localPodcastBrowser.py:53-55): the two episode
-    // tables show only episodes the reference does not consider listened.
+    // tables show only episodes the reference does not consider listened. The page
+    // tree switches to the flat "Ungespielt" list, so its rows read like the
+    // unplayed view (show name, episode, date, notes, length).
     connect(podcast_unplayed_, &QAction::toggled, this, [this](bool only) {
         if (podcast_episode_filter_) podcast_episode_filter_->unplayedOnly(only);
         if (podcast_tree_) podcast_tree_->unplayedOnly(only);
+        setPodcastPresentation(
+            only ? PodcastPresentation::unplayed
+                 : (podcast_latest_ && podcast_latest_->isChecked()
+                        ? PodcastPresentation::latest
+                        : PodcastPresentation::shows));
         refreshPodcastViews();
     });
     // "Zähler bei Podcastreihen" (podsyncHeader.py:208-214): "Ungehört" or
@@ -1215,7 +1233,7 @@ Window::Window(bool english) : english_(english) {
                                       : podcastRowsOfFeed(place.feed);
                 QMenu menu(this);
                 if (podcasts_ && podcast_local_) {
-                    addPodcastEpisodeActions(&menu, rows);
+                    addPodcastEpisodeActions(&menu, rows, place.feed);
                     menu.addSeparator();
                     // :216-217: a show row ends the subscription, an episode row ends its
                     // download (that entry belongs to the shared actions above).
@@ -1564,11 +1582,33 @@ Window::Window(bool english) : english_(english) {
                 const auto rows = std::vector<PodcastRow>{{feed_row, episode_row}};
                 QMenu menu(this);
                 if (podcasts_ && podcast_local_) {
-                    addPodcastEpisodeActions(&menu, rows);
+                    addPodcastEpisodeActions(&menu, rows, feed_row);
                     menu.addSeparator();
                 }
                 if (podcasts_ && podcasts_->opened()) menu.addAction(podcast_remove_);
                 menu.exec(podcast_episode_table_->viewport()->mapToGlobal(point));
+            });
+    // The subscription list of the dock is the other "Podcast-Abo" area: the show
+    // commands (info, favorite, feed URL) and the episode commands for the show's rows,
+    // followed by ending the subscription.
+    podcast_feed_table_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(podcast_feed_table_, &QWidget::customContextMenuRequested, this,
+            [this](const QPoint& point) {
+                const auto index = podcast_feed_table_->indexAt(point);
+                if (!index.isValid()) return;
+                if (!podcast_feed_table_->selectionModel()->isSelected(index))
+                    podcast_feed_table_->setCurrentIndex(index);
+                const int feed_row = index.row();
+                const auto rows = podcastRowsOfFeed(feed_row);
+                QMenu menu(this);
+                if (podcasts_ && podcast_local_) {
+                    addPodcastEpisodeActions(&menu, rows, feed_row);
+                    menu.addSeparator();
+                    menu.addAction(podcast_remove_);
+                } else if (podcasts_ && podcasts_->opened()) {
+                    menu.addAction(podcast_remove_);
+                }
+                menu.exec(podcast_feed_table_->viewport()->mapToGlobal(point));
             });
 
     for (auto* view : {podcast_feed_table_, podcast_episode_table_}) {
@@ -4203,6 +4243,16 @@ void Window::restorePodcastTreeExpansion(const std::set<int>& feed_rows) {
     }
 }
 
+void Window::setPodcastPresentation(PodcastPresentation mode) {
+    if (podcast_tree_) podcast_tree_->presentation(mode);
+    if (!podcast_tree_view_) return;
+    // "Ungespielt" is the card list: the row itself names show, date and length, so
+    // the three table columns would repeat the card. The two other views keep them.
+    const bool card = mode == PodcastPresentation::unplayed;
+    for (int column = 1; column < 4; ++column)
+        podcast_tree_view_->setColumnHidden(column, card);
+}
+
 void Window::selectPodcastTreeRow(const QModelIndex& index) {
     if (!index.isValid() || !podcast_tree_ || !podcast_feed_table_ || !podcast_feeds_) return;
     const auto place = podcast_tree_->location(index);
@@ -4302,7 +4352,7 @@ void Window::pollPodcasts() {
                 message = text("Podcasts konnten nicht aktualisiert werden",
                                "Podcasts could not refresh");
         } else if (change_run) {
-            // "Download entfernt." / "Als gehört markiert." come from the chain's step;
+            // "Download entfernt." / "Als gespielt markiert." come from the chain's step;
             // the catalogue reports no title for those tasks.
             message = podcast_change_message_;
         } else {
@@ -7276,31 +7326,38 @@ bool podcast_episode_has_download(const PodcastEpisode& episode) {
 }
 } // namespace
 
-void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>& rows) {
-    // podcastTree.py:207-215 / localPodcastBrowser.py:313-320: "Wiedergeben" (one row),
-    // "Folgen laden" (`_can_download`), "Auf den iPod" (an open iPod only), "Download
-    // entfernen…" (`_has_download`) and the two listening marks (always available).
+void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>& rows,
+                                      int feed_row) {
+    // podcastTree.py:207-215 / localPodcastBrowser.py:313-320 plus the episode menu of
+    // the unplayed view: the commands act on the row under the cursor, a show row
+    // expands to its episodes. The show entries (info, favorite, feed URL) need the
+    // feed, not an episode.
     bool downloadable = false;
     bool has_download = false;
-    bool single_download = false;
+    const bool single = rows.size() == 1 && rows.front().episode >= 0;
+    if (feed_row < 0 && !rows.empty()) feed_row = rows.front().feed;
+    const auto* feed =
+        (podcast_feeds_ && feed_row >= 0) ? podcast_feeds_->feed(feed_row) : nullptr;
     for (const auto& row : rows) {
-        const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
-        if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
+        const auto* entry = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
+        if (!entry || row.episode < 0 ||
+            row.episode >= static_cast<int>(entry->episodes.size()))
             continue;
-        const auto& episode = feed->episodes[static_cast<std::size_t>(row.episode)];
+        const auto& episode = entry->episodes[static_cast<std::size_t>(row.episode)];
         if (podcast_episode_can_download(episode)) downloadable = true;
-        if (podcast_episode_has_download(episode)) {
-            has_download = true;
-            if (rows.size() == 1) single_download = true;
-        }
+        if (podcast_episode_has_download(episode)) has_download = true;
     }
-    if (rows.size() == 1 && rows.front().episode >= 0) {
+    const PodcastEpisode* single_episode = nullptr;
+    if (single && feed && rows.front().episode < static_cast<int>(feed->episodes.size()))
+        single_episode = &feed->episodes[static_cast<std::size_t>(rows.front().episode)];
+    if (single_episode != nullptr) {
         auto* play = menu->addAction(text("Wiedergeben", "Play"));
-        play->setEnabled(single_download);
+        play->setEnabled(has_download);
         const auto row = rows.front();
         connect(play, &QAction::triggered, this, [this, row] { playPodcastEpisode(row); });
     }
-    auto* download = menu->addAction(text("Folgen laden", "Load episodes"));
+    auto* download = menu->addAction(
+        single ? text("Folge laden", "Load episode") : text("Folgen laden", "Load episodes"));
     download->setEnabled(downloadable);
     connect(download, &QAction::triggered, this, [this, rows] { downloadPodcastRows(rows); });
     auto* send = menu->addAction(text("Auf den iPod", "To the iPod"));
@@ -7311,13 +7368,124 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
     connect(remove_download, &QAction::triggered, this,
             [this, rows] { queuePodcastChanges(rows, 0); });
     menu->addSeparator();
-    auto* listened = menu->addAction(text("Als gehört markieren", "Mark as played"));
+    auto* listened = menu->addAction(text("Als gespielt markieren", "Mark as played"));
     connect(listened, &QAction::triggered, this,
             [this, rows] { queuePodcastChanges(rows, 1); });
     auto* unlistened = menu->addAction(text("Als ungehört markieren", "Mark as unplayed"));
     connect(unlistened, &QAction::triggered, this,
             [this, rows] { queuePodcastChanges(rows, 2); });
+    if (feed == nullptr) return;
+    // The show entries of the reference's episode menu. "Im iTunes Store anzeigen" has
+    // no counterpart in this application, so it is left out instead of being a dead
+    // entry.
+    menu->addSeparator();
+    auto* info = menu->addAction(text("Podcastinformationen…", "Podcast Info…"));
+    connect(info, &QAction::triggered, this,
+            [this, feed_row] { showPodcastInformation(feed_row); });
+    auto* favorite = menu->addAction(text("Zu Favoriten hinzufügen", "Add to Favorites"));
+    favorite->setCheckable(true);
+    favorite->setChecked(feed->favorite);
+    connect(favorite, &QAction::triggered, this, [this, feed_row](bool checked) {
+        queuePodcastChanges(std::vector<PodcastRow>{{feed_row, -1}}, 3, checked);
+    });
+    if (single_episode != nullptr) {
+        auto* dislike = menu->addAction(text("Gefällt mir nicht", "Dislike"));
+        dislike->setCheckable(true);
+        dislike->setChecked(single_episode->disliked);
+        const auto row = rows.front();
+        connect(dislike, &QAction::triggered, this, [this, row](bool checked) {
+            queuePodcastChanges(std::vector<PodcastRow>{row}, 4, checked);
+        });
+    }
+    menu->addSeparator();
+    if (single_episode != nullptr && has_download) {
+        const auto row = rows.front();
+        auto* save = menu->addAction(text("Folge speichern…", "Save episode…"));
+        connect(save, &QAction::triggered, this, [this, row] { savePodcastEpisode(row); });
+    }
+    if (single_episode != nullptr) {
+        const auto row = rows.front();
+        auto* copy = menu->addAction(text("Kopieren", "Copy"));
+        connect(copy, &QAction::triggered, this,
+                [this, row] { copyPodcastEpisodeTitle(row); });
+    }
+    auto* copy_url = menu->addAction(text("Podcast-URL kopieren", "Copy Podcast URL"));
+    connect(copy_url, &QAction::triggered, this,
+            [this, feed_row] { copyPodcastFeedUrl(feed_row); });
 }
+void Window::showPodcastInformation(int feed_row) {
+    const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(feed_row) : nullptr;
+    if (!feed) return;
+    const auto title =
+        QString::fromStdString(feed->title.empty() ? feed->feed_url : feed->title);
+    QStringList lines;
+    if (!feed->author.empty())
+        lines << text("Anbieter: ", "Author: ") + QString::fromStdString(feed->author);
+    if (!feed->category.empty())
+        lines << text("Kategorie: ", "Category: ") + QString::fromStdString(feed->category);
+    if (!feed->language.empty())
+        lines << text("Sprache: ", "Language: ") + QString::fromStdString(feed->language);
+    if (feed->favorite) lines << text("Favorit", "Favorite");
+    lines << text("Folgen: ", "Episodes: ") +
+                 QString::number(static_cast<qulonglong>(feed->episodes.size()));
+    lines << text("Adresse: ", "Feed URL: ") + QString::fromStdString(feed->feed_url);
+    QMessageBox box(this);
+    box.setObjectName(QStringLiteral("podcastInformation"));
+    box.setWindowTitle(text("Podcastinformationen", "Podcast Information"));
+    box.setIcon(QMessageBox::Information);
+    box.setText(title);
+    box.setInformativeText(lines.join(QLatin1Char('\n')));
+    box.setStandardButtons(QMessageBox::Ok);
+    box.exec();
+}
+
+void Window::savePodcastEpisode(const PodcastRow& row) {
+    const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
+    if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
+        return;
+    const auto& episode = feed->episodes[static_cast<std::size_t>(row.episode)];
+    if (!podcast_episode_has_download(episode)) {
+        statusBar()->showMessage(text("Die Folge ist noch nicht heruntergeladen.",
+                                      "The episode is not downloaded yet."),
+                                 5000);
+        return;
+    }
+    const auto source = std::filesystem::path(episode.downloaded_path);
+    const auto suggested = path(source.filename());
+    const auto target = QFileDialog::getSaveFileName(
+        this, text("Folge speichern", "Save episode"), QDir::home().filePath(suggested),
+        text("Audiodateien (*.mp3 *.m4a *.aac *.ogg *.oga *.opus);;Alle Dateien (*)",
+             "Audio files (*.mp3 *.m4a *.aac *.ogg *.oga *.opus);;All files (*)"));
+    if (target.isEmpty()) return;
+    std::error_code error;
+    std::filesystem::copy_file(source, fs_path(target),
+                               std::filesystem::copy_options::overwrite_existing, error);
+    if (error) {
+        QMessageBox::warning(this, text("Folge speichern", "Save episode"),
+                             QString::fromStdString(error.message()));
+        return;
+    }
+    statusBar()->showMessage(text("Folge gespeichert: ", "Episode saved: ") + target, 5000);
+}
+
+void Window::copyPodcastEpisodeTitle(const PodcastRow& row) {
+    const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
+    if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
+        return;
+    const auto& episode = feed->episodes[static_cast<std::size_t>(row.episode)];
+    const auto title =
+        QString::fromStdString(episode.title.empty() ? episode.guid : episode.title);
+    QApplication::clipboard()->setText(title);
+    statusBar()->showMessage(text("Kopiert: ", "Copied: ") + title, 3000);
+}
+
+void Window::copyPodcastFeedUrl(int feed_row) {
+    const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(feed_row) : nullptr;
+    if (!feed) return;
+    QApplication::clipboard()->setText(QString::fromStdString(feed->feed_url));
+    statusBar()->showMessage(text("Podcast-URL kopiert.", "Podcast URL copied."), 3000);
+}
+
 void Window::playPodcastEpisode(const PodcastRow& row) {
     const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
     if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
@@ -7363,16 +7531,23 @@ void Window::playPodcastEpisode(const PodcastRow& row) {
     setPodcastStatus(text("Wiedergabe: ", "Playing: ") + title);
 }
 
-void Window::queuePodcastChanges(const std::vector<PodcastRow>& rows, int action) {
+void Window::queuePodcastChanges(const std::vector<PodcastRow>& rows, int action,
+                                 bool value) {
     if (!podcasts_ || !podcasts_->opened() || podcasts_->progress().active()) return;
     for (const auto& row : rows) {
         const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
-        if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
+        if (!feed) continue;
+        // A favorite is a mark of the show, so a show row with episode -1 is valid.
+        if (action == 3) {
+            podcast_change_queue_.push_back(PodcastChange{row.feed, -1, action, value});
+            break;
+        }
+        if (row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
             continue;
         if (action == 0 &&
             !podcast_episode_has_download(feed->episodes[static_cast<std::size_t>(row.episode)]))
             continue;
-        podcast_change_queue_.push_back(PodcastChange{row.feed, row.episode, action});
+        podcast_change_queue_.push_back(PodcastChange{row.feed, row.episode, action, value});
     }
     if (podcast_change_queue_.empty()) return;
     podcast_change_done_ = 0;
@@ -7400,9 +7575,22 @@ void Window::startNextPodcastChange() {
     if (next.action == 0) {
         podcast_change_message_ = text("Download entfernt.", "Download removed.");
         podcasts_->remove_download(next.feed, next.episode);
+    } else if (next.action == 3) {
+        podcast_change_message_ = next.value
+                                      ? text("Zu Favoriten hinzugefügt.",
+                                             "Added to favorites.")
+                                      : text("Aus Favoriten entfernt.",
+                                             "Removed from favorites.");
+        podcasts_->set_favorite(next.feed, next.value);
+    } else if (next.action == 4) {
+        podcast_change_message_ = next.value
+                                      ? text("Als „Gefällt mir nicht“ markiert.",
+                                             "Marked as disliked.")
+                                      : text("Markierung entfernt.", "Mark removed.");
+        podcasts_->set_disliked(next.feed, next.episode, next.value);
     } else {
         podcast_change_message_ = next.action == 1
-                                      ? text("Als gehört markiert.", "Marked as played.")
+                                      ? text("Als gespielt markiert.", "Marked as played.")
                                       : text("Als ungehört markiert.", "Marked as unplayed.");
         podcasts_->set_listened(next.feed, next.episode, next.action == 1);
     }

@@ -618,22 +618,22 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     // shows criteria. "Regel hinzufügen" appends to the root conjunction, the
     // group button nests an OR group the way the reference offers it.
     auto* rule_actions = new QHBoxLayout();
-    auto* add_rule_button = new QPushButton(text_("Regel hinzufügen", "Add rule"), this);
-    add_rule_button->setObjectName(QStringLiteral("smartRuleAdd"));
-    connect(add_rule_button, &QPushButton::clicked, this, [this] {
+    add_rule_button_ = new QPushButton(text_("Regel hinzufügen", "Add rule"), this);
+    add_rule_button_->setObjectName(QStringLiteral("smartRuleAdd"));
+    connect(add_rule_button_, &QPushButton::clicked, this, [this] {
         rules_->add_rule(SmartRule{});
         refresh_summary();
     });
-    auto* add_group_button = new QPushButton(text_("Gruppe hinzufügen", "Add group"), this);
-    add_group_button->setObjectName(QStringLiteral("smartRuleAddGroup"));
-    connect(add_group_button, &QPushButton::clicked, this, [this] {
+    add_group_button_ = new QPushButton(text_("Gruppe hinzufügen", "Add group"), this);
+    add_group_button_->setObjectName(QStringLiteral("smartRuleAddGroup"));
+    connect(add_group_button_, &QPushButton::clicked, this, [this] {
         SmartRuleGroup group;
         group.conjunction = QStringLiteral("OR");
         rules_->add_group(group);
         refresh_summary();
     });
-    rule_actions->addWidget(add_rule_button);
-    rule_actions->addWidget(add_group_button);
+    rule_actions->addWidget(add_rule_button_);
+    rule_actions->addWidget(add_group_button_);
     rule_actions->addStretch(1);
     layout->addLayout(rule_actions);
 
@@ -663,9 +663,10 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     options->addStretch(1);
     layout->addLayout(options);
 
-    // The flags in the order the examples show them: the checked-items switch
-    // first, the automatic refresh last.
-    auto* flags = new QHBoxLayout();
+    // The flags stack vertically like the examples show them: "Nur markierte
+    // Objekte einschränken" above "Automatisch aktualisieren". Side by side the
+    // two long labels read as one run-on line.
+    auto* flags = new QVBoxLayout();
     checked_only_ =
         new QCheckBox(text_("Nur markierte Objekte einschränken", "Limit to checked items"), this);
     checked_only_->setObjectName(QStringLiteral("smartCheckedOnly"));
@@ -674,7 +675,6 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     live_update_->setChecked(true);
     flags->addWidget(checked_only_);
     flags->addWidget(live_update_);
-    flags->addStretch(1);
     layout->addLayout(flags);
 
     summary_ = new QLabel(this);
@@ -704,7 +704,12 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     layout->addWidget(buttons_);
 
     const auto refresh = [this] { refresh_summary(); };
-    connect(rules_check_, &QCheckBox::toggled, this, refresh);
+    // "Einschränkung" off: the criteria stay visible but stop accepting edits, so
+    // the dialog cannot look as if the rules were still in effect.
+    connect(rules_check_, &QCheckBox::toggled, this, [this, refresh](bool) {
+        sync_rules_state();
+        refresh();
+    });
     connect(limit_check_, &QCheckBox::toggled, this, [this, refresh] {
         sync_limit_state();
         refresh();
@@ -718,8 +723,19 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
         refresh();
     });
     connect(title_, &QLineEdit::textChanged, this, refresh);
+    sync_rules_state();
     sync_limit_state();
     refresh_summary();
+}
+
+void SmartPlaylistDialog::sync_rules_state() {
+    // "Einschränkung" owns the criteria block: switching it off keeps the rules
+    // visible (the membership stays) but stops every edit, so the dialog never
+    // looks as if a disabled rule set were in effect.
+    const bool on = rules_check_->isChecked();
+    rules_->setEnabled(on);
+    if (add_rule_button_ != nullptr) add_rule_button_->setEnabled(on);
+    if (add_group_button_ != nullptr) add_group_button_->setEnabled(on);
 }
 
 void SmartPlaylistDialog::sync_limit_state() {
@@ -764,6 +780,7 @@ void SmartPlaylistDialog::set_payload(const QJsonObject& payload) {
         live_update_->setChecked(prefs.live_update);
         checked_only_->setChecked(prefs.match_checked_only);
     }
+    sync_rules_state();
     sync_limit_state();
     refresh_summary();
 }

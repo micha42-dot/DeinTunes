@@ -253,6 +253,9 @@ private:
     // A picked tree row drives the dock's two tables, so every existing action
     // keeps working from the new view.
     void selectPodcastTreeRow(const QModelIndex& index);
+    // Chooses one of the three page views and hides the table columns the card
+    // layout of "Ungespielt" replaces with the row itself.
+    void setPodcastPresentation(PodcastPresentation mode);
 
     void pollPodcasts();
     void subscribePodcast();

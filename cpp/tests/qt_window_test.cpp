@@ -1120,6 +1120,21 @@ void checks() {
         page_tree->model()->fetchMore(show_row);
         require(page_tree->model()->rowCount(show_row) == 3,
                 "The podcast page does not list the stored episodes");
+        // "Nur ungespielte Folgen" switches the page to the flat "Ungespielt" card
+        // list: one row per unheard episode, with the table columns replaced by the
+        // card (show name, date, notes, length inside the row).
+        auto* unplayed_view = window.findChild<QAction*>("podcastUnplayed");
+        require(unplayed_view && unplayed_view->isEnabled(),
+                "The unplayed view is not offered on the page");
+        unplayed_view->setChecked(true); settle(window);
+        require(page_tree->model()->rowCount() == 2,
+                "The unplayed view did not switch the page tree to the flat list");
+        require(page_tree->isColumnHidden(1) && page_tree->isColumnHidden(2) &&
+                    page_tree->isColumnHidden(3),
+                "The unplayed card still shows the table columns");
+        unplayed_view->setChecked(false); settle(window);
+        require(page_tree->model()->rowCount() == 1,
+                "The grouped tree did not return after leaving the unplayed view");
         // The window is in English here, so the stored state is shown as such.
         require(episode_table->model()->index(0, 3).data().toString() == "downloaded",
                 "The episode status is not shown");
