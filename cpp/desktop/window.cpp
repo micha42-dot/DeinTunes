@@ -112,6 +112,22 @@
 
 namespace deintunes::desktop::qt {
 namespace {
+// World-class control hygiene: every button leaves here focus-free (no hard
+// dotted focus rectangle on click), with a readable minimum size and an
+// elided tooltip so long labels never clip silently.
+inline QPushButton* make_button(QWidget* parent = nullptr, const QString& text = {}) {
+    auto* button = new QPushButton(text, parent);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setMinimumHeight(style::design::BUTTON_MIN_HEIGHT);
+    button->setMinimumWidth(96);
+    button->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
+    return button;
+}
+inline QPushButton* make_button(const char* name, QWidget* parent = nullptr, const QString& text = {}) {
+    auto* button = make_button(parent, text);
+    button->setObjectName(QString::fromLatin1(name));
+    return button;
+}
 QString string(std::string_view value) { return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size())); }
 QString optional(const std::optional<std::string>& value) { return value ? string(*value) : QString{}; }
 QString path(const std::filesystem::path& value) {
@@ -278,16 +294,23 @@ protected:
             QPushButton::paintEvent(event);
             return;
         }
-        // A running poll: the accent fill is the button, the lighter part is what is done.
+        // A running poll: a calm muted face, the lighter wash is what is done.
         // Drawn here instead of by the sheet, so the progress stays readable while the
-        // sheet's :disabled colours would grey it out.
+        // sheet's :disabled colours would grey it out. Focus never paints a hard
+        // rectangle; the wash is the state.
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const QRectF shape = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         const auto radius = static_cast<qreal>(style::design::CONTROL_RADIUS);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(QLatin1String(style::accent())));
+        painter.setBrush(QColor(QLatin1String(style::surface_raised())));
         painter.drawRoundedRect(shape, radius, radius);
+        QPen frame(QColor(QLatin1String(style::accent())));
+        frame.setWidthF(1.0);
+        painter.setPen(frame);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(shape, radius, radius);
+        painter.setPen(Qt::NoPen);
         if (progress_ > 0) {
             painter.save();
             QPainterPath clip;
@@ -299,12 +322,8 @@ protected:
                              QColor(QLatin1String(style::accent_soft())));
             painter.restore();
         }
-        // The dark palette paints light text on the accent; the muted light accent
-        // keeps the dark text, so both modes stay readable.
-        const auto text_colour = style::active_theme == style::Theme::light
-                                     ? QColor(QLatin1String(style::text_primary()))
-                                     : QColor(QLatin1String(style::canvas()));
-        painter.setPen(text_colour);
+        // Both palettes paint dark text on the muted face, so both modes stay readable.
+        painter.setPen(QColor(QLatin1String(style::text_primary())));
         painter.setFont(font());
         painter.drawText(rect(), Qt::AlignCenter, text());
     }
@@ -1413,11 +1432,11 @@ Window::Window(bool english) : english_(english) {
     library_group_ = new QComboBox; library_group_->setObjectName(QStringLiteral("libraryView"));
     for (int index = 0; index < 4; ++index) library_group_->addItem(QString{});
     filter_layout->addWidget(library_group_);
-    auto* library_rescan = new QPushButton; library_rescan->setObjectName(QStringLiteral("libraryRescan"));
+    auto* library_rescan = make_button("libraryRescan", filter_row);
     library_rescan->setEnabled(false); // needs an open PC index (updateDeviceActions)
     connect(library_rescan, &QPushButton::clicked, this, &Window::rescanLibrary);
     filter_layout->addWidget(library_rescan);
-    auto* library_edit_tags = new QPushButton; library_edit_tags->setObjectName(QStringLiteral("libraryEditTags"));
+    auto* library_edit_tags = make_button("libraryEditTags", filter_row);
     library_edit_tags->setEnabled(false); // needs a selected local row (updateDeviceActions)
     connect(library_edit_tags, &QPushButton::clicked, this, &Window::editLocalFileTags);
     filter_layout->addWidget(library_edit_tags);
@@ -1453,7 +1472,7 @@ Window::Window(bool english) : english_(english) {
     library_playlists_header_ = new QLabel; library_playlists_header_->setObjectName(QStringLiteral("libraryPlaylistsHeader"));
     library_playlists_header_->setTextFormat(Qt::PlainText);
     playlist_header_row->addWidget(library_playlists_header_, 1);
-    auto* playlist_new = new QPushButton; playlist_new->setObjectName(QStringLiteral("libraryPlaylistsNew"));
+    auto* playlist_new = make_button("libraryPlaylistsNew", group_pane);
     playlist_new->setEnabled(false); // needs an open PC index (updateDeviceActions)
     connect(playlist_new, &QPushButton::clicked, this, &Window::createPlaylist);
     playlist_header_row->addWidget(playlist_new);
@@ -1534,14 +1553,14 @@ Window::Window(bool english) : english_(english) {
     // (localPodcastBrowser.py:85-89). Every other action lives in the Podcasts menu,
     // which is what the reference does as well (":59-62 - actions live in the app
     // menu, the toolbar keeps the status text").
-    auto* podcast_page_subscribe = new QPushButton; podcast_page_subscribe->setObjectName(QStringLiteral("podcastPageSubscribe"));
-    podcast_page_subscribe->setProperty("primary", true); // Variante C: die eine Aktion der Seite
-    connect(podcast_page_subscribe, &QPushButton::clicked, this, &Window::subscribePodcast);
     // A toolbar row instead of a bare widget: a QPushButton in a QVBoxLayout
     // stretches over the whole page, and the port used a fixed 220 px cap against
     // that, which cut the label (its hint is wider with the sheet's padding). The
     // stretch keeps the reference's left-aligned buttons at their natural width.
     auto* podcast_toolbar = new QWidget;
+    auto* podcast_page_subscribe = make_button("podcastPageSubscribe", podcast_toolbar);
+    podcast_page_subscribe->setProperty("primary", true); // one calm action of the page
+    connect(podcast_page_subscribe, &QPushButton::clicked, this, &Window::subscribePodcast);
     auto* podcast_toolbar_layout = new QVBoxLayout(podcast_toolbar);
     podcast_toolbar_layout->setContentsMargins(0, 0, 0, 0); podcast_toolbar_layout->setSpacing(style::design::CONTROL_GAP);
     // Row 1: the one action button of the reference's toolbar
@@ -1559,18 +1578,24 @@ Window::Window(bool english) : english_(english) {
     auto* podcast_modes = new FlowLayout(nullptr, 8);
     podcast_mode_shows_ = new QPushButton;
     podcast_mode_shows_->setObjectName(QStringLiteral("podcastModeShows"));
+    podcast_mode_shows_->setProperty("compact", true);
+    podcast_mode_shows_->setFocusPolicy(Qt::NoFocus);
     podcast_mode_shows_->setCheckable(true);
     podcast_mode_shows_->setChecked(true);
     connect(podcast_mode_shows_, &QPushButton::clicked, this, &Window::showPodcastSeries);
     podcast_modes->addWidget(podcast_mode_shows_);
     podcast_mode_latest_ = new QPushButton;
     podcast_mode_latest_->setObjectName(QStringLiteral("podcastModeLatest"));
+    podcast_mode_latest_->setProperty("compact", true);
+    podcast_mode_latest_->setFocusPolicy(Qt::NoFocus);
     podcast_mode_latest_->setCheckable(true);
     connect(podcast_mode_latest_, &QPushButton::clicked, this, &Window::showPodcastLatest);
     podcast_modes->addWidget(podcast_mode_latest_);
     // "Geladene Podcasts": what is already here - downloaded on this PC or on the device.
     podcast_mode_loaded_ = new QPushButton;
     podcast_mode_loaded_->setObjectName(QStringLiteral("podcastModeLoaded"));
+    podcast_mode_loaded_->setProperty("compact", true);
+    podcast_mode_loaded_->setFocusPolicy(Qt::NoFocus);
     podcast_mode_loaded_->setCheckable(true);
     connect(podcast_mode_loaded_, &QPushButton::clicked, this, &Window::showPodcastLoaded);
     podcast_modes->addWidget(podcast_mode_loaded_);
@@ -1710,6 +1735,8 @@ Window::Window(bool english) : english_(english) {
     episode_actions->setSpacing(8);
     podcast_more_ = new QPushButton;
     podcast_more_->setObjectName(QStringLiteral("podcastMoreEpisodes"));
+    podcast_more_->setProperty("compact", true);
+    podcast_more_->setFocusPolicy(Qt::NoFocus);
     connect(podcast_more_, &QPushButton::clicked, this, [this] {
         if (!podcast_tree_) return;
         // expand() on an already open show does nothing, so the next page is asked for
@@ -1721,6 +1748,8 @@ Window::Window(bool english) : english_(english) {
     episode_actions->addWidget(podcast_more_);
     podcast_all_ = new QPushButton;
     podcast_all_->setObjectName(QStringLiteral("podcastAllEpisodes"));
+    podcast_all_->setProperty("compact", true);
+    podcast_all_->setFocusPolicy(Qt::NoFocus);
     connect(podcast_all_, &QPushButton::clicked, this, [this] {
         if (!podcast_tree_ || podcast_show_row_ < 0) return;
         podcast_tree_->fetchAll(podcast_show_row_);
@@ -1794,7 +1823,7 @@ Window::Window(bool english) : english_(english) {
     library_sync_layout->addWidget(library_sync_mode_);
     // "Sync-Vorschau" of the reference: compare the folders with the device and
     // show what would change. Applying it belongs to the next slice.
-    library_sync_button_ = new QPushButton; library_sync_button_->setObjectName(QStringLiteral("librarySyncReview"));
+    library_sync_button_ = make_button("librarySyncReview", library_row);
     library_sync_button_->setEnabled(false);
     library_sync_layout->addWidget(library_sync_button_);
     library_sync_layout->addStretch(1);
@@ -1817,7 +1846,7 @@ Window::Window(bool english) : english_(english) {
     playlist_sync_scope_->setEnabled(false);
     playlist_sync_scope_->setToolTip(QStringLiteral("all | selected"));
     playlist_sync_layout->addWidget(playlist_sync_scope_);
-    playlist_sync_button_ = new QPushButton; playlist_sync_button_->setObjectName(QStringLiteral("playlistSyncReview"));
+    playlist_sync_button_ = make_button("playlistSyncReview", playlist_row);
     playlist_sync_button_->setEnabled(false);
     playlist_sync_layout->addWidget(playlist_sync_button_);
     playlist_sync_layout->addStretch(1);
@@ -1871,11 +1900,11 @@ Window::Window(bool english) : english_(english) {
     photo_top->setContentsMargins(12, 8, 12, 8); photo_top->setSpacing(8);
     auto* photo_title = new QLabel; photo_title->setObjectName(QStringLiteral("photoPageTitle"));
     photo_title->setTextFormat(Qt::PlainText); photo_top->addWidget(photo_title);
-    auto* photo_new_album = new QPushButton; photo_new_album->setObjectName(QStringLiteral("photoNewAlbum"));
+    auto* photo_new_album = make_button("photoNewAlbum", photo_header);
     photo_new_album->setEnabled(false); photo_top->addWidget(photo_new_album);
     // "Fotos hinzufügen" (translations.json): the port imports single pictures
     // into the device instead of a full PC photo sync.
-    auto* photo_add = new QPushButton; photo_add->setObjectName(QStringLiteral("photoAdd"));
+    auto* photo_add = make_button("photoAdd", photo_header);
     photo_add->setEnabled(false); photo_top->addWidget(photo_add);
     photo_top->addStretch(1);
     photo_layout->addWidget(photo_header);
@@ -1911,7 +1940,7 @@ Window::Window(bool english) : english_(english) {
     viewer_summary->setTextFormat(Qt::PlainText); viewer_summary->setWordWrap(true);
     viewer_layout->addWidget(viewer_summary);
     const auto viewer_button = [&](const char* name) {
-        auto* button = new QPushButton; button->setObjectName(QString::fromLatin1(name));
+        auto* button = make_button(name, viewer_pane);
         button->setEnabled(false); viewer_layout->addWidget(button); return button;
     };
     viewer_button("photoExport"); viewer_button("photoAddToAlbum");

@@ -25,6 +25,17 @@
 namespace deintunes::desktop::qt {
 namespace {
 
+// Calm dialog buttons: no focus rectangle, readable minimum size.
+inline QPushButton* make_dialog_button(const QString& text, QWidget* parent, const char* name) {
+    auto* button = new QPushButton(text, parent);
+    button->setObjectName(QString::fromLatin1(name));
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setMinimumHeight(32);
+    button->setMinimumWidth(96);
+    button->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
+    return button;
+}
+
 // Every widget the editor creates carries a name, so the window test can find it
 // the same way it finds the rest of the window.
 constexpr const char* k_value_name = "smartRuleValue";
@@ -402,8 +413,7 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
 
         // A nested group owns its "add" control; the root's live in the dialog
         // footer next to the list, so the list itself stays uncluttered.
-        auto* add_rule_button = new QPushButton(text_("Regel hinzufügen", "Add rule"), this);
-        add_rule_button->setObjectName(QStringLiteral("smartRuleAddNested"));
+        auto* add_rule_button = make_dialog_button(text_("Regel hinzufügen", "Add rule"), this, "smartRuleAddNested");
         connect(add_rule_button, &QPushButton::clicked, this, [this] {
             add_rule(SmartRule{});
             notify();
@@ -641,15 +651,13 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     rules_title->setObjectName(QStringLiteral("smartRulesSection"));
     rules_header->addWidget(rules_title);
     rules_header->addStretch(1);
-    add_rule_button_ = new QPushButton(text_("Regel hinzufügen", "Add rule"), this);
-    add_rule_button_->setObjectName(QStringLiteral("smartRuleAdd"));
+    add_rule_button_ = make_dialog_button(text_("Regel hinzufügen", "Add rule"), this, "smartRuleAdd");
     connect(add_rule_button_, &QPushButton::clicked, this, [this] {
         rules_->add_rule(SmartRule{});
         refresh_summary();
         schedule_preview();
     });
-    add_group_button_ = new QPushButton(text_("Gruppe hinzufügen", "Add group"), this);
-    add_group_button_->setObjectName(QStringLiteral("smartRuleAddGroup"));
+    add_group_button_ = make_dialog_button(text_("Gruppe hinzufügen", "Add group"), this, "smartRuleAddGroup");
     connect(add_group_button_, &QPushButton::clicked, this, [this] {
         SmartRuleGroup group;
         group.conjunction = QStringLiteral("OR");

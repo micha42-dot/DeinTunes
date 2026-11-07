@@ -183,6 +183,15 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     // ── command group (sidebar.py:976-1021) ───────────────────────────────
     buildDeviceActions(layout);
 
+    const auto make_row_button = [&](const QString& name) {
+        auto* button = new QPushButton;
+        button->setObjectName(name);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setMinimumHeight(36);
+        button->setCursor(Qt::PointingHandCursor);
+        return button;
+    };
+
     // ── "AUF DIESEM IPOD": the seven categories of the reference ───────────
     // sidebar.py:1044-1074 puts them under their own section header; the device root
     // is reached through the card/breadcrumb, not through a row.
@@ -191,11 +200,9 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     // Checkable buttons with stable object names instead of list items, so a
     // missing row can never be dereferenced by accident.
     for (int index = 0; index < kSidebarCategoryCount; ++index) {
-        auto* button = new QPushButton;
-        button->setObjectName(QStringLiteral("sidebarCategory%1").arg(index));
+        auto* button = make_row_button(QStringLiteral("sidebarCategory%1").arg(index));
         button->setCheckable(true);
         button->setAutoExclusive(false);
-        button->setCursor(Qt::PointingHandCursor);
         connect(button, &QPushButton::clicked, this, [this, index] { selectCategory(index); });
         layout->addWidget(button);
         categories_[index] = button;
@@ -204,9 +211,7 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     // ── "VERWALTUNG": backups, then the tag-fix row (sidebar.py:1027-1039) ──
     maintenance_section_label_ = make_label("sidebarSectionMaintenance", true);
     layout->addWidget(maintenance_section_label_);
-    backup_button_ = new QPushButton;
-    backup_button_->setObjectName(QStringLiteral("sidebarBackups"));
-    backup_button_->setCursor(Qt::PointingHandCursor);
+    backup_button_ = make_row_button(QStringLiteral("sidebarBackups"));
     connect(backup_button_, &QPushButton::clicked, this, [this] {
         if (backups_activated) backups_activated();
     });
@@ -286,7 +291,7 @@ void Sidebar::buildCapacityBlock(QVBoxLayout* device_layout) {
     capacity_layout->setSpacing(0);
     storage_manage_button_ = new QPushButton;
     storage_manage_button_->setObjectName(QStringLiteral("storageManageButton"));
-    storage_manage_button_->setFlat(true);
+    storage_manage_button_->setFocusPolicy(Qt::NoFocus);
     storage_manage_button_->setCursor(Qt::PointingHandCursor);
     storage_manage_button_->setEnabled(false);
     connect(storage_manage_button_, &QPushButton::clicked, this, [this] {

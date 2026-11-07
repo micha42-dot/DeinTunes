@@ -46,6 +46,8 @@ inline constexpr int CONTENT_GAP = 12;        // styles.py:507
 inline constexpr int CONTROL_GAP = 8;         // styles.py:508
 inline constexpr int CONTROL_RADIUS = 8;      // styles.py:510 (port: 6 -> 8)
 inline constexpr int PANEL_RADIUS = 12;       // styles.py:511 (port: 8 -> 12)
+// One radius language: 8 for controls, 12 for panels, pills only for
+// segmented mode switches and count badges.
 inline constexpr int CONTROL_HEIGHT_SM = 32;  // styles.py:514
 inline constexpr int CONTROL_HEIGHT_MD = 32;  // styles.py:515
 inline constexpr int CONTROL_HEIGHT_LG = 36;  // styles.py:516
@@ -93,9 +95,10 @@ inline constexpr int PODCAST_FEED_ICON = 36;    // podcastBrowser.py:1837 (show 
 inline constexpr int PODCAST_FEED_ROW_HEIGHT = 48;  // the port's two-line show row (§89)
 } // namespace design
 
-// ── palette: two restrained sets, dark and light ──────────────────────────
-// One dusty blue-grey accent per mode, no pure white, no pure black. The sheet
-// below reads the functions so the theme switch repaints everything at once.
+// -- palette: two restrained sets, dark and light ──────────────────────────
+// One dusty blue-grey accent per mode, no pure white, no pure black. Primary
+// actions stay quiet: muted fills in both modes, the accent only for focus,
+// hover and selection - never a glaring full-bleed button.
 enum class Theme { dark, light };
 inline Theme active_theme = Theme::dark;
 inline const char* canvas_dark = "#1C1D20";          inline const char* canvas_light = "#EDEEF0";
@@ -109,11 +112,11 @@ inline const char* text_primary_dark = "#F1F2F4";    inline const char* text_pri
 inline const char* text_secondary_dark = "#C3C8D0";  inline const char* text_secondary_light = "#4A5058";
 inline const char* text_tertiary_dark = "#A0A8B4";   inline const char* text_tertiary_light = "#6B7280";
 inline const char* text_disabled_dark = "#7D8794";   inline const char* text_disabled_light = "#9AA1AB";
-inline const char* accent_dark = "#73ADFF";          inline const char* accent_light = "#3E6FA8";
-inline const char* accent_soft_dark = "#9AC3FF";     inline const char* accent_soft_light = "#6E99C9";
-inline const char* success_dark = "#65D49A";         inline const char* success_light = "#3E8E5F";
-inline const char* danger_dark = "#FF8993";          inline const char* danger_light = "#B34A54";
-inline const char* warning_dark = "#EFBC69";         inline const char* warning_light = "#9A7422";
+inline const char* accent_dark = "#6E9BD8";          inline const char* accent_light = "#4A7196";
+inline const char* accent_soft_dark = "#8FB4E2";     inline const char* accent_soft_light = "#7FA0BC";
+inline const char* success_dark = "#5FAE85";         inline const char* success_light = "#4A7F62";
+inline const char* danger_dark = "#D97A84";          inline const char* danger_light = "#9E4F58";
+inline const char* warning_dark = "#D3A85E";         inline const char* warning_light = "#8A6E33";
 inline const char* canvas() { return active_theme == Theme::light ? canvas_light : canvas_dark; }           // background      → canvas.default
 inline const char* background_alt() { return active_theme == Theme::light ? background_alt_light : background_alt_dark; } // background_alt  → surface.inset
 inline const char* surface() { return active_theme == Theme::light ? surface_light : surface_dark; }         // surface         → surface.default
@@ -193,20 +196,20 @@ QWidget:disabled { color: {text_disabled}; }
 #headerConnection { color: {text_tertiary}; font-size: {font_xs}pt; font-weight: 600; padding: 5px 10px; }
 #podsyncLibrary { background: {background_alt}; border: none; border-right: 1px solid {border_subtle}; }
 #librarySectionLocal { color: {text_secondary}; font-size: 9pt; font-weight: 600; background: transparent; border: none; padding: 0 4px 2px 4px; }
-#podsyncLibrary QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; }
-#podsyncLibrary QPushButton:hover { background: {surface_hover}; }
-#podsyncLibrary QPushButton:pressed { background: {surface}; }
-#podsyncLibrary QPushButton:checked { background: {accent}; color: {canvas}; }
-#podsyncLibrary QPushButton:disabled { color: {text_disabled}; background: transparent; }
+#podsyncLibrary QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; }
+#podsyncLibrary QPushButton:hover { background: {surface_hover}; border-color: transparent; }
+#podsyncLibrary QPushButton:pressed { background: {surface}; border-color: transparent; }
+#podsyncLibrary QPushButton:checked { background: {surface_hover}; color: {text_primary}; border-color: {accent}; }
+#podsyncLibrary QPushButton:disabled { color: {text_disabled}; background: transparent; border-color: transparent; }
 #sidebar { background: {canvas}; border: none; border-left: 1px solid {border_subtle}; }
 /* device pane: transparent frame that turns accent while a drop is over it
    (window_layout.py:72-81 podsyncDropActive) */
 QScrollArea#podsyncDevicePane { background: {canvas}; border: 2px solid transparent; }
 QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {accent}; }
-#sidebar QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; font-weight: 400; }
-#sidebar QPushButton:hover { background: {surface_hover}; }
-#sidebar QPushButton:checked { background: {accent}; color: {canvas}; }
-#sidebar QPushButton:disabled { color: {text_disabled}; background: transparent; }
+#sidebar QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; font-weight: 400; }
+#sidebar QPushButton:hover { background: {surface_hover}; border-color: transparent; }
+#sidebar QPushButton:checked { background: {surface_hover}; color: {text_primary}; border-color: {accent}; }
+#sidebar QPushButton:disabled { color: {text_disabled}; background: transparent; border-color: transparent; }
 /* a drop over a category row marks that row (podcastDrag.py:31-36) */
 #sidebar QPushButton[podsyncDropActive="true"] { border: 2px solid {accent}; }
 #sidebar QLabel { background: transparent; border: none; }
@@ -216,7 +219,8 @@ QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {acc
 #libraryEmptyTitle, #podcastEmptyTitle { color: {text_primary}; font-size: {font_browser_title}pt; font-weight: 600; }
 #libraryEmptyHint, #podcastEmptyHint { color: {text_secondary}; }
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px 8px; color: {text_primary}; selection-background-color: {accent}; selection-color: {canvas}; }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 1px solid {accent}; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid {accent}; padding: 3px 7px; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background: {background_alt}; color: {text_disabled}; border-color: {border_subtle}; }
 QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_subtle}; selection-background-color: {accent}; selection-color: {canvas}; }
 /* The port's buttons stay native: the sheet only fixes their geometry (min-height,
    padding, size), the style paints the surface, hover, pressed and focus states.
@@ -224,44 +228,63 @@ QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_s
 /* Buttons keep the sheet's geometry (padding, size); the style paints the surface,
    hover and pressed states. The sync rows of pageSync shrink their action to 9 pt
    so their long labels fit; the two compact rows of the command group below the
-   device card shrink to 9 pt with a slimmer frame so their labels fit side by side. */
-QPushButton { padding: 6px 16px; font-size: 10pt; text-align: center; }
-#pageSync QPushButton { font-size: 9pt; }
-#sidebarDeviceActions QPushButton { font-size: 9pt; padding: 3px 4px; min-height: 24px; }
-/* ── Variante C „Akzent-Navigation" (fest eingebaut): Primär-Buttons tragen den
-   gedeckten Akzent, Hover/Pressed bleiben dezent, Disabled fällt zurück. */
-QPushButton[primary="true"] { background: {accent}; color: {canvas}; border: 1px solid {accent}; font-weight: 600; }
-QPushButton[primary="true"]:hover { background: {accent_light}; border-color: {accent_light}; }
-QPushButton[primary="true"]:pressed { background: {accent}; border-color: {accent}; }
+   device card shrink to 9 pt with a slimmer frame so their labels fit side by side.
+   Focus never paints a hard dotted rectangle: buttons keep NoFocus and show the
+   hover wash instead; inputs get a calm 2 px accent ring. */
+/* One focus language, no hard rectangles: no outline anywhere, keyboard focus
+   shows only the soft accent ring on inputs, mouse users see hover only. */
+* { outline: 0; }
+QWidget:focus { outline: 0; border: none; }
+QPushButton:focus, QToolButton:focus { outline: 0; border: none; }
+QPushButton { padding: 6px 16px; font-size: 10pt; text-align: center; min-height: 32px; min-width: 96px; border-radius: 8px; }
+QPushButton[compact="true"] { min-width: 0; min-height: 28px; padding: 4px 12px; border-radius: 14px; }
+QPushButton[compact="true"]:checked { background: {surface_hover}; border-color: {accent}; color: {text_primary}; }
+QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
+QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
+QPushButton:checked { background: {surface_hover}; }
+#pageSync QPushButton { font-size: 9pt; min-width: 88px; }
+#sidebarDeviceActions QPushButton { font-size: 9pt; padding: 3px 4px; min-height: 28px; min-width: 0; }
+/* Primary buttons stay calm: muted surface fill plus accent text/border, never a
+   glaring full-bleed face. Hover deepens the wash, pressed stays put. */
+QPushButton[primary="true"] { background: {surface_raised}; color: {text_primary}; border: 1px solid {accent}; font-weight: 600; }
+QPushButton[primary="true"]:hover { background: {surface_hover}; border-color: {accent_light}; color: {text_primary}; }
+QPushButton[primary="true"]:pressed { background: {surface}; border-color: {accent}; color: {text_primary}; }
+QPushButton[primary="true"]:checked { background: {surface_hover}; border-color: {accent_light}; }
 QPushButton[primary="true"]:disabled { background: {surface}; border-color: {border_subtle}; color: {text_disabled}; }
+QPushButton[danger="true"] { background: {surface}; color: {danger}; border: 1px solid {border_default}; font-weight: 600; }
+QPushButton[danger="true"]:hover { border-color: {danger}; color: {danger}; background: {surface_hover}; }
+QPushButton[danger="true"]:disabled { background: {surface}; border-color: {border_subtle}; color: {text_disabled}; }
 #sidebarSelectDevice { min-width: 0; }
 #sidebarEject { min-width: 0; }
 QDialogButtonBox QPushButton { min-width: 96px; }
 QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
-/* The feed poll under the subscription list is the pane's one action, so it carries the
-   accent instead of the sheet's neutral button (control.primary.fill, styles.py:517).
+/* The feed poll under the subscription list is the pane's one action, so it carries
+   the calm primary treatment (muted fill, accent border) instead of a glaring
+   face (control.primary.fill, styles.py:517).
    The pane's `#podsyncLibrary QPushButton` rule sets text-align: left; the selector here
    repeats that ID so the label really sits in the middle of the button. */
-#podsyncLibrary #podcastPageRefresh { background: {accent}; border: 1px solid {accent}; border-radius: 8px; color: {canvas}; padding: 6px 16px; min-width: 128px; font-weight: 600; text-align: center; }
-#podsyncLibrary #podcastPageRefresh:hover { background: {accent_light}; border-color: {accent_light}; }
-#podsyncLibrary #podcastPageRefresh:pressed { background: {accent}; border-color: {accent}; }
+#podsyncLibrary #podcastPageRefresh { background: {surface_raised}; border: 1px solid {accent}; border-radius: 8px; color: {text_primary}; padding: 6px 16px; min-width: 128px; font-weight: 600; text-align: center; }
+#podsyncLibrary #podcastPageRefresh:hover { background: {surface_hover}; border-color: {accent_light}; color: {text_primary}; }
+#podsyncLibrary #podcastPageRefresh:pressed { background: {surface}; border-color: {accent}; }
 #podsyncLibrary #podcastPageRefresh:disabled { background: {background_alt}; border-color: {border_subtle}; color: {text_disabled}; }
 /* A calm list instead of zebra stripes: no alternate rows, generous item padding,
-   hover as a light wash, selection in the accent (the reference table_css() paints
-   its selection with control.primary.fill too). */
-QTableView, QTreeView, QListView, QListWidget { background: {canvas}; border: none; color: {text_primary}; selection-background-color: {accent}; selection-color: {canvas}; }
+   hover as a light wash, selection as a wash plus accent border - never a hard
+   full-bleed face (the reference table_css() paints its selection with
+   control.primary.fill too). */
+QTableView, QTreeView, QListView, QListWidget { background: {canvas}; border: none; color: {text_primary}; selection-background-color: {surface_hover}; selection-color: {text_primary}; }
 QTableView::item, QListView::item, QListWidget::item, QTreeView::item { padding: 6px 12px; border: none; }
 QTableView::item:hover, QListView::item:hover, QListWidget::item:hover, QTreeView::item:hover { background: {surface_hover}; }
-QTableView::item:selected, QListView::item:selected, QListWidget::item:selected, QTreeView::item:selected { background: {accent}; color: {canvas}; }
+QTableView::item:selected, QListView::item:selected, QListWidget::item:selected, QTreeView::item:selected { background: {surface_hover}; color: {text_primary}; border: 1px solid {accent}; }
+QTableView::item:selected:!active, QListView::item:selected:!active, QListWidget::item:selected:!active, QTreeView::item:selected:!active { background: {surface}; color: {text_primary}; }
 QHeaderView::section { background: {canvas}; color: {text_secondary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 8px 12px; font-size: {font_sm}pt; font-weight: 600; }
 QTableCornerButton::section { background: {background_alt}; border: none; }
 QMenuBar { background: transparent; color: {text_secondary}; }
 QMenuBar::item { background: transparent; padding: 8px 12px; border-radius: {control_radius}px; }
 QMenuBar::item:selected { background: {surface_hover}; color: {text_primary}; }
 QMenuBar::item:disabled { color: {text_disabled}; }
-QMenu { background: {surface}; border: 1px solid {border_subtle}; padding: 4px; }
-QMenu::item { padding: 5px 24px 5px 12px; border-radius: 4px; }
-QMenu::item:selected { background: {accent}; color: {canvas}; }
+QMenu { background: {surface}; border: 1px solid {border_subtle}; border-radius: 8px; padding: 4px; }
+QMenu::item { padding: 6px 24px 6px 12px; border-radius: 8px; }
+QMenu::item:selected { background: {surface_hover}; color: {text_primary}; }
 QMenu::item:disabled { color: {text_disabled}; }
 QMenu::item:disabled:selected { background: transparent; color: {text_disabled}; }
 QMenu::separator { height: 1px; background: {border_subtle}; margin: 4px 8px; }
