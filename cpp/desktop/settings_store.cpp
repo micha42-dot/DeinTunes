@@ -40,31 +40,33 @@ QString default_settings_directory() {
     return QDir(base).filePath(QStringLiteral("iOpenPod"));
 }
 
-void SettingsStore::load() {
-    document_ = QJsonObject{};
-    load_error_.clear();
-    loaded_ = false;
+void SettingsStore::resolve_paths() {
     const auto standard = default_settings_directory();
     directory_ = standard;
     path_ = QDir(directory_).filePath(QLatin1String(kFileName));
     // settings_paths.py:73-95: a redirect at the default location names the real
     // directory, but only when it exists.
-    {
-        QFile redirect(path_);
-        if (redirect.exists() && redirect.open(QIODevice::ReadOnly)) {
-            const auto data = redirect.readAll();
-            redirect.close();
-            QJsonParseError parse{};
-            const auto parsed = QJsonDocument::fromJson(data, &parse);
-            if (parse.error == QJsonParseError::NoError && parsed.isObject()) {
-                const auto custom = parsed.object().value(QLatin1String("settings_dir")).toString();
-                if (!custom.isEmpty() && custom != standard && QDir(custom).exists()) {
-                    directory_ = custom;
-                    path_ = QDir(directory_).filePath(QLatin1String(kFileName));
-                }
+    QFile redirect(path_);
+    if (redirect.exists() && redirect.open(QIODevice::ReadOnly)) {
+        const auto data = redirect.readAll();
+        redirect.close();
+        QJsonParseError parse{};
+        const auto parsed = QJsonDocument::fromJson(data, &parse);
+        if (parse.error == QJsonParseError::NoError && parsed.isObject()) {
+            const auto custom = parsed.object().value(QLatin1String("settings_dir")).toString();
+            if (!custom.isEmpty() && custom != standard && QDir(custom).exists()) {
+                directory_ = custom;
+                path_ = QDir(directory_).filePath(QLatin1String(kFileName));
             }
         }
     }
+}
+
+void SettingsStore::load() {
+    document_ = QJsonObject{};
+    load_error_.clear();
+    loaded_ = false;
+    resolve_paths();
     QFile file(path_);
     loaded_ = true; // a missing file is the default state, not an error
     if (!file.exists()) return;
@@ -90,7 +92,18 @@ void SettingsStore::load() {
 
 bool SettingsStore::save(QString& error) {
     error.clear();
-    if (directory_.isEmpty()) load();
+    // A caller may set a value before the first load (the window saves the chosen
+    // music folder from a store that has not read the file yet). Loading the
+    // document here used to reset it and the new entry never reached the file.
+    // The pending values are merged over the loaded ones instead, so neither the
+    // change nor the unknown keys of an existing file are lost.
+    if (directory_.isEmpty()) resolve_paths();
+    if (!loaded_) {
+        const auto pending = document_;
+        load();
+        for (auto it = pending.begin(); it != pending.end(); ++it)
+            document_.insert(it.key(), it.value());
+    }
     if (!QDir().mkpath(directory_)) {
         error = QStringLiteral("cannot create ") + directory_;
         return false;

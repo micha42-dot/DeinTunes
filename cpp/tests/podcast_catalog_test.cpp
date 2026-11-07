@@ -215,6 +215,32 @@ void checks(const fs::path& base) {
     require(stored[0].episodes[0].status == std::string(podcast_status_downloaded),
             "The stored status does not match");
 
+    // ── listening mark and download removal (podcastTree.py:212-215) ──────────────
+    catalog.set_listened(0, 0, true);
+    const auto marked = wait_for(catalog);
+    require(marked && marked->task == PodcastTask::done, "Marking an episode did not finish");
+    feeds = catalog.feeds();
+    require(feeds[0].episodes[0].listened_override == true,
+            "The listening override was not stored");
+    require(load_subscriptions(root)[0].episodes[0].listened_override == true,
+            "The listening override did not reach the file");
+    const auto downloaded_file = fs::path(feeds[0].episodes[0].downloaded_path);
+    catalog.remove_download(0, 0);
+    const auto removed_download = wait_for(catalog);
+    require(removed_download && removed_download->task == PodcastTask::done,
+            "Removing the download did not finish");
+    feeds = catalog.feeds();
+    require(feeds[0].episodes[0].downloaded_path.empty(), "The download path stayed");
+    require(!fs::exists(downloaded_file), "The downloaded file was not removed");
+    require(feeds[0].episodes[0].status == std::string(podcast_status_not_downloaded),
+            "The episode kept its downloaded status");
+    // The sections below expect the downloaded file again.
+    catalog.download(0, 0, directory);
+    const auto re_downloaded = wait_for(catalog);
+    require(re_downloaded && re_downloaded->task == PodcastTask::done,
+            "Downloading the episode again did not finish");
+    require(fs::exists(downloaded_file), "The episode was not downloaded again");
+
     // ── reconciliation with the device ───────────────────────────────────
     // The device reports the downloaded episode as a podcast track, so the
     // catalogue has to adopt the link and the playback state.

@@ -21,7 +21,9 @@ namespace deintunes::desktop::qt {
 
 // podsyncHeader.py:201-202: "Podcastreihen" keeps the subscriptions as parents,
 // "Neueste Podcasts" is one list across every subscription, newest first.
-enum class PodcastPresentation { shows, latest };
+// "Ungespielt" is the flat list of the episodes the catalogue does not consider
+// heard - the view behind "Nur ungespielte Folgen".
+enum class PodcastPresentation { shows, latest, unplayed };
 
 class PodcastTreeModel final : public QAbstractItemModel {
 public:
@@ -39,6 +41,12 @@ public:
     // The show notes of an episode row; the delegate paints them as the second line
     // (podcastShowDelegate.py:12 DESCRIPTION_ROLE).
     static constexpr int DescriptionRole = Qt::UserRole + 32;
+    // Card data of a flat row ("Ungespielt"/"Neueste Podcasts"): the show's name above
+    // the episode, its publication date and its length. The tree itself leaves them
+    // empty, because there the show is the parent row.
+    static constexpr int ShowTitleRole = Qt::UserRole + 33;
+    static constexpr int DateTextRole = Qt::UserRole + 34;
+    static constexpr int DurationTextRole = Qt::UserRole + 35;
 
     explicit PodcastTreeModel(QObject* parent = nullptr);
 

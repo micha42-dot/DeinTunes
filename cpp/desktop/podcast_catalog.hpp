@@ -59,6 +59,9 @@ public:
 
     // Fetches the URL and stores it, or refreshes the entry with that URL.
     void subscribe(const std::string& url);
+    // The same with the artwork URL a search hit reported: it is used when the feed
+    // itself carries no picture (podcastSearchDialog.py:53 subscribes with both URLs).
+    void subscribe(const std::string& url, const std::string& artwork_url);
     void refresh(int index);
     // Refreshes every stored feed. The template loops over the subscriptions inside one
     // worker and writes the document once afterwards (podcastBrowser.py:2612-2623
@@ -74,6 +77,17 @@ public:
     void remove(int index);
     // Downloads one episode of a feed into `directory` and stores the new state.
     void download(int feed_index, int episode_index, const std::filesystem::path& directory);
+    // "Als gehört/ungehört markieren" (podcastTree.py:214-215): writes the episode's
+    // listening override and stores it. The override stays in charge of the shown state
+    // (podcast_sync.cpp keeps a set override over the device signal).
+    void set_listened(int feed_index, int episode_index, bool listened);
+    // "Zu Favoriten hinzufügen" (show) and "Gefällt mir nicht" (episode): the two marks
+    // of the podcast context menu, stored like the listening override.
+    void set_favorite(int feed_index, bool favorite);
+    void set_disliked(int feed_index, int episode_index, bool disliked);
+    // "Download entfernen…" (podcastTree.py:212): deletes the local file and clears the
+    // episode's local state. A track already on the iPod keeps its device entry.
+    void remove_download(int feed_index, int episode_index);
 
     // Applies the per-feed storage rules (slot count, fill mode, clearing) and
     // saves them on the device. Unknown values are ignored, unknown indexes are

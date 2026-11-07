@@ -23,6 +23,7 @@
 #include "podcast_plan.hpp"
 #include "podcast_row_delegate.hpp"
 #include "podcast_artwork.hpp"
+#include "podcast_search.hpp"
 #include "podcast_store.hpp"
 #include "podcast_sync.hpp"
 #include "storage_report.hpp"
@@ -468,6 +469,11 @@ QModelIndex SourceModel::indexForFilter(const LibraryFilter& filter) const {
     return root;
 }
 Window::Window(bool english) : english_(english) {
+    // settings.json must be read before anything asks the store for a value: the
+    // media folders, the sync policy directory, the column widths and the badge
+    // all come from it. Without this load a change made before the first load
+    // (the chosen music folder) never reached the file.
+    settings_store_.load();
     setObjectName("deintunesWindow"); resize(1120, 720); setMinimumSize(720, 420);
     // ── menus (native/src/iopenpod/gui/widgets/podsyncHeader.py:36-133) ─────
     // Order, nesting and titles follow the reference; the labels themselves are
@@ -516,6 +522,12 @@ Window::Window(bool english) : english_(english) {
     connect(podcast_refresh_, &QAction::triggered, this, &Window::refreshAllPodcasts);
     podcast_download_ = podcasts->addAction(QString{}); podcast_download_->setObjectName("podcastDownloadAction");
     connect(podcast_download_, &QAction::triggered, this, &Window::downloadPodcast);
+    // podsyncHeader.py:196-197: the downloads list and its folder follow "Ausgewählte
+    // Folgen laden".
+    podcast_downloads_ = podcasts->addAction(QString{}); podcast_downloads_->setObjectName("podcastDownloadsAction");
+    connect(podcast_downloads_, &QAction::triggered, this, &Window::showPodcastDownloads);
+    podcast_folder_ = podcasts->addAction(QString{}); podcast_folder_->setObjectName("podcastFolderAction");
+    connect(podcast_folder_, &QAction::triggered, this, &Window::openPodcastDownloadFolder);
     podcast_send_ = podcasts->addAction(QString{}); podcast_send_->setObjectName("podcastSendAction");
     connect(podcast_send_, &QAction::triggered, this, &Window::sendPodcastToDevice);
     podcast_remove_ = podcasts->addAction(QString{}); podcast_remove_->setObjectName("podcastRemoveAction");
@@ -1057,16 +1069,21 @@ Window::Window(bool english) : english_(english) {
     group_layout->setContentsMargins(0, 0, 6, 0); group_layout->setSpacing(4);
     library_groups_ = new QListWidget; library_groups_->setObjectName(QStringLiteral("libraryGroups"));
     group_layout->addWidget(library_groups_, 1);
-    // localPlaylists.py:183-191: the reference's playlist widget carries a heading with
-    // its own "new" button above the list. The port's playlists are created through
-    // Datei > Neu, so only the heading row stays - without it a created playlist had no
-    // place to appear and looked like the command was missing.
+    // localPlaylists.py:183-191: the reference's list carries its own "new" button in the
+    // heading; the port keeps the Datei > Neu entries and adds the same shortcut here.
+    auto* playlist_header_row = new QHBoxLayout;
     library_playlists_header_ = new QLabel; library_playlists_header_->setObjectName(QStringLiteral("libraryPlaylistsHeader"));
     library_playlists_header_->setTextFormat(Qt::PlainText);
-    group_layout->addWidget(library_playlists_header_);
+    playlist_header_row->addWidget(library_playlists_header_, 1);
+    auto* playlist_new = new QPushButton; playlist_new->setObjectName(QStringLiteral("libraryPlaylistsNew"));
+    connect(playlist_new, &QPushButton::clicked, this, &Window::createPlaylist);
+    playlist_header_row->addWidget(playlist_new);
+    group_layout->addLayout(playlist_header_row);
     library_playlists_ = new QListWidget; library_playlists_->setObjectName(QStringLiteral("libraryPlaylists"));
     group_layout->addWidget(library_playlists_, 1);
     library_playlists_header_->hide();
+    playlist_new->hide();
+    library_playlists_new_ = playlist_new;
     library_playlists_->hide();
     group_pane->hide();
     library_split->addWidget(group_pane);
@@ -1198,25 +1215,10 @@ Window::Window(bool english) : english_(english) {
                                       : podcastRowsOfFeed(place.feed);
                 QMenu menu(this);
                 if (podcasts_ && podcast_local_) {
-                    const auto* feed = podcast_feeds_->feed(place.feed);
-                    const bool downloadable =
-                        feed && std::any_of(rows.begin(), rows.end(), [feed](const PodcastRow& row) {
-                            return row.episode >= 0 &&
-                                   row.episode < static_cast<int>(feed->episodes.size()) &&
-                                   podcast_episode_can_download(
-                                       feed->episodes[static_cast<std::size_t>(row.episode)]);
-                        });
-                    auto* download = menu.addAction(text("Folgen laden", "Load episodes"));
-                    download->setEnabled(downloadable);
-                    connect(download, &QAction::triggered, this,
-                            [this, rows] { downloadPodcastRows(rows); });
-                    auto* send = menu.addAction(text("Auf den iPod", "To the iPod"));
-                    send->setEnabled(deviceRootOf(device_snapshot_).has_value());
-                    connect(send, &QAction::triggered, this,
-                            [this, rows] { transferPodcastRows(rows); });
+                    addPodcastEpisodeActions(&menu, rows);
                     menu.addSeparator();
-                    // :216-217: a show row ends the subscription, an episode row would end
-                    // its download - the port keeps the subscription command for shows.
+                    // :216-217: a show row ends the subscription, an episode row ends its
+                    // download (that entry belongs to the shared actions above).
                     if (place.episode < 0) menu.addAction(podcast_remove_);
                 } else if (podcasts_ && podcasts_->opened()) {
                     menu.addAction(podcast_remove_);
@@ -1562,19 +1564,7 @@ Window::Window(bool english) : english_(english) {
                 const auto rows = std::vector<PodcastRow>{{feed_row, episode_row}};
                 QMenu menu(this);
                 if (podcasts_ && podcast_local_) {
-                    const auto* feed = podcast_feeds_->feed(feed_row);
-                    const bool downloadable =
-                        feed && episode_row < static_cast<int>(feed->episodes.size()) &&
-                        podcast_episode_can_download(
-                            feed->episodes[static_cast<std::size_t>(episode_row)]);
-                    auto* download = menu.addAction(text("Folgen laden", "Load episodes"));
-                    download->setEnabled(downloadable);
-                    connect(download, &QAction::triggered, this,
-                            [this, rows] { downloadPodcastRows(rows); });
-                    auto* send = menu.addAction(text("Auf den iPod", "To the iPod"));
-                    send->setEnabled(deviceRootOf(device_snapshot_).has_value());
-                    connect(send, &QAction::triggered, this,
-                            [this, rows] { transferPodcastRows(rows); });
+                    addPodcastEpisodeActions(&menu, rows);
                     menu.addSeparator();
                 }
                 if (podcasts_ && podcasts_->opened()) menu.addAction(podcast_remove_);
@@ -1709,6 +1699,16 @@ Window::Window(bool english) : english_(english) {
     applyColumnLayout();
     // The stored counter mode of the podcast rows (settings.json).
     applyPodcastBadge(settings_store_.podcastBadge());
+    // infrastructure/local_index.py:69-74 restores the last snapshot of the
+    // configured folders at start-up. The port wrote the index at import and then
+    // started empty, so a chosen music folder looked "not saved": the library only
+    // returned after another manual import.
+    if (!settings_store_.mediaFolders().isEmpty()) {
+        const auto index = localLibraryDirectory() / "media-index.sqlite3";
+        std::error_code error;
+        if (std::filesystem::is_regular_file(index, error) && !error)
+            openHostIndex(QString::fromStdString(index.generic_string()));
+    }
 }
 QString Window::text(const char* german, const char* english) const { return QString::fromUtf8(english_ ? english : german); }
 void Window::setEnglish(bool english) {
@@ -1784,6 +1784,8 @@ void Window::retranslate() {
     podcast_subscribe_button_->setText(text("Abo hinzufügen…", "Add…"));
     podcast_refresh_button_->setText(text("Aktualisieren", "Refresh"));
     podcast_download_button_->setText(text("Herunterladen…", "Download…"));
+    podcast_downloads_->setText(text("Downloads…", "Downloads…"));       // podsyncHeader.py:196
+    podcast_folder_->setText(text("Download-Ordner", "Download folder")); // :197
     podcast_send_button_->setText(text("Auf den iPod…", "To the iPod…"));
     podcast_remove_button_->setText(text("Entfernen", "Remove"));
     podcast_settings_button_->setText(text("Einstellungen…", "Settings…"));
@@ -2187,6 +2189,7 @@ void Window::updateLibraryNavigation() {
                         library_groups_->count() > 0;
     const bool playlists = library_playlists_ && library_playlists_->count() > 0;
     if (library_playlists_header_) library_playlists_header_->setVisible(playlists);
+    if (library_playlists_new_) library_playlists_new_->setVisible(playlists);
     if (library_playlists_) library_playlists_->setVisible(playlists);
     if (library_groups_) library_groups_->setVisible(groups);
     pane->setVisible(groups || playlists);
@@ -2234,8 +2237,14 @@ void Window::refreshLocalPlaylists() {
             }
         }
     }
-    if (library_playlists_header_)
-        library_playlists_header_->setText(text("Wiedergabelisten", "Playlists"));
+    if (library_playlists_header_) {
+        // The navigation column is 200 px wide; the reference's own list widget is wider.
+        // The short heading keeps the "Neu…" button beside it, the full word stays in the
+        // tooltip.
+        library_playlists_header_->setText(text("Listen", "Lists"));
+        library_playlists_header_->setToolTip(text("Wiedergabelisten", "Playlists"));
+    }
+    if (library_playlists_new_) library_playlists_new_->setText(text("Neu…", "New…"));
     updateLibraryNavigation();
 }
 
@@ -2596,6 +2605,18 @@ void Window::openDeviceCategory(int category) {
     const auto root = sources_->index(0, 0);
     if (!root.isValid()) return;
     tree_->expand(root);
+    // The "Playlists" row is a node, not a media category: it carries the device's
+    // playlists as children (SourceModel ids 8 and 9+). Selecting the node itself
+    // filtered nothing and showed the whole library, so the row now expands it and opens
+    // its first playlist - the device browser's playlist list (library_navigation.py:46).
+    if (category == kSidebarPlaylistCategory) {
+        const auto node = sources_->index(kSidebarPlaylistCategory, 0, root);
+        if (!node.isValid()) return;
+        tree_->expand(node);
+        const auto first = sources_->index(0, 0, node);
+        tree_->setCurrentIndex(first.isValid() ? first : node);
+        return;
+    }
     // This row switch is the source change: activateSource() reads the device
     // library with the category filter and publishes it.
     tree_->setCurrentIndex(sources_->index(category, 0, root));
@@ -4161,6 +4182,9 @@ void Window::updatePodcastActions() {
     podcast_apply_button_->setEnabled(can_apply);
     podcast_download_->setEnabled(opened && has_feed && has_episode && !active);
     podcast_download_button_->setEnabled(opened && has_feed && has_episode && !active);
+    // The downloads list and its folder only need an open catalogue (podsyncHeader.py:196-197).
+    if (podcast_downloads_) podcast_downloads_->setEnabled(opened && !active);
+    if (podcast_folder_) podcast_folder_->setEnabled(opened && !active);
     podcast_send_->setEnabled(opened && has_feed && has_episode && !active &&
                               !transfer_->progress().active());
     podcast_send_button_->setEnabled(opened && has_feed && has_episode && !active &&
@@ -4249,6 +4273,8 @@ void Window::pollPodcasts() {
         podcast_progress_->setRange(0, 0);
         const bool refresh_run = podcast_refresh_running_;
         podcast_refresh_running_ = false;
+        const bool change_run = podcast_change_running_;
+        podcast_change_running_ = false;
         QString message;
         if (finished->task == PodcastTask::failed && finished->error == "Abgebrochen") {
             message = text("Abgebrochen.", "Cancelled.");
@@ -4275,6 +4301,10 @@ void Window::pollPodcasts() {
             if (refreshed == 0)
                 message = text("Podcasts konnten nicht aktualisiert werden",
                                "Podcasts could not refresh");
+        } else if (change_run) {
+            // "Download entfernt." / "Als gehört markiert." come from the chain's step;
+            // the catalogue reports no title for those tasks.
+            message = podcast_change_message_;
         } else {
             message = text("Fertig: ", "Finished: ") + QString::fromStdString(finished->message);
         }
@@ -4298,6 +4328,13 @@ void Window::pollPodcasts() {
         if (podcast_download_running_) {
             if (finished->task == PodcastTask::failed) podcast_download_queue_.clear();
             startNextPodcastDownload();
+            return;
+        }
+        // "Als gehört/ungehört" and "Download entfernen…" for a whole show run through the
+        // same chain (one catalogue task at a time).
+        if (change_run) {
+            if (finished->task == PodcastTask::failed) podcast_change_queue_.clear();
+            startNextPodcastChange();
             return;
         }
         // One list rebuild for the run: the template calls _refresh_feed_list() after
@@ -4356,13 +4393,171 @@ std::optional<std::filesystem::path> Window::podcastDirectory() {
 }
 
 void Window::subscribePodcast() {
+    // podsyncHeader.py:187 "Podcast abonnieren…" opens the reference's search dialog
+    // (podcastBrowser.py:2539-2546, podcastSearchDialog.py): a search by name over the
+    // iTunes Search API. The address row keeps the direct route for feeds the search
+    // does not know.
     if (!podcasts_ || !podcasts_->opened() || podcasts_->progress().active()) return;
-    bool accepted = false;
-    const auto url = QInputDialog::getText(this, text("Podcast abonnieren", "Subscribe to a podcast"),
-                                           text("Adresse des RSS-/Atom-Feeds:", "Address of the RSS/Atom feed:"),
-                                           QLineEdit::Normal, QString{}, &accepted).trimmed();
-    if (!accepted || url.isEmpty()) return;
-    podcasts_->subscribe(url.toUtf8().toStdString());
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("podcastSearchDialog"));
+    dialog.setWindowTitle(text("Podcast abonnieren", "Subscribe to a podcast"));
+    dialog.resize(820, 480);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* search_row = new QHBoxLayout;
+    auto* input = new QLineEdit;
+    input->setObjectName(QStringLiteral("podcastSearchInput"));
+    input->setClearButtonEnabled(true);
+    input->setPlaceholderText(text("Podcasts nach Namen suchen…", "Search podcasts by name…"));
+    search_row->addWidget(input, 1);
+    auto* search_button = new QPushButton(text("Suchen", "Search"));
+    search_button->setObjectName(QStringLiteral("podcastSearchGo"));
+    search_row->addWidget(search_button);
+    layout->addLayout(search_row);
+    auto* table = new QTableWidget(0, 3);
+    table->setObjectName(QStringLiteral("podcastSearchTable"));
+    table->setHorizontalHeaderLabels({text("Podcast", "Podcast"), text("Anbieter", "Provider"),
+                                      text("Adresse", "Address")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
+    table->setColumnWidth(1, 180);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    layout->addWidget(table, 1);
+    auto* status = new QLabel;
+    status->setObjectName(QStringLiteral("podcastSearchStatus"));
+    status->setWordWrap(true);
+    status->setTextFormat(Qt::PlainText);
+    layout->addWidget(status);
+    // The direct address row (the port's old subscribe prompt) stays available.
+    auto* url_row = new QHBoxLayout;
+    auto* url_input = new QLineEdit;
+    url_input->setObjectName(QStringLiteral("podcastSearchUrl"));
+    url_input->setPlaceholderText(text("Adresse des RSS-/Atom-Feeds:",
+                                       "Address of the RSS/Atom feed:"));
+    url_row->addWidget(url_input, 1);
+    auto* url_button = new QPushButton(text("Abo von Adresse", "Subscribe to address"));
+    url_button->setObjectName(QStringLiteral("podcastSearchUrlGo"));
+    url_row->addWidget(url_button);
+    layout->addLayout(url_row);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* subscribe = buttons->addButton(text("Abonnieren", "Subscribe"),
+                                        QDialogButtonBox::ActionRole);
+    subscribe->setObjectName(QStringLiteral("podcastSearchSubscribe"));
+    subscribe->setEnabled(false);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, [&dialog] { dialog.reject(); });
+
+    // The search runs in a worker; the dialog's event loop keeps the UI alive
+    // (podcastSearchDialog.py:3-5 "Search runs in a background worker thread").
+    struct SearchState {
+        std::mutex mutex;
+        std::atomic<bool> done{false};
+        std::vector<PodcastSearchHit> hits;
+        std::string error;
+    };
+    auto state = std::make_shared<SearchState>();
+    auto* poll = new QTimer(&dialog);
+    poll->setInterval(100);
+    connect(poll, &QTimer::timeout, &dialog,
+            [this, table, status, state, subscribe, poll, search_button] {
+                if (!state->done.load()) return;
+                poll->stop();
+                std::vector<PodcastSearchHit> hits;
+                std::string error;
+                {
+                    std::lock_guard lock(state->mutex);
+                    hits = state->hits;
+                    error = state->error;
+                }
+                table->setRowCount(0);
+                for (const auto& hit : hits) {
+                    const auto row = table->rowCount();
+                    table->insertRow(row);
+                    auto* title = new QTableWidgetItem(hit.title.isEmpty() ? hit.feed_url
+                                                                           : hit.title);
+                    // The row keeps what subscribing needs (podcastSearchDialog.py:53
+                    // emits feed URL and artwork URL).
+                    title->setData(Qt::UserRole, hit.feed_url);
+                    title->setData(Qt::UserRole + 1, hit.artwork_url);
+                    title->setToolTip(hit.feed_url);
+                    table->setItem(row, 0, title);
+                    table->setItem(row, 1, new QTableWidgetItem(hit.author));
+                    table->setItem(row, 2, new QTableWidgetItem(hit.feed_url));
+                }
+                if (table->rowCount() > 0) {
+                    table->selectRow(0);
+                    status->setText(
+                        text("%1 Treffer. Zeile wählen und „Abonnieren“ drücken.",
+                             "%1 result(s). Pick a row and press \"Subscribe\".")
+                            .arg(table->rowCount()));
+                } else if (!error.empty()) {
+                    status->setText(text("Suche fehlgeschlagen: ", "Search failed: ") +
+                                    QString::fromStdString(error));
+                } else {
+                    status->setText(text("Keine Treffer.", "No results."));
+                }
+                subscribe->setEnabled(table->rowCount() > 0);
+                search_button->setEnabled(true);
+            });
+    connect(search_button, &QPushButton::clicked, &dialog,
+            [this, input, table, status, state, poll, search_button] {
+                const auto term = input->text().trimmed();
+                if (term.isEmpty()) return;
+                search_button->setEnabled(false);
+                table->setRowCount(0);
+                status->setText(text("Suche läuft…", "Searching…"));
+                {
+                    std::lock_guard lock(state->mutex);
+                    state->hits.clear();
+                    state->error.clear();
+                    state->done = false;
+                }
+                // The request blocks its thread, so it waits outside the UI thread
+                // (podcastSearchDialog.py:3-5).
+                std::thread([state, term] {
+                    std::vector<PodcastSearchHit> hits;
+                    std::string error;
+                    try {
+                        hits = search_podcasts(term);
+                    } catch (const std::exception& failure) {
+                        error = failure.what();
+                    }
+                    std::lock_guard lock(state->mutex);
+                    state->hits = std::move(hits);
+                    state->error = std::move(error);
+                    state->done = true;
+                }).detach();
+                poll->start();
+            });
+    QString chosen_feed, chosen_artwork;
+    connect(subscribe, &QPushButton::clicked, &dialog,
+            [&dialog, table, &chosen_feed, &chosen_artwork] {
+                const auto row = table->currentRow();
+                if (row < 0 || !table->item(row, 0)) return;
+                chosen_feed = table->item(row, 0)->data(Qt::UserRole).toString();
+                chosen_artwork = table->item(row, 0)->data(Qt::UserRole + 1).toString();
+                dialog.accept();
+            });
+    connect(url_button, &QPushButton::clicked, &dialog,
+            [&dialog, url_input, &chosen_feed] {
+                const auto url = url_input->text().trimmed();
+                if (url.isEmpty()) return;
+                chosen_feed = url;
+                dialog.accept();
+            });
+    input->setFocus();
+    dialog.exec();
+    if (chosen_feed.isEmpty()) return;
+    subscribePodcastFromSearch(chosen_feed, chosen_artwork);
+}
+
+void Window::subscribePodcastFromSearch(const QString& feed_url, const QString& artwork_url) {
+    if (!podcasts_ || !podcasts_->opened() || podcasts_->progress().active()) return;
+    if (feed_url.trimmed().isEmpty()) return;
+    podcasts_->subscribe(feed_url.trimmed().toUtf8().toStdString(),
+                         artwork_url.toUtf8().toStdString());
     setPodcastStatus(text("Feed wird geladen…", "Loading the feed…"));
     podcast_progress_->setRange(0, 0);
     podcast_progress_->show();
@@ -7069,6 +7264,253 @@ void Window::startNextPodcastDownload() {
     podcast_progress_->show();
     podcast_poll_.start();
 }
+
+namespace {
+// A row counts as downloaded when the catalogue holds a readable file for it - the same
+// test the transfer uses (podcastTree.py:212 `_has_download`).
+bool podcast_episode_has_download(const PodcastEpisode& episode) {
+    if (episode.downloaded_path.empty()) return false;
+    std::error_code ignored;
+    return std::filesystem::is_regular_file(std::filesystem::path(episode.downloaded_path),
+                                            ignored);
+}
+} // namespace
+
+void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>& rows) {
+    // podcastTree.py:207-215 / localPodcastBrowser.py:313-320: "Wiedergeben" (one row),
+    // "Folgen laden" (`_can_download`), "Auf den iPod" (an open iPod only), "Download
+    // entfernen…" (`_has_download`) and the two listening marks (always available).
+    bool downloadable = false;
+    bool has_download = false;
+    bool single_download = false;
+    for (const auto& row : rows) {
+        const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
+        if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
+            continue;
+        const auto& episode = feed->episodes[static_cast<std::size_t>(row.episode)];
+        if (podcast_episode_can_download(episode)) downloadable = true;
+        if (podcast_episode_has_download(episode)) {
+            has_download = true;
+            if (rows.size() == 1) single_download = true;
+        }
+    }
+    if (rows.size() == 1 && rows.front().episode >= 0) {
+        auto* play = menu->addAction(text("Wiedergeben", "Play"));
+        play->setEnabled(single_download);
+        const auto row = rows.front();
+        connect(play, &QAction::triggered, this, [this, row] { playPodcastEpisode(row); });
+    }
+    auto* download = menu->addAction(text("Folgen laden", "Load episodes"));
+    download->setEnabled(downloadable);
+    connect(download, &QAction::triggered, this, [this, rows] { downloadPodcastRows(rows); });
+    auto* send = menu->addAction(text("Auf den iPod", "To the iPod"));
+    send->setEnabled(deviceRootOf(device_snapshot_).has_value());
+    connect(send, &QAction::triggered, this, [this, rows] { transferPodcastRows(rows); });
+    auto* remove_download = menu->addAction(text("Download entfernen…", "Remove download…"));
+    remove_download->setEnabled(has_download);
+    connect(remove_download, &QAction::triggered, this,
+            [this, rows] { queuePodcastChanges(rows, 0); });
+    menu->addSeparator();
+    auto* listened = menu->addAction(text("Als gehört markieren", "Mark as played"));
+    connect(listened, &QAction::triggered, this,
+            [this, rows] { queuePodcastChanges(rows, 1); });
+    auto* unlistened = menu->addAction(text("Als ungehört markieren", "Mark as unplayed"));
+    connect(unlistened, &QAction::triggered, this,
+            [this, rows] { queuePodcastChanges(rows, 2); });
+}
+void Window::playPodcastEpisode(const PodcastRow& row) {
+    const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
+    if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
+        return;
+    const auto& episode = feed->episodes[static_cast<std::size_t>(row.episode)];
+    if (!podcast_episode_has_download(episode)) {
+        statusBar()->showMessage(text("Die Folge ist noch nicht heruntergeladen.",
+                                      "The episode is not downloaded yet."), 5000);
+        return;
+    }
+    if (!LocalPlayer::supported()) {
+        statusBar()->showMessage(text("Wiedergabe wird auf dieser Plattform nicht unterstützt.",
+                                      "Playback is not supported on this platform."), 5000);
+        return;
+    }
+    const auto file = std::filesystem::path(episode.downloaded_path);
+    const auto title = QString::fromStdString(episode.title.empty() ? episode.guid : episode.title);
+    if (!player_) player_ = std::make_unique<LocalPlayer>();
+    try {
+        if (!playback_store_) playback_store_ = std::make_unique<PlaybackStore>();
+        if (!playback_journal_)
+            playback_journal_ = std::make_unique<PlaybackJournal>(*playback_store_);
+    } catch (const std::exception& error) {
+        QMessageBox::warning(this, text("Wiedergabe", "Playback"), string(error.what()));
+        return;
+    }
+    if (player_->active() && playback_journal_) playback_journal_->stop();
+    playback_paused_ = false;
+    // The episode is no library row: the queue stays empty, so "next" ends the playback.
+    playback_queue_.clear();
+    playback_index_ = -1;
+    const auto position = playback_journal_->start(file, true);
+    if (!player_->start(file, position)) {
+        playback_journal_->stop();
+        QMessageBox::warning(this, text("Wiedergabe", "Playback"),
+                             text("Die Datei konnte nicht geöffnet werden.",
+                                  "The file could not be opened."));
+        return;
+    }
+    playback_poll_.start();
+    updatePlaybackActions();
+    statusBar()->showMessage(text("Wiedergabe: ", "Playing: ") + title, 5000);
+    setPodcastStatus(text("Wiedergabe: ", "Playing: ") + title);
+}
+
+void Window::queuePodcastChanges(const std::vector<PodcastRow>& rows, int action) {
+    if (!podcasts_ || !podcasts_->opened() || podcasts_->progress().active()) return;
+    for (const auto& row : rows) {
+        const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
+        if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
+            continue;
+        if (action == 0 &&
+            !podcast_episode_has_download(feed->episodes[static_cast<std::size_t>(row.episode)]))
+            continue;
+        podcast_change_queue_.push_back(PodcastChange{row.feed, row.episode, action});
+    }
+    if (podcast_change_queue_.empty()) return;
+    podcast_change_done_ = 0;
+    startNextPodcastChange();
+}
+
+void Window::startNextPodcastChange() {
+    if (!podcasts_ || !podcasts_->opened()) return;
+    // The catalogue runs one task at a time; pollPodcasts() continues the chain.
+    if (podcasts_->progress().active()) return;
+    if (podcast_change_queue_.empty()) {
+        if (podcast_change_running_) {
+            podcast_change_running_ = false;
+            podcast_progress_->hide();
+            // One list rebuild for the whole chain (a rebuild copies the catalogue).
+            refreshPodcastViews();
+            refreshPodcastDownloads();
+        }
+        return;
+    }
+    const auto next = podcast_change_queue_.front();
+    podcast_change_queue_.pop_front();
+    podcast_change_running_ = true;
+    ++podcast_change_done_;
+    if (next.action == 0) {
+        podcast_change_message_ = text("Download entfernt.", "Download removed.");
+        podcasts_->remove_download(next.feed, next.episode);
+    } else {
+        podcast_change_message_ = next.action == 1
+                                      ? text("Als gehört markiert.", "Marked as played.")
+                                      : text("Als ungehört markiert.", "Marked as unplayed.");
+        podcasts_->set_listened(next.feed, next.episode, next.action == 1);
+    }
+    podcast_progress_->setRange(0, 0);
+    podcast_progress_->show();
+    podcast_poll_.start();
+}
+
+void Window::fillPodcastDownloadsTable(QTableWidget* table) {
+    if (!table || !podcast_feeds_) return;
+    // Every episode with a readable file, the same state "Download entfernen…" tests
+    // (podcastTree.py:212). The row keeps feed and episode so the removal can address them.
+    QSignalBlocker block(table);
+    table->setRowCount(0);
+    for (int feed_row = 0; feed_row < podcast_feeds_->rowCount(); ++feed_row) {
+        const auto* feed = podcast_feeds_->feed(feed_row);
+        if (!feed) continue;
+        for (int episode_row = 0; episode_row < static_cast<int>(feed->episodes.size());
+             ++episode_row) {
+            const auto& episode = feed->episodes[static_cast<std::size_t>(episode_row)];
+            if (!podcast_episode_has_download(episode)) continue;
+            const auto row = table->rowCount();
+            table->insertRow(row);
+            auto* show = new QTableWidgetItem(QString::fromStdString(feed->title));
+            show->setData(Qt::UserRole, feed_row);
+            show->setData(Qt::UserRole + 1, episode_row);
+            table->setItem(row, 0, show);
+            auto* title = new QTableWidgetItem(
+                QString::fromStdString(episode.title.empty() ? episode.guid : episode.title));
+            title->setToolTip(QString::fromStdString(episode.downloaded_path));
+            table->setItem(row, 1, title);
+            QString size;
+            std::error_code ignored;
+            const auto bytes =
+                std::filesystem::file_size(std::filesystem::path(episode.downloaded_path), ignored);
+            if (!ignored) size = QStringLiteral("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
+            table->setItem(row, 2, new QTableWidgetItem(size));
+        }
+    }
+    if (table->rowCount() > 0) table->selectRow(0);
+}
+
+void Window::refreshPodcastDownloads() {
+    if (podcast_downloads_table_) fillPodcastDownloadsTable(podcast_downloads_table_);
+}
+
+void Window::showPodcastDownloads() {
+    if (!podcasts_ || !podcasts_->opened()) return;
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("podcastDownloadsDialog"));
+    dialog.setWindowTitle(text("Podcast-Downloads", "Podcast downloads"));
+    dialog.resize(760, 420);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* hint = new QLabel;
+    hint->setObjectName(QStringLiteral("podcastDownloadsHint"));
+    hint->setWordWrap(true);
+    hint->setText(text("Heruntergeladene Folgen dieses Katalogs. „Download entfernen“ "
+                       "löscht nur die Datei auf dem PC; ein Titel auf dem iPod bleibt.",
+                       "Downloaded episodes of this catalogue. \"Remove download\" deletes the "
+                       "file on the PC only; a track on the iPod stays."));
+    layout->addWidget(hint);
+    auto* table = new QTableWidget(0, 3);
+    table->setObjectName(QStringLiteral("podcastDownloadsTable"));
+    table->setHorizontalHeaderLabels({text("Sendung", "Show"), text("Folge", "Episode"),
+                                      text("Größe", "Size")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+    table->setColumnWidth(0, 220);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    layout->addWidget(table, 1);
+    podcast_downloads_table_ = table;
+    fillPodcastDownloadsTable(table);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* remove = buttons->addButton(text("Download entfernen…", "Remove download…"),
+                                      QDialogButtonBox::ActionRole);
+    remove->setObjectName(QStringLiteral("podcastDownloadsRemove"));
+    remove->setEnabled(table->rowCount() > 0);
+    connect(remove, &QPushButton::clicked, &dialog, [this, table, remove] {
+        const auto row = table->currentRow();
+        if (row < 0 || !table->item(row, 0)) return;
+        const auto feed_row = table->item(row, 0)->data(Qt::UserRole).toInt();
+        const auto episode_row = table->item(row, 0)->data(Qt::UserRole + 1).toInt();
+        queuePodcastChanges(std::vector<PodcastRow>{{feed_row, episode_row}}, 0);
+        remove->setEnabled(table->rowCount() > 1);
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, [&dialog] { dialog.reject(); });
+    layout->addWidget(buttons);
+    dialog.exec();
+    podcast_downloads_table_ = nullptr;
+}
+
+
+void Window::openPodcastDownloadFolder() {
+    // podsyncHeader.py:197 browser.download_folder: the PC catalogue's download directory
+    // (local_store.py:39), or the device catalogue's own folder on the iPod.
+    const auto directory = podcastDirectory();
+    if (!directory) return;
+    std::error_code ignored;
+    std::filesystem::create_directories(*directory, ignored);
+    QDesktopServices::openUrl(
+        QUrl::fromLocalFile(QString::fromStdString(directory->generic_string())));
+}
+
+
+
 
 
 void Window::sendPodcastToDevice() {

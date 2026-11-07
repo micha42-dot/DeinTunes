@@ -2735,6 +2735,50 @@ Liste erscheint samt Tooltip, ein Klick filtert die Titelliste auf 0 Treffer (di
 nennt eine nicht vorhandene Datei), das Abwählen stellt den vollen Bestand wieder her.
 `ctest` **67/67**, `ui-shots` ohne Befunde.
 
+## 73. Podcast-Folgen-Menü, Downloads-Liste, Download-Ordner, Podcast-Suche
+
+Die Bestandsaufnahme (Punkte 1-5 der Liste) ist eingebaut:
+
+**Folgen-Menü vollständig** (`podcastTree.py:207-215`, `localPodcastBrowser.py:313-320`).
+`addPodcastEpisodeActions()` baut jetzt beide Menüs mit denselben Bedingungen wie die
+Vorlage: „Wiedergeben“ (eine Zeile, nur mit Datei, `:208`), „Folgen laden“ (`_can_download`,
+`:210`), „Auf den iPod“ (offener iPod, `:211`), „Download entfernen…“ (`_has_download`,
+`:212`) und „Als gehört/ungehört markieren“ (`:214-215`).
+
+- **Hörstatus schreibbar:** `PodcastCatalog::set_listened()` setzt `listened_override` und
+  speichert (vorher lasen Model und Store den Wert nur).
+- **Download entfernen:** `PodcastCatalog::remove_download()` löscht die Datei, leert
+  `downloaded_path` und setzt den Status zurück; ein Geräteeintrag bleibt (`:212`).
+- **Wiedergabe:** `playPodcastEpisode()` startet die Datei über denselben `LocalPlayer` wie
+  die Bibliotheksliste (Journal/Position inklusive).
+- Mehrere Zeilen (Sendezeile) laufen als **Kette** durch die eine Katalogaufgabe; die
+  Statuszeile nennt „Download entfernt.“ / „Als gehört markiert.“ statt „Fertig: …“.
+
+**„Downloads…“ und „Download-Ordner“** (`podsyncHeader.py:196-197`): zwei neue Menüpunkte im
+Podcast-Menü. `showPodcastDownloads()` öffnet die Liste aller geladenen Folgen (Sendung,
+Folge, Größe) mit „Download entfernen…“; die Tabelle wird nach jeder Entfernung neu
+gefüllt. `openPodcastDownloadFolder()` öffnet das Download-Verzeichnis
+(`local_store.py:39`, auf dem iPod `iPod_Control/iOpenPodPodcasts`).
+
+**Podcast-Suche** (`podsyncHeader.py:187` → `podcastBrowser.py:2539-2546` →
+`podcastSearchDialog.py`, `podcasts/itunes_search.py`): „Podcast abonnieren…“ öffnet jetzt
+den Suchdialog der Vorlage — Eingabefeld, Trefferliste (Podcast, Anbieter, Adresse),
+„Abonnieren“, dazu die alte Adresszeile als direkter Weg. Gesucht wird im Worker über die
+iTunes-Search-API (`podcast_search.{hpp,cpp}`: `media=podcast`, `entity=podcast`, Limit auf
+200 begrenzt, Einträge ohne `feedUrl` verworfen, 600-px-Cover bevorzugt — `models.py:275-278`).
+Das Abo übernimmt die Cover-URL des Treffers als Fallback
+(`PodcastCatalog::subscribe(url, artwork_url)`, `podcastSearchDialog.py:53`).
+
+**„Neu…“ im Kopf der Wiedergabelisten** (`localPlaylists.py:183-191`) — der Knopf neben der
+Überschrift legt eine Playlist an. Die Überschrift heißt im 200-px-Bereich „Listen“, der
+volle Text steht im Tooltip (`ui-shots` meldete den abgeschnittenen Kopf).
+
+Nachweis: `ctest` **67/67** — neu im Katalog-Test: `set_listened` speichert den Hörstatus
+(auch in der Datei), `remove_download` löscht die Datei und setzt den Status zurück, der
+erneute Download stellt beides wieder her; im Fenster-Test: die beiden Menüpunkte und die
+Wiedergabelisten-Zeile existieren. `ui-shots` ohne Befunde.
+
+
 
 
 

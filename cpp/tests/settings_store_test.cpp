@@ -100,6 +100,26 @@ void checks() {
                 "the media types of the entry were dropped");
     }
     // ── A legacy single "media_folder" string reads as one entry. ──
+    // A change before the first load must survive the save: the window saves the
+    // chosen music folder from a store that has not read the file yet, and save()
+    // used to load first and drop the new entry (the folder looked "not saved").
+    {
+        SettingsStore pending;
+        QJsonObject entry;
+        entry.insert("directory", "D:/VorLaden");
+        entry.insert("recurse", true);
+        pending.setMediaFolders(QJsonArray{entry});
+        QString save_error;
+        require(pending.save(save_error),
+                "saving before the first load failed: " + save_error.toStdString());
+        SettingsStore reloaded;
+        reloaded.load();
+        const auto stored = reloaded.mediaFolders();
+        require(stored.size() == 1 &&
+                    stored[0].toObject().value("directory").toString() == "D:/VorLaden",
+                "a folder chosen before the first load was dropped");
+    }
+
     {
         write_text(root + "/settings/settings.json", R"({"media_folder":"D:/Alt"})");
         SettingsStore legacy;

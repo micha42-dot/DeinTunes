@@ -17,7 +17,7 @@ namespace {
 bool has_local_state(const PodcastEpisode& episode) {
     return episode.status == podcast_status_downloaded || episode.status == podcast_status_downloading ||
            episode.status == podcast_status_on_ipod || episode.play_count > 0 || episode.last_played > 0 ||
-           episode.listened_override.has_value();
+           episode.listened_override.has_value() || episode.disliked;
 }
 std::string text_of(const QJsonObject& row, const char* key) {
     const auto value = row.value(QLatin1String(key));
@@ -49,6 +49,7 @@ QJsonObject episode_to_json(const PodcastEpisode& episode) {
     row.insert("last_played", static_cast<qint64>(episode.last_played));
     if (episode.listened_override) row.insert("listened_override", *episode.listened_override);
     else row.insert("listened_override", QJsonValue(QJsonValue::Null));
+    row.insert("disliked", episode.disliked);
     return row;
 }
 
@@ -76,6 +77,7 @@ PodcastEpisode episode_from_json(const QJsonObject& row) {
     episode.last_played = number_of(row, "last_played");
     const auto override = row.value(QLatin1String("listened_override"));
     if (override.isBool()) episode.listened_override = override.toBool();
+    episode.disliked = row.value(QLatin1String("disliked")).toBool(false);
     return episode;
 }
 
@@ -98,6 +100,7 @@ QJsonObject feed_to_json(const PodcastFeed& feed) {
     row.insert("clear_when_listened", feed.clear_when_listened);
     row.insert("clear_older_than", QString::fromStdString(feed.clear_older_than));
     row.insert("clear_method", QString::fromStdString(feed.clear_method));
+    row.insert("favorite", feed.favorite);
     return row;
 }
 
@@ -121,6 +124,7 @@ PodcastFeed feed_from_json(const QJsonObject& row) {
     if (!older.empty()) feed.clear_older_than = older;
     const auto method = text_of(row, "clear_method");
     if (!method.empty()) feed.clear_method = method;
+    feed.favorite = row.value(QLatin1String("favorite")).toBool(false);
     for (const auto& value : row.value(QLatin1String("episodes")).toArray())
         if (value.isObject()) feed.episodes.push_back(episode_from_json(value.toObject()));
     return feed;
@@ -267,7 +271,13 @@ void save_local_subscriptions(const std::filesystem::path& library_directory,
     // The reference keeps `download_directory`, `download_roots` and
     // `imported_devices` beside the list (local_store.py:240). The port does not
     // interpret them, so they travel through unchanged instead of disappearing.
-    auto document = read_document(target);
+    // A document that does not exist yet has nothing to preserve: reading it
+    // unconditionally made the very first save throw (read_document fails on a
+    // missing file), so no subscription was ever written.
+    QJsonObject document;
+    std::error_code probe;
+    if (std::filesystem::is_regular_file(target, probe) && !probe)
+        document = read_document(target);
     document.insert("version", 1);
     QJsonArray array;
     for (const auto& feed : feeds) array.append(local_feed_to_json(feed));
@@ -303,6 +313,7 @@ PodcastFeed merge_fetched_feed(const PodcastFeed& existing, const PodcastFeed& f
             episode.play_count = found->second.play_count;
             episode.last_played = found->second.last_played;
             episode.listened_override = found->second.listened_override;
+            episode.disliked = found->second.disliked;
             previous.erase(found);
         }
         merged.episodes.push_back(std::move(episode));

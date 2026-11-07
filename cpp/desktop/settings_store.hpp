@@ -56,6 +56,9 @@ public:
     bool showArtworkInTracklist() const;
 
 private:
+    // Resolves the directory and the redirect without touching the document.
+    void resolve_paths();
+
     QJsonObject document_;
     QString directory_, path_, load_error_;
     bool loaded_ = false;

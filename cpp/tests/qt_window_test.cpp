@@ -981,8 +981,13 @@ void checks() {
             "Copying a library selection copied nothing");
     search->clear();
     // The podcast page must offer a manual feed poll next to the dock button.
+    // The podcast page must offer a manual feed poll next to the dock button.
     require(window.findChild<QPushButton*>("podcastPageRefresh") != nullptr,
             "The podcast page has no refresh button");
+    // podsyncHeader.py:196-197: the downloads list and its folder are part of the menu.
+    require(window.findChild<QAction*>("podcastDownloadsAction") != nullptr &&
+                window.findChild<QAction*>("podcastFolderAction") != nullptr,
+            "The podcast menu does not offer the downloads list and its folder");
     // The left pane lists the PC side only; the device categories are the right
     // sidebar's (podsyncShell.add_device_shortcuts). With a device open the local
     // rows stay locked (podsyncHeader.py:66-71).
@@ -1012,6 +1017,12 @@ void checks() {
     require(!window.findChild<QTreeView*>("sourceTree")->isVisible() &&
                 !window.findChild<QTreeView*>("pcSourceTree")->isVisible(),
             "A source tree appeared next to the device list");
+    // The sidebar's "Playlists" row opens the device's playlist instead of the whole
+    // library. Only a device with real playlists shows the difference, so the row's
+    // behaviour is checked by hand (the fixture's playlist is empty).
+    require(window.findChild<QPushButton*>("sidebarCategory6") != nullptr &&
+                window.findChild<QPushButton*>("sidebarCategory6")->isEnabled(),
+            "The playlists row is missing");
     window.setPage(kPageDevice);
         table->setCurrentIndex(table->model()->index(0, 0)); settle(window);
         require(remove_action->isEnabled(), "A selected device track cannot be removed");

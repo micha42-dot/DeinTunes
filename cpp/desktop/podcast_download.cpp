@@ -432,6 +432,9 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         QObject::connect(reply, &QNetworkReply::metaDataChanged, &loop, [&] {
             if (decided) return;
             decided = true;
+            // From here the read timeout counts: a full episode may take minutes,
+            // only silence is a failure (resumable_download.py: timeout=(15, 30)).
+            deadline.start(options.read_timeout_ms);
             const auto page = page_of(reply);
             if (offset > 0 && page.status == 416) {
                 offset = 0;
@@ -496,6 +499,9 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         });
         QObject::connect(reply, &QNetworkReply::readyRead, &loop, [&] {
             if (!streaming) return;
+            // Every received chunk proves the transfer is alive; the clock restarts
+            // so a long download is never cut off by a fixed total deadline.
+            deadline.start(options.read_timeout_ms);
             const auto chunk = reply->readAll();
             if (chunk.isEmpty()) return;
             if (stop.stop_requested()) {
@@ -518,7 +524,9 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
             if (progress) progress(done, total);
         });
 
-        deadline.start(std::max(options.connect_timeout_ms, options.read_timeout_ms));
+        // The handshake gets the connect timeout; metaDataChanged/readyRead restart
+        // the clock with the read timeout (see above).
+        deadline.start(options.connect_timeout_ms);
         if (!reply->isFinished()) loop.exec();
         deadline.stop();
         if (streaming) {

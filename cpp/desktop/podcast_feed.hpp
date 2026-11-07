@@ -28,6 +28,9 @@ struct PodcastEpisode {
     std::uint32_t ipod_db_track_id = 0, play_count = 0;
     std::int64_t last_played = 0;
     std::optional<bool> listened_override;
+    // "Gefällt mir nicht" (dislike) of the episode context menu; local state that
+    // survives a refresh like the listening override.
+    bool disliked = false;
 };
 
 struct PodcastFeed {
@@ -40,6 +43,8 @@ struct PodcastFeed {
     std::uint32_t episode_slots = 3;
     std::string fill_mode = "newest", clear_older_than = "never", clear_method = "remove";
     bool clear_when_listened = false;
+    // "Zu Favoriten hinzufügen": the show-level mark of the podcast context menu.
+    bool favorite = false;
 };
 
 // "3600", "60:00" or "1:00:00" -> seconds; anything else is 0.

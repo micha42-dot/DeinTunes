@@ -209,6 +209,20 @@ void checks() {
         }
         require(rejected, "A malformed host file was overwritten");
     }
+
+    // ── The very first save creates the document. ──
+    {
+        // Reading the target before it existed made the first subscription throw,
+        // so nothing was ever written and every subscription looked "not saved".
+        const auto fresh = temp.path / "fresh" / "library";
+        auto first = feed();
+        save_local_subscriptions(fresh, std::vector<PodcastFeed>{first});
+        require(std::filesystem::exists(local_podcast_subscriptions_path(fresh)),
+                "the first save did not create subscriptions.json");
+        const auto reloaded = load_local_subscriptions(fresh);
+        require(reloaded.size() == 1 && reloaded.front().episodes.size() == 3,
+                "the first save did not store the feed");
+    }
 }
 
 QJsonObject to_json(const PodcastEpisode& episode) {

@@ -51,6 +51,7 @@ class QPushButton;
 class QStackedWidget;
 class QMenu;
 class QMenuBar;
+class QTableWidget;
 class QScrollArea;
 class QListWidget;
 class QSortFilterProxyModel;
@@ -277,6 +278,49 @@ private:
     // "Auf den iPod": one batch for every downloaded row, the same transfer the drop
     // and the Device menu use (podcastTree.py:211, podcastBrowser.py:3006-3025).
     void transferPodcastRows(std::vector<PodcastRow> rows);
+    // podcastTree.py:208 "Wiedergeben": a downloaded episode plays through the local
+    // player, the same device the library list uses.
+    void playPodcastEpisode(const PodcastRow& row);
+    // podsyncHeader.py:196 "Downloads…": the list of downloaded episodes with removal,
+    // and :197 "Download-Ordner" opens their folder.
+    void showPodcastDownloads();
+    void openPodcastDownloadFolder();
+    // podsyncHeader.py:187 subscribes from the search dialog's hit, keeping the artwork
+    // URL the search result carries (podcastSearchDialog.py:53).
+    void subscribePodcastFromSearch(const QString& feed_url, const QString& artwork_url);
+    // The episode commands both podcast menus share (podcastTree.py:207-215,
+    // localPodcastBrowser.py:313-320): "Wiedergeben", "Folgen laden", "Auf den iPod",
+    // "Download entfernen…", the listening marks and the show entries of the episode
+    // menu (info, favorite, dislike, save, copy, podcast URL), enabled per row.
+    // `feed_row` names the show a show row stands for, so a show without episodes
+    // still offers its own entries.
+    void addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>& rows,
+                                  int feed_row = -1);
+    // "Podcastinformationen…": author, feed URL, category, language and episode count
+    // of one show in a read-only dialog.
+    void showPodcastInformation(int feed_row);
+    // "Folge speichern…" copies a downloaded episode to a place the user picks;
+    // "Kopieren" and "Podcast-URL kopieren" fill the clipboard.
+    void savePodcastEpisode(const PodcastRow& row);
+    void copyPodcastEpisodeTitle(const PodcastRow& row);
+    void copyPodcastFeedUrl(int feed_row);
+    // The catalogue runs one task at a time, so a mark/removal/favorite/dislike for
+    // several rows waits in a chain that pollPodcasts() continues.
+    struct PodcastChange {
+        int feed = -1;
+        int episode = -1;
+        // 0 remove download, 1 mark played, 2 mark unplayed, 3 favorite, 4 dislike.
+        int action = 0;
+        // The new state of the favorite/dislike toggle.
+        bool value = false;
+    };
+    void queuePodcastChanges(const std::vector<PodcastRow>& rows, int action,
+                             bool value = false);
+    void startNextPodcastChange();
+    // The downloads dialog (podsyncHeader.py:196) keeps its table while it is open; the
+    // chain above refreshes it after every removal.
+    void refreshPodcastDownloads();
+    void fillPodcastDownloadsTable(QTableWidget* table);
     // The visible selection of the library page goes to the mounted iPod; the kind
     // follows the rows (podcastDrag.py:21-28). The same startTransfer() the drop and
     // the Device menu use.
@@ -618,6 +662,7 @@ private:
     // in the navigation pane, above it a small heading.
     QLabel* library_playlists_header_ = nullptr;
     QListWidget* library_playlists_ = nullptr;
+    QPushButton* library_playlists_new_ = nullptr;
     QSortFilterProxyModel* library_proxy_ = nullptr;
     // Library sync row of the sync page (sync_policy.py modes and the review).
     QComboBox* library_sync_mode_ = nullptr;
@@ -702,6 +747,18 @@ private:
     // "Podcast-Abos importieren…": the addresses still to subscribe, the counts for
     // the closing message and whether the running task belongs to the import.
     QAction* podcast_import_ = nullptr;
+    // podsyncHeader.py:196-197 "Downloads…" and "Download-Ordner".
+    QAction* podcast_downloads_ = nullptr;
+    QAction* podcast_folder_ = nullptr;
+    // The status a "mark as played/unplayed" or "remove download" run reports instead of
+    // the generic "Fertig: …" (the catalogue returns no title for those tasks).
+    QString podcast_change_message_;
+    // Chain of mark/removal tasks (one catalogue task at a time).
+    std::deque<PodcastChange> podcast_change_queue_;
+    bool podcast_change_running_ = false;
+    int podcast_change_done_ = 0;
+    // The open "Downloads…" table, null while the dialog is closed.
+    QTableWidget* podcast_downloads_table_ = nullptr;
     QStringList podcast_import_queue_;
     int podcast_import_total_ = 0;
     int podcast_import_added_ = 0;

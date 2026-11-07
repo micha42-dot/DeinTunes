@@ -33,8 +33,12 @@ std::vector<int> PodcastTreeModel::visibleEpisodes(int feed_row) const {
     if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= feeds_.size()) return rows;
     const auto& episodes = feeds_[static_cast<std::size_t>(feed_row)].episodes;
     rows.reserve(episodes.size());
+    // The "unplayed" presentation filters by itself; the tree only when the
+    // "Nur ungespielte Folgen" checkbox is on.
+    const bool only_unplayed =
+        unplayed_only_ || presentation_ == PodcastPresentation::unplayed;
     for (std::size_t index = 0; index < episodes.size(); ++index) {
-        if (unplayed_only_ && podcast_episode_is_listened(episodes[index])) continue;
+        if (only_unplayed && podcast_episode_is_listened(episodes[index])) continue;
         rows.push_back(static_cast<int>(index));
     }
     return rows;
@@ -99,6 +103,11 @@ void PodcastTreeModel::presentation(PodcastPresentation mode) {
     if (presentation_ == mode) return;
     beginResetModel();
     presentation_ = mode;
+    // "Ungespielt" filters inside visibleEpisodes(), so the flat list has to be
+    // rebuilt; the tree's lazy children are rebuilt on the next expand.
+    fetched_.assign(feeds_.size(), 0);
+    description_fetched_.clear();
+    rebuildLatest();
     endResetModel();
 }
 
@@ -302,6 +311,13 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     }
 
     if (role == ListenedRole) return !show && podcast_episode_is_listened(*episode);
+    if (!show && presentation_ != PodcastPresentation::shows) {
+        // The flat list has no show row above the episode, so the row itself names
+        // the show, the date and the length for the card delegate.
+        if (role == ShowTitleRole) return QString::fromStdString(feed.title);
+        if (role == DateTextRole) return podcast_date_label(episode->pub_date);
+        if (role == DurationTextRole) return podcast_duration_label(episode->duration_seconds);
+    }
     if (role != Qt::DisplayRole) return {};
     if (show) return index.column() == 0 ? QString::fromStdString(feed.title) : QString{};
     switch (index.column()) {

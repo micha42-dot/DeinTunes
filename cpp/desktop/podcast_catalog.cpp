@@ -200,17 +200,24 @@ void PodcastCatalog::launch(PodcastTask task, int feed_index, int episode_index,
 }
 
 void PodcastCatalog::subscribe(const std::string& url) {
+    subscribe(url, {});
+}
+
+void PodcastCatalog::subscribe(const std::string& url, const std::string& artwork_url) {
     std::optional<PodcastFeed> existing;
     for (const auto& entry : snapshot_feeds())
         if (entry.feed_url == url) existing = entry;
-    launch(PodcastTask::fetching, -1, -1, [this, url, existing](std::stop_token) {
+    launch(PodcastTask::fetching, -1, -1, [this, url, artwork_url, existing](std::stop_token) {
         // Subscribing and refreshing share one path: an entry with the same URL
         // is merged, so local state survives a re-subscribe.
         auto fetched = existing ? fetch_feed(url, existing) : fetch_feed(url);
         // The show's picture is cached next to the subscriptions, exactly like the
         // reference after a fetch (podcastBrowser.py:2618 store.cache_feed_artwork). A
         // failed download leaves the show without a picture instead of failing the task.
-        cache_feed_artwork(fetched, podcast_directory());
+        // A search hit's artwork URL is the fallback for feeds without their own image.
+        cache_feed_artwork(fetched, podcast_directory(),
+                           artwork_url.empty() ? std::vector<std::string>{}
+                                               : std::vector<std::string>{artwork_url});
         {
             std::lock_guard lock(mutex_);
             bool replaced = false;
@@ -339,6 +346,80 @@ void PodcastCatalog::download(int feed_index, int episode_index,
                publish(PodcastTask::saving);
                store(snapshot_feeds());
                finish(PodcastTask::downloading, result.path.filename().string(), {});
+           });
+}
+
+void PodcastCatalog::set_listened(int feed_index, int episode_index, bool listened) {
+    launch(PodcastTask::saving, feed_index, episode_index,
+           [this, feed_index, episode_index, listened](std::stop_token) {
+               {
+                   std::lock_guard lock(mutex_);
+                   if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
+                       throw std::runtime_error("Das Abo existiert nicht mehr.");
+                   auto& episodes = feeds_[static_cast<std::size_t>(feed_index)].episodes;
+                   if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
+                       throw std::runtime_error("Die Folge existiert nicht mehr.");
+                   // The override wins over what the device reports (podcast_sync.cpp:157).
+                   episodes[static_cast<std::size_t>(episode_index)].listened_override = listened;
+               }
+               store(snapshot_feeds());
+               finish(PodcastTask::saving, {}, {});
+           });
+}
+
+void PodcastCatalog::set_favorite(int feed_index, bool favorite) {
+    launch(PodcastTask::saving, feed_index, -1,
+           [this, feed_index, favorite](std::stop_token) {
+               {
+                   std::lock_guard lock(mutex_);
+                   if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
+                       throw std::runtime_error("Das Abo existiert nicht mehr.");
+                   feeds_[static_cast<std::size_t>(feed_index)].favorite = favorite;
+               }
+               store(snapshot_feeds());
+               finish(PodcastTask::saving, {}, {});
+           });
+}
+
+void PodcastCatalog::set_disliked(int feed_index, int episode_index, bool disliked) {
+    launch(PodcastTask::saving, feed_index, episode_index,
+           [this, feed_index, episode_index, disliked](std::stop_token) {
+               {
+                   std::lock_guard lock(mutex_);
+                   if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
+                       throw std::runtime_error("Das Abo existiert nicht mehr.");
+                   auto& episodes = feeds_[static_cast<std::size_t>(feed_index)].episodes;
+                   if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
+                       throw std::runtime_error("Die Folge existiert nicht mehr.");
+                   episodes[static_cast<std::size_t>(episode_index)].disliked = disliked;
+               }
+               store(snapshot_feeds());
+               finish(PodcastTask::saving, {}, {});
+           });
+}
+
+void PodcastCatalog::remove_download(int feed_index, int episode_index) {
+    launch(PodcastTask::saving, feed_index, episode_index,
+           [this, feed_index, episode_index](std::stop_token) {
+               {
+                   std::lock_guard lock(mutex_);
+                   if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
+                       throw std::runtime_error("Das Abo existiert nicht mehr.");
+                   auto& episodes = feeds_[static_cast<std::size_t>(feed_index)].episodes;
+                   if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
+                       throw std::runtime_error("Die Folge existiert nicht mehr.");
+                   auto& episode = episodes[static_cast<std::size_t>(episode_index)];
+                   if (!episode.downloaded_path.empty()) {
+                       std::error_code ignored;
+                       std::filesystem::remove(std::filesystem::path(episode.downloaded_path), ignored);
+                       episode.downloaded_path.clear();
+                   }
+                   // The device entry (and its status) stays: only the PC file goes.
+                   if (episode.status == std::string(podcast_status_downloaded))
+                       episode.status = std::string(podcast_status_not_downloaded);
+               }
+               store(snapshot_feeds());
+               finish(PodcastTask::saving, {}, {});
            });
 }
 

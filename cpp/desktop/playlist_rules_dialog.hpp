@@ -23,6 +23,7 @@ class QDialogButtonBox;
 class QLabel;
 class QLineEdit;
 class QSpinBox;
+class QToolButton;
 class QVBoxLayout;
 
 namespace deintunes::desktop::qt {
@@ -44,8 +45,15 @@ public:
                        bool removable, QWidget* parent = nullptr);
     void set_rule(const SmartRule& rule);
     SmartRule rule() const;
+    // The group hides the row's remove button while this row is its only one:
+    // an empty rule set would select every track (the classic dialog shows a
+    // "−" on every criterion row, but never lets the last one disappear).
+    void set_removable(bool removable);
     std::function<void()> changed;
     std::function<void(SmartRuleRowWidget*)> removed;
+    // The "+" of every row: adds another criterion directly beneath this one,
+    // like the examples of the requested layout show it.
+    std::function<void(SmartRuleRowWidget*)> add_after;
     // The sentence the rule is shown as, for the editor's summary.
     QString describe() const;
 
@@ -69,6 +77,8 @@ private:
     QSpinBox* to_ = nullptr;
     QDateTimeEdit* date_from_ = nullptr;
     QDateTimeEdit* date_to_ = nullptr;
+    QToolButton* add_ = nullptr;
+    QToolButton* remove_ = nullptr;
 };
 
 // A conjunction with its rows and nested groups, in document order.
@@ -81,12 +91,21 @@ public:
     SmartRuleGroup group() const;
     // Adds an empty row; the editor calls it after a preset or on "add rule".
     SmartRuleRowWidget* add_rule(const SmartRule& rule = SmartRule{});
+    // The "+" of a row inserts the next criterion right beneath that row
+    // instead of at the end of the group.
+    SmartRuleRowWidget* add_rule_after(SmartRuleRowWidget* anchor,
+                                       const SmartRule& rule = SmartRule{});
+    // The root group's conjunction sits in the dialog's "Einschränkung" line
+    // (the examples show [Einschränkung] [alle (UND)] für die folgenden ...),
+    // so the dialog takes the box over instead of a group header.
+    QComboBox* conjunction() const { return conjunction_; }
+    // Adds a nested group; the dialog's "Gruppe hinzufügen" calls it on the root.
+    void add_group(const SmartRuleGroup& group);
     std::function<void()> changed;
     // The parent's bookkeeping; a removed group must leave the document order.
     std::function<void(SmartRuleGroupWidget*)> removed;
 
 private:
-    void add_group(const SmartRuleGroup& group);
     void remove_self();
     void notify();
 
@@ -121,13 +140,17 @@ public:
 
 private:
     void refresh_summary();
+    // The "Manuell" switch owns the value and unit fields; "Nur markierte
+    // Objekte einschränken" belongs to the same block and stays greyed while
+    // the limit is off and it is not already active.
+    void sync_limit_state();
     SmartPreferences preferences() const;
 
     TextPair text_;
     QJsonObject extra_;
-    // smart_playlist_data["check_rules"]: a stored playlist may switch its rules
-    // off, which the editor does not offer as a separate switch.
-    bool check_rules_ = true;
+    // "Einschränkung" (playlistEditor.py:1413 "Regeln anwenden"): smart_playlist_
+    // data["check_rules"]. Switching it off keeps the membership as it is.
+    QCheckBox* rules_check_ = nullptr;
     QLineEdit* title_ = nullptr;
     SmartRuleGroupWidget* rules_ = nullptr;
     QCheckBox* limit_check_ = nullptr;
