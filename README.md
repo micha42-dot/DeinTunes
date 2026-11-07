@@ -1,55 +1,45 @@
-# DeinTunes Desktop
+# DeinTunes Desktop (C++)
 
-Die schrittweise Migration der iPod-Verwaltung nach C++ wird unter
-[cpp/README.md](cpp/README.md) dokumentiert. Datenbankindex und erste Track-/Playlist-
-Metadatenleser, Gerätezeiten, Smart-Playlist-/Text-/Kapitelcodecs, Datensatzbearbeitung,
-Datenbankentwürfe im Speicher, Bibliotheksindizes, Smart-Playlist-Auswertung,
-flache Playlist-Mitgliedschaften, abhängige Smart-Playlist-Aufträge,
-Podcast-Gruppierung, HASH58/HASH72, iTunesCDB-Kompression, ArtworkDB-Metadaten
-und ITHMB-Rastercodecs sowie der strukturelle Listenaufbau mit Einfügen,
-Entfernen und Umordnen und eine Diagnose für IDs und Querverweise sind
-implementiert. Ein erster Erzeuger bereitet neue MP3-Titel und normale Playlists
-mit kollisionsfreien IDs, Album-/Künstlerdaten und aktualisierten Hauptindizes vor.
-Mehrere MP3-Titel lassen sich in einem gemeinsamen Auftrag vorbereiten, mit
-geteilten Album-/Künstlerzuordnungen und optionaler Playlist in Eingabereihenfolge.
-Die Desktopanwendung verwendet
-weiterhin den bisherigen Kern.
+DeinTunes ist eine native C++-/Qt-Anwendung. Die Python-Referenz unter
+`native/src/iopenpod` bleibt als Pruef-Orakel fuer Generatoren und
+Parity-Programme erhalten. Die alte Python-/Qt-Oberflaeche wurde entfernt.
 
-Die erste **startbare C++-Datenbankansicht** öffnet echte iTunesDB-/iTunesCDB-Dateien,
+Die [C++-Dokumentation](cpp/README.md) beschreibt Kern und Anwendung.
+Die [Desktop-Meilensteine](cpp/DESKTOP-PLAN.md) beschreiben die weitere
+Umstellung.
+
+Die **startbare C++-Anwendung** oeffnet echte iTunesDB-/iTunesCDB-Dateien.
 filtert und sortiert auf einem Hintergrundthread und zeigt Kategorien und Playlists.
 `Start-DeinTunes-CPP.vbs` öffnet die getrennte lokale Vorschau ohne Terminal.
-Sie arbeitet ausschließlich lesend. **Datei → PC-Mediathekindex öffnen…** lädt
-einen vorhandenen `media-index.sqlite3` aus der bisherigen Anwendung. Die PC-
-Kategorien stehen links, die geöffnete iPod-Datenbank rechts. Die Vorschau liest
-den letzten gespeicherten Scan; sie scannt keine Ordner und verwaltet noch keine
-Abos, lokalen Playlists oder Downloads. Player und Geräte-Schreibweg folgen.
-Die [Desktop-Meilensteine](cpp/DESKTOP-PLAN.md)
-beschreiben die weitere Umstellung; der normale Starter bleibt bei der bisherigen App.
+Sie arbeitet ausschliesslich lesend.
+Kategorien stehen links, die geoeffnete iPod-Datenbank rechts.
+Der private Qt-/MinGW-SDK liegt unter `cpp/.cache/qt-sdk`.
+Player und Geraete-Schreibweg folgen in Scheiben.
+Die [Desktop-Meilensteine](cpp/DESKTOP-PLAN.md) beschreiben die weitere Umstellung.
 
-Native iPod-Verwaltung auf Basis von **iOpenPod / Python / Qt 6**.
-Bibliothek, Podcastreihen und Playlists links; Medien mittig; Geräteverwaltung rechts.
+Native iPod-Verwaltung als C++-/Qt-Anwendung.
+Bibliothek, Podcastreihen und Playlists links.
 
 Hinweise für [Beiträge und lokale Entwicklung](CONTRIBUTING.md) sowie die
 [Vorbereitung der GitHub-Veröffentlichung](GITHUB.md). DeinTunes hieß bisher
-PodSync. Vorhandene Installationsordner, Mediatheken und Einstellungen bleiben
-kompatibel; ein Umbenennen des bestehenden Ordners ist nicht nötig. Die alten
-Start-PodSync-Starter und der Python-Einstieg bleiben als Weiterleitung erhalten.
+PodSync.
 
 ## Start unter Windows
 
-1. `release/DeinTunes-desktop-windows.zip` in einen beschreibbaren Ordner entpacken.
-2. **Start-DeinTunes.vbs** starten (ohne Terminalfenster). **Start-DeinTunes.bat**
-   bleibt als kompatibler Einstieg erhalten und schließt seine Konsole sofort.
-   Die PC-Mediathek benötigt keinen iPod und
-   kein zusätzlich installiertes Python.
-3. **Installieren.bat** richtet bei Bedarf Sync-Werkzeuge ein. Der Assistent
-   erkennt vorhandene Werkzeuge und bietet portable oder Benutzer-Standardpfade.
+1. C++-App bauen und bereitstellen.
+2. `cpp/build-Qt-Release/app/DeinTunes.exe` starten.
+   Die PC-Mediathek benoetigt keinen iPod.
+   Python ist nur fuer Generatoren und Pruefungen noetig.
+   Der private SDK liegt unter `cpp/.cache/qt-sdk`.
+3. `.venv` liefert nur die Build-Werkzeuge.
+   Details stehen in CONTRIBUTING.md.
 
-Alternativ enthält `release/DeinTunes-native.zip` den Quelltext mit Python-Installer;
-dort zuerst **Installieren.bat** ausführen. Diese Variante installiert vollständige
-Python-Pakete und belegt mehr Speicher als die eigenständige Desktop-Version.
+Einstellungen liegen in `runtime/native-state` (siehe cpp/README.md).
+Referenz: `native/src/iopenpod`, Pruefungen: `cpp/tests`, `scripts`.
+Details: `cpp/README.md`, Build: `scripts/build_cpp_desktop.ps1`.
 
-Im eingerichteten Entwicklungsordner:
+Stand: C++-App (Details: cpp/README.md).
+Referenz: `native/src/iopenpod`, Pruefungen: `cpp/tests`, `scripts`.
 `.venv\Scripts\python.exe deintunes_native.py`.
 
 Kein Browser, Webserver, Node.js oder Next.js erforderlich. Einstellungen,
