@@ -149,7 +149,7 @@ void checks() {
     require(unplayed_place.feed == 0 && unplayed_place.episode == 1,
             "an unplayed row must name its catalogue row");
     require(model.data(model.index(1, 0), PodcastTreeModel::DurationTextRole).toString() ==
-                "1:01:01",
+                "1 Std. 1 Min.",
             "an unplayed row must carry its length");
     require(model.data(model.index(1, 0), PodcastTreeModel::ShowTitleRole).toString() == "Show B",
             "the second unplayed row names the wrong show");

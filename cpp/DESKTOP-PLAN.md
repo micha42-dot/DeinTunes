@@ -566,6 +566,33 @@ Abnahme: Qt-Suite 49/49, Kernsuite 31/31; der Fenstertest prüft 3 → 2 → 3 Z
 beim Umschalten mit einer gespielten Folge.
 
 
+## Ungespielt-Ansicht und Podcast-Kontextmenü
+
+„Nur ungespielte Folgen“ schaltet die Podcast-Seite jetzt auf die flache
+**Ungespielt**-Liste: `PodcastPresentation::unplayed` sammelt alle ungehörten
+Folgen aller Abos, neueste zuerst. Die drei Tabellenspalten weichen der Karte aus
+`PodcastRowDelegate` (Cover links, Sendungsname in der Akzentfarbe, Folgentitel
+fett, Datum, zwei Zeilen Inhaltsangabe, Dauer rechts). `ShowTitleRole`,
+`DateTextRole` und `DurationTextRole` liefern die Angaben, die im Baum der
+Sendungsname als Elternzeile trägt. Der Tooltip der flachen Zeile zeigt die
+vollständige Inhaltsangabe, weil dort keine Beschreibungszeile aufklappt.
+„Podcastreihen“ und „Neueste Podcasts“ verlassen die Ansicht und holen die
+Spalten zurück.
+
+Das Kontextmenü von Abo-Baum, Abo-Tabelle und Folgenliste bietet die Einträge der
+Vorlage: **Folge laden**, **Als gespielt/ungehört markieren**,
+**Podcastinformationen…**, **Zu Favoriten hinzufügen**, **Gefällt mir nicht**,
+**Folge speichern…**, **Kopieren** und **Podcast-URL kopieren** („Im iTunes Store
+anzeigen“ gibt es hier nicht und bleibt deshalb weg). Favorit (Abo) und Dislike
+(Folge) wandern als `favorite`/`disliked` in `subscriptions.json`, überleben den
+Refresh und laufen wie die Hör-Marken durch dieselbe Kette (eine Katalogaufgabe
+zur Zeit).
+
+Abnahme: `podcast-tree-tests` prüft die flache Liste samt Kartenrollen,
+`podcast-store-tests` den JSON-Umlauf und die Merge-Erhaltung, der Fenstertest
+den Umschaltweg 1 → 2 → 1 Zeilen und die ausgeblendeten Spalten.
+
+
 ## Zähler bei Podcastreihen
 
 Die Abo-Tabelle hat eine Zählerspalte mit den beiden Modi der Referenz
@@ -2753,6 +2780,49 @@ Vorlage: „Wiedergeben“ (eine Zeile, nur mit Datei, `:208`), „Folgen laden�
   die Bibliotheksliste (Journal/Position inklusive).
 - Mehrere Zeilen (Sendezeile) laufen als **Kette** durch die eine Katalogaufgabe; die
   Statuszeile nennt „Download entfernt.“ / „Als gehört markiert.“ statt „Fertig: …“.
+
+## 74. Dialog der Intelligenten Playlist: klare Form, Einstellungen überleben den Neustart, Abos und Downloads schreiben wieder
+
+**Intelligente Playlist wie in den Vorlagen** (`playlistEditor.py:1267-1284`, `:1362-1413`,
+`:440-956`). Der Dialog zeigt jetzt die Zeilenform der Beispiele: „Name:“ beschriftet,
+darunter `[Einschränkung ☑] [alle (UND) ▾] für die folgenden Kriterien:`, dann die
+Kriterienliste, darunter `[Manuell ☐ 25] [Optionen ▾] sortiert nach [Zufällig ▾]`, darunter
+die beiden Schalter **untereinander** („Nur markierte Objekte einschränken“, „Automatisch
+aktualisieren“), unten `?` neben OK/Abbrechen. Jede Kriterienzeile trägt `+` (fügt das nächste
+Kriterium direkt darunter ein, `add_rule_after`) und `−` (entfernt sie; die letzte Zeile einer
+Gruppe bleibt, sonst wählte ein leeres Regelset jeden Titel). Der UND/ODER-Kasten der
+Wurzelgruppe sitzt in der „Einschränkung“-Zeile statt in einer eigenen Kopfzeile; verschachtelte
+Gruppen behalten „Entspricht … der folgenden Regeln:“. „Einschränkung“ aus sperrt den ganzen
+Regelbereich (`sync_rules_state()`), „Manuell“ aus sperrt Zahl und Einheit
+(`sync_limit_state()`, `playlistEditor.py:1369 _on_limit_toggled`). `?` erklärt den Dialog
+statt tot zu sein.
+
+**Musikordner und Einstellungen überleben den Neustart** (`settings_persistence.py:53-66`,
+`infrastructure/local_index.py:69-74`). Drei Ursachen: `SettingsStore::save()` lud beim ersten
+Schreiben das Dokument und warf dabei jede Änderung weg, die vor dem ersten `load()` gesetzt
+wurde (genau der Fall „Musikordner festlegen“); das Fenster rief `load()` nie auf, also startete
+jede Sitzung mit leerem Dokument; und der Medienindex der konfigurierten Ordner wurde beim
+Start nicht wieder geöffnet. `save()` löst jetzt nur noch die Pfade auf und legt ungespeicherte
+Werte über die geladenen (`resolve_paths()` getrennt von `load()`), `Window::Window()` lädt
+`settings.json` vor dem Aufbau und öffnet `media-index.sqlite3` erneut, wenn `media_folders`
+Einträge hat. Nachweis: neuer Test in `settings-store-test` (Ordner vor dem ersten `load()`
+setzen, speichern, neu laden, Eintrag vorhanden); `settings.json` enthält den gewählten Ordner.
+
+**Podcast-Abos werden wieder geschrieben** (`local_store.py:240`).
+`save_local_subscriptions()` las das Zieldokument bedingungslos; `read_document()` scheitert an
+einer fehlenden Datei, also warf der allererste Speichervorgang und es entstand nie eine
+`subscriptions.json` (der Artwork-Cache daneben bewies, dass der Feed geholt wurde). Gelesen
+wird jetzt nur, wenn die Datei existiert; die unbekannten Schlüssel des Vorlagendokuments
+(`download_directory`, `download_roots`, `imported_devices`) wandern weiterhin unverändert mit.
+Nachweis: neuer Test in `podcast-store-tests` (erster Speichervorgang in leerem Verzeichnis
+erzeugt die Datei mit dem Feed).
+
+**Downloads brechen nicht mehr an der Gesamtfrist ab** (`resumable_download.py: timeout=(15,
+30)`). Die eine 30-s-Marke lief bisher über die gesamte Übertragung, echte Folgen waren damit
+nicht ladbar. Jetzt gilt die Verbindungsfrist nur für den Handshake; `metaDataChanged` und jedes
+`readyRead` starten die Lese-Frist neu, nur Stille ist ein Abbruch.
+
+Nachweis: `ctest` **67/67**; `ninja` baut sauber.
 
 **„Downloads…“ und „Download-Ordner“** (`podsyncHeader.py:196-197`): zwei neue Menüpunkte im
 Podcast-Menü. `showPodcastDownloads()` öffnet die Liste aller geladenen Folgen (Sendung,

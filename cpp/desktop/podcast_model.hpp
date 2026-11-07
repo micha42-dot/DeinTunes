@@ -20,6 +20,9 @@ QString podcast_date_label(std::int64_t unix_seconds);
 QString podcast_plain_description(const std::string& html);
 // "12:34" or "1:02:03" for a duration, empty when it carries none.
 QString podcast_duration_label(std::uint32_t seconds);
+// "35 Min." or "1 Std. 43 Min." ("35 min" / "1 hr 43 min") for the card rows of the
+// flat unplayed view, which show the length the way the reference's list does.
+QString podcast_duration_minutes_label(std::uint32_t seconds, bool english);
 // podcastBrowser.py:_episode_is_listened: an explicit mark wins, otherwise a
 // play count or a last-played stamp means "listened".
 bool podcast_episode_is_listened(const PodcastEpisode& episode);

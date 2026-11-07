@@ -64,6 +64,19 @@ QString podcast_duration_label(std::uint32_t seconds) {
     return QStringLiteral("%1:%2").arg(minutes).arg(rest, 2, 10, QLatin1Char('0'));
 }
 
+QString podcast_duration_minutes_label(std::uint32_t seconds, bool english) {
+    if (seconds == 0) return {};
+    // Whole minutes, rounded to the nearest one; a very short episode stays 1.
+    std::uint32_t total_minutes = (seconds + 30) / 60;
+    if (total_minutes == 0) total_minutes = 1;
+    const auto hours = total_minutes / 60, minutes = total_minutes % 60;
+    if (hours)
+        return english ? QStringLiteral("%1 hr %2 min").arg(hours).arg(minutes)
+                       : QStringLiteral("%1 Std. %2 Min.").arg(hours).arg(minutes);
+    return english ? QStringLiteral("%1 min").arg(total_minutes)
+                   : QStringLiteral("%1 Min.").arg(total_minutes);
+}
+
 bool podcast_episode_is_listened(const PodcastEpisode& episode) {
     // podcastBrowser.py:_episode_is_listened: the explicit mark wins, then a play
     // count or a last-played stamp.

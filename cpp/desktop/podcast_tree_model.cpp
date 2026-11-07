@@ -322,7 +322,8 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
         // the show, the date and the length for the card delegate.
         if (role == ShowTitleRole) return QString::fromStdString(feed.title);
         if (role == DateTextRole) return podcast_date_label(episode->pub_date);
-        if (role == DurationTextRole) return podcast_duration_label(episode->duration_seconds);
+        if (role == DurationTextRole)
+            return podcast_duration_minutes_label(episode->duration_seconds, english_);
     }
     if (role != Qt::DisplayRole) return {};
     if (show) return index.column() == 0 ? QString::fromStdString(feed.title) : QString{};

@@ -571,6 +571,10 @@ Window::Window(bool english) : english_(english) {
         reader_.cancel(); poll_.stop(); debounce_.stop(); snapshot_.reset(); candidate_.reset(); host_snapshot_.reset(); device_snapshot_.reset(); host_filter_ = {}; device_filter_ = {};
         tracks_->replace({}, {}); sources_->replace({}); pc_sources_->replace({}); pc_tree_->hide(); tree_->hide();
         podcast_poll_.stop(); podcast_progress_->hide(); podcasts_->close(); podcast_root_.clear();
+        // A closed catalogue has no show, episode or task left: refreshPodcastViews()
+        // empties the lists and greys the podcast buttons and menu entries instead of
+        // leaving them clickable.
+        refreshPodcastViews();
         podcast_refresh_running_ = false;
         podcast_feeds_->replace({}); podcast_episodes_->replace({}); setPodcastStatus(QString{}); podcast_dock_->hide();
         opening_ = false; committed_ = {}; requested_ = {}; setBusy(false); heading_->clear(); search_->clear(); close_->setEnabled(false); retranslate(); statusBar()->clearMessage();
@@ -1018,10 +1022,13 @@ Window::Window(bool english) : english_(english) {
     // transfer entry is the port's access point for the reference's gesture (drag onto
     // the iPod, Device menu -> manual transfer); it runs the same startTransfer().
     library_edit_tags_ = new QAction(this); library_edit_tags_->setObjectName("libraryEditTagsAction");
+    library_edit_tags_->setEnabled(false); // needs a selected local row (updateDeviceActions)
     connect(library_edit_tags_, &QAction::triggered, this, &Window::editLocalFileTags);
     library_remove_ = new QAction(this); library_remove_->setObjectName("libraryRemoveAction");
+    library_remove_->setEnabled(false); // needs a selected local row (updateDeviceActions)
     connect(library_remove_, &QAction::triggered, this, &Window::removeFromIndex);
     transfer_to_ipod_ = new QAction(this); transfer_to_ipod_->setObjectName("transferToIpodAction");
+    transfer_to_ipod_->setEnabled(false); // needs a device and a local selection
     connect(transfer_to_ipod_, &QAction::triggered, this, &Window::transferSelectedToDevice);
     connect(library_table, &QWidget::customContextMenuRequested, this, [this, library_table](const QPoint& point) {
         const auto index = library_table->indexAt(point);
@@ -1056,9 +1063,11 @@ Window::Window(bool english) : english_(english) {
     for (int index = 0; index < 4; ++index) library_group_->addItem(QString{});
     filter_layout->addWidget(library_group_);
     auto* library_rescan = new QPushButton; library_rescan->setObjectName(QStringLiteral("libraryRescan"));
+    library_rescan->setEnabled(false); // needs an open PC index (updateDeviceActions)
     connect(library_rescan, &QPushButton::clicked, this, &Window::rescanLibrary);
     filter_layout->addWidget(library_rescan);
     auto* library_edit_tags = new QPushButton; library_edit_tags->setObjectName(QStringLiteral("libraryEditTags"));
+    library_edit_tags->setEnabled(false); // needs a selected local row (updateDeviceActions)
     connect(library_edit_tags, &QPushButton::clicked, this, &Window::editLocalFileTags);
     filter_layout->addWidget(library_edit_tags);
     auto* library_filter = new QLineEdit; library_filter->setObjectName(QStringLiteral("libraryFilter"));
@@ -1094,6 +1103,7 @@ Window::Window(bool english) : english_(english) {
     library_playlists_header_->setTextFormat(Qt::PlainText);
     playlist_header_row->addWidget(library_playlists_header_, 1);
     auto* playlist_new = new QPushButton; playlist_new->setObjectName(QStringLiteral("libraryPlaylistsNew"));
+    playlist_new->setEnabled(false); // needs an open PC index (updateDeviceActions)
     connect(playlist_new, &QPushButton::clicked, this, &Window::createPlaylist);
     playlist_header_row->addWidget(playlist_new);
     group_layout->addLayout(playlist_header_row);
@@ -2563,6 +2573,24 @@ void Window::updateDeviceActions() {
         if (auto* row = findChild<QPushButton*>(QStringLiteral("libraryLocal%1").arg(index)))
             row->setEnabled(localCategoryReady(index));
     }
+    // The library page's toolbar and its context-menu actions are greyed whenever they
+    // cannot act: "Neu einlesen" needs the open PC index, "Tags bearbeiten…" and "Vom
+    // PC entfernen…" a selected local row, "Auf den iPod übertragen…" also a loaded
+    // device.
+    const bool pc_library = snapshot_ && snapshot_->host_index && !busy_;
+    bool local_selection = false;
+    if (auto* library_table = findChild<QTableView*>(QStringLiteral("libraryTable")))
+        if (library_table->selectionModel())
+            local_selection = library_table->selectionModel()->hasSelection();
+    if (auto* button = findChild<QPushButton*>(QStringLiteral("libraryRescan")))
+        button->setEnabled(pc_library);
+    if (auto* button = findChild<QPushButton*>(QStringLiteral("libraryEditTags")))
+        button->setEnabled(pc_library && local_selection);
+    if (library_playlists_new_) library_playlists_new_->setEnabled(pc_library);
+    if (library_edit_tags_) library_edit_tags_->setEnabled(pc_library && local_selection);
+    if (library_remove_) library_remove_->setEnabled(pc_library && local_selection);
+    if (transfer_to_ipod_)
+        transfer_to_ipod_->setEnabled(device_present && pc_library && local_selection);
     updateConnectionLabel();
 }
 
@@ -7330,14 +7358,16 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
                                       int feed_row) {
     // podcastTree.py:207-215 / localPodcastBrowser.py:313-320 plus the episode menu of
     // the unplayed view: the commands act on the row under the cursor, a show row
-    // expands to its episodes. The show entries (info, favorite, feed URL) need the
-    // feed, not an episode.
+    // expands to its episodes. Every entry stays in the menu and is only greyed out
+    // (`setEnabled(false)`) when it cannot act, so the menu looks the same everywhere
+    // and no entry pretends to work.
     bool downloadable = false;
     bool has_download = false;
     const bool single = rows.size() == 1 && rows.front().episode >= 0;
     if (feed_row < 0 && !rows.empty()) feed_row = rows.front().feed;
     const auto* feed =
         (podcast_feeds_ && feed_row >= 0) ? podcast_feeds_->feed(feed_row) : nullptr;
+    const bool active = podcasts_ && podcasts_->progress().active();
     for (const auto& row : rows) {
         const auto* entry = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
         if (!entry || row.episode < 0 ||
@@ -7350,66 +7380,72 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
     const PodcastEpisode* single_episode = nullptr;
     if (single && feed && rows.front().episode < static_cast<int>(feed->episodes.size()))
         single_episode = &feed->episodes[static_cast<std::size_t>(rows.front().episode)];
-    if (single_episode != nullptr) {
-        auto* play = menu->addAction(text("Wiedergeben", "Play"));
-        play->setEnabled(has_download);
+    const bool single_row = single_episode != nullptr;
+
+    auto* play = menu->addAction(text("Wiedergeben", "Play"));
+    play->setEnabled(single_row && has_download);
+    if (single_row) {
         const auto row = rows.front();
         connect(play, &QAction::triggered, this, [this, row] { playPodcastEpisode(row); });
     }
     auto* download = menu->addAction(
         single ? text("Folge laden", "Load episode") : text("Folgen laden", "Load episodes"));
-    download->setEnabled(downloadable);
+    download->setEnabled(!active && downloadable);
     connect(download, &QAction::triggered, this, [this, rows] { downloadPodcastRows(rows); });
     auto* send = menu->addAction(text("Auf den iPod", "To the iPod"));
-    send->setEnabled(deviceRootOf(device_snapshot_).has_value());
+    send->setEnabled(!rows.empty() && deviceRootOf(device_snapshot_).has_value());
     connect(send, &QAction::triggered, this, [this, rows] { transferPodcastRows(rows); });
     auto* remove_download = menu->addAction(text("Download entfernen…", "Remove download…"));
-    remove_download->setEnabled(has_download);
+    remove_download->setEnabled(!active && has_download);
     connect(remove_download, &QAction::triggered, this,
             [this, rows] { queuePodcastChanges(rows, 0); });
     menu->addSeparator();
     auto* listened = menu->addAction(text("Als gespielt markieren", "Mark as played"));
+    listened->setEnabled(!active && !rows.empty());
     connect(listened, &QAction::triggered, this,
             [this, rows] { queuePodcastChanges(rows, 1); });
     auto* unlistened = menu->addAction(text("Als ungehört markieren", "Mark as unplayed"));
+    unlistened->setEnabled(!active && !rows.empty());
     connect(unlistened, &QAction::triggered, this,
             [this, rows] { queuePodcastChanges(rows, 2); });
-    if (feed == nullptr) return;
     // The show entries of the reference's episode menu. "Im iTunes Store anzeigen" has
     // no counterpart in this application, so it is left out instead of being a dead
     // entry.
     menu->addSeparator();
     auto* info = menu->addAction(text("Podcastinformationen…", "Podcast Info…"));
+    info->setEnabled(feed != nullptr);
     connect(info, &QAction::triggered, this,
             [this, feed_row] { showPodcastInformation(feed_row); });
     auto* favorite = menu->addAction(text("Zu Favoriten hinzufügen", "Add to Favorites"));
     favorite->setCheckable(true);
-    favorite->setChecked(feed->favorite);
+    favorite->setChecked(feed != nullptr && feed->favorite);
+    favorite->setEnabled(feed != nullptr && !active);
     connect(favorite, &QAction::triggered, this, [this, feed_row](bool checked) {
         queuePodcastChanges(std::vector<PodcastRow>{{feed_row, -1}}, 3, checked);
     });
-    if (single_episode != nullptr) {
-        auto* dislike = menu->addAction(text("Gefällt mir nicht", "Dislike"));
-        dislike->setCheckable(true);
-        dislike->setChecked(single_episode->disliked);
+    auto* dislike = menu->addAction(text("Gefällt mir nicht", "Dislike"));
+    dislike->setCheckable(true);
+    dislike->setChecked(single_row && single_episode->disliked);
+    dislike->setEnabled(single_row && !active);
+    if (single_row) {
         const auto row = rows.front();
         connect(dislike, &QAction::triggered, this, [this, row](bool checked) {
             queuePodcastChanges(std::vector<PodcastRow>{row}, 4, checked);
         });
     }
     menu->addSeparator();
-    if (single_episode != nullptr && has_download) {
+    auto* save = menu->addAction(text("Folge speichern…", "Save episode…"));
+    save->setEnabled(single_row && has_download);
+    auto* copy = menu->addAction(text("Kopieren", "Copy"));
+    copy->setEnabled(single_row);
+    if (single_row) {
         const auto row = rows.front();
-        auto* save = menu->addAction(text("Folge speichern…", "Save episode…"));
         connect(save, &QAction::triggered, this, [this, row] { savePodcastEpisode(row); });
-    }
-    if (single_episode != nullptr) {
-        const auto row = rows.front();
-        auto* copy = menu->addAction(text("Kopieren", "Copy"));
         connect(copy, &QAction::triggered, this,
                 [this, row] { copyPodcastEpisodeTitle(row); });
     }
     auto* copy_url = menu->addAction(text("Podcast-URL kopieren", "Copy Podcast URL"));
+    copy_url->setEnabled(feed != nullptr);
     connect(copy_url, &QAction::triggered, this,
             [this, feed_row] { copyPodcastFeedUrl(feed_row); });
 }

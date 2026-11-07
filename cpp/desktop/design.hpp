@@ -145,6 +145,10 @@ inline QString style_sheet() {
     return expand_tokens(QStringLiteral(R"qss(
 QMainWindow, QDialog { background: {canvas}; }
 QWidget { color: {text_primary}; }
+/* Disabled controls must read as disabled: the sheet's QWidget colour would
+   otherwise keep their text at the normal colour. Menu items are drawn by the
+   style, so they need their own disabled rule. */
+QWidget:disabled { color: {text_disabled}; }
 #podsyncHeader { background: {canvas}; border-bottom: 1px solid {border_subtle}; }
 #headerBrand { color: {text_primary}; font-size: {font_xl}pt; font-weight: 700; }
 #headerConnection { color: {text_tertiary}; font-size: {font_xs}pt; font-weight: 600; padding: 5px 10px; }
@@ -174,16 +178,19 @@ QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_s
 QPushButton { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 5px 12px; color: {text_primary}; }
 QPushButton:hover { background: {surface_raised}; }
 QPushButton:pressed { background: {surface_hover}; }
-QPushButton:disabled { color: {text_disabled}; border-color: {border_subtle}; }
+QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
 QTableView, QTreeView, QListView, QListWidget { background: {canvas}; alternate-background-color: {background_alt}; border: none; color: {text_primary}; selection-background-color: {surface_raised}; selection-color: #FFFFFF; }
 QHeaderView::section { background: {background_alt}; color: {text_tertiary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 5px 8px; font-weight: 600; }
 QTableCornerButton::section { background: {background_alt}; border: none; }
 QMenuBar { background: transparent; color: {text_secondary}; }
 QMenuBar::item { background: transparent; padding: 8px 12px; border-radius: {control_radius}px; }
 QMenuBar::item:selected { background: {surface_hover}; color: {text_primary}; }
+QMenuBar::item:disabled { color: {text_disabled}; }
 QMenu { background: {surface}; border: 1px solid {border_subtle}; padding: 4px; }
 QMenu::item { padding: 5px 24px 5px 12px; border-radius: 4px; }
 QMenu::item:selected { background: {accent}; color: {canvas}; }
+QMenu::item:disabled { color: {text_disabled}; }
+QMenu::item:disabled:selected { background: transparent; color: {text_disabled}; }
 QMenu::separator { height: 1px; background: {border_subtle}; margin: 4px 8px; }
 QSplitter::handle { background: {background_alt}; }
 #browserTrack { background: {background_alt}; border-left: 1px solid {border_subtle}; }
