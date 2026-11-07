@@ -1,7 +1,10 @@
 # Private SDK bootstrap and Python reference checks. The built application never runs Python.
+feedparser==6.0.14
+mutagen==1.48.1
+numpy==2.5.3
+orjson==3.13.0
+pillow==11.3.0
+pycryptodome==3.23.0
 requests==2.34.2
 tzdata==2026.4
-pycryptodome==3.23.0
-Pillow==11.3.0
-numpy==2.5.3
 

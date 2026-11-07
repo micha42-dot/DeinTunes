@@ -2132,7 +2132,8 @@ Radiowissen, 99% Invisible, Stay Forever), die Statuszeile der Seite bleibt leer
 also kein Ladefehler und kein leerer Katalog. `ctest` → 65/65.
 
 Start gegen die echten Daten:
-`DeinTunes.exe --data-dir "C:\Users\Michael\Desktop\PodSync\runtime\native-state"`.
+`DeinTunes.exe --data-dir "<Datenordner>"` (Beispiel:
+`cpp/build-Qt-Release/realdata`).
 
 **Nächste Vorlagen-Lücken** (in `settings.json` der Vorlage belegt):
 `show_art_in_tracklist: true` (Cover in den Listenzeilen statt der 166-px-Spalte) und

@@ -1,5 +1,0 @@
-# Match the inspected upstream project's Ruff policy.
-line-length = 320
-target-version = "py311"
-[lint]
-select = ["B", "E", "F", "I", "UP"]
