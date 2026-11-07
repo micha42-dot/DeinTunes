@@ -889,6 +889,7 @@ private:
                *podcast_mode_loaded_ = nullptr;
     QComboBox* podcast_latest_range_ = nullptr;
     QPushButton* podcast_more_ = nullptr, *podcast_all_ = nullptr;
+    QWidget* podcast_episode_row_ = nullptr;
     // The feed poll follows the list that names the feeds: the subscription list of the
     // left pane for the PC catalogue. It sits in its own row so the button keeps its
     // natural width and stays centred instead of stretching over the whole pane.

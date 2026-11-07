@@ -1534,11 +1534,14 @@ Window::Window(bool english) : english_(english) {
     auto podcast_page = new QWidget; podcast_page->setObjectName(QStringLiteral("pagePodcasts"));
     podcast_page->setProperty("available", true);
     auto podcast_layout = new QVBoxLayout(podcast_page);
-    podcast_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::CONTROL_GAP, style::design::PAGE_MARGIN, style::design::CONTROL_GAP); podcast_layout->setSpacing(style::design::CONTROL_GAP);
+    podcast_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::CONTENT_GAP, style::design::PAGE_MARGIN, style::design::CONTENT_GAP); podcast_layout->setSpacing(style::design::CONTROL_GAP);
     auto* podcast_title = new QLabel; podcast_title->setObjectName(QStringLiteral("podcastPageTitle"));
     podcast_title->setTextFormat(Qt::PlainText); podcast_layout->addWidget(podcast_title);
     auto* podcast_hint = new QLabel; podcast_hint->setObjectName(QStringLiteral("podcastPageHint"));
-    podcast_hint->setTextFormat(Qt::PlainText); podcast_hint->setWordWrap(true); podcast_layout->addWidget(podcast_hint);
+    podcast_hint->setTextFormat(Qt::PlainText);
+    podcast_hint->setWordWrap(true);
+    podcast_hint->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    podcast_layout->addWidget(podcast_hint);
     // Manual feed poll (podcastBrowser toolbar): the automatic timer must not be
     // the only way to query an RSS feed. Same slot as the dock button, so both
     // entries behave identically. It sits directly under the subscription list of the
@@ -1558,20 +1561,15 @@ Window::Window(bool english) : english_(english) {
     // that, which cut the label (its hint is wider with the sheet's padding). The
     // stretch keeps the reference's left-aligned buttons at their natural width.
     auto* podcast_toolbar = new QWidget;
+    auto* podcast_toolbar_layout = new QHBoxLayout(podcast_toolbar);
+    podcast_toolbar_layout->setContentsMargins(0, 0, 0, 0); podcast_toolbar_layout->setSpacing(4);
     auto* podcast_page_subscribe = make_button("podcastPageSubscribe", podcast_toolbar);
     podcast_page_subscribe->setProperty("primary", true); // one calm action of the page
+    podcast_page_subscribe->setProperty("compact", true); // one row with the mode pills
     connect(podcast_page_subscribe, &QPushButton::clicked, this, &Window::subscribePodcast);
-    auto* podcast_toolbar_layout = new QVBoxLayout(podcast_toolbar);
-    podcast_toolbar_layout->setContentsMargins(0, 0, 0, 0); podcast_toolbar_layout->setSpacing(style::design::CONTROL_GAP);
-    // Row 1: the one action button of the reference's toolbar
-    // (localPodcastBrowser.py:85-89). The feed poll lives in the left pane under the
-    // subscription list it refreshes.
-    auto* podcast_tools = new QHBoxLayout;
-    podcast_tools->setContentsMargins(0, 0, 0, 0); podcast_tools->setSpacing(8);
-    podcast_tools->addStretch(1);
-    podcast_tools->addWidget(podcast_page_subscribe);
-    podcast_toolbar_layout->addLayout(podcast_tools);
-    // Row 2: "Podcastreihen" / "Neueste Podcasts" / "Geladene Podcasts" of the browser
+    podcast_toolbar_layout->addWidget(podcast_page_subscribe);
+    podcast_toolbar_layout->addStretch(1);
+    // "Podcastreihen" / "Neueste Podcasts" / "Geladene Podcasts" of the browser
     // toolbar, plus the range box of the latest list. A flow layout wraps the buttons
     // onto a second line on a narrow page instead of squeezing a label below its hint
     // (the reference uses the same layout for its feed settings strip).
@@ -1611,6 +1609,7 @@ Window::Window(bool english) : english_(english) {
     podcast_latest_range_->hide();
     connect(podcast_latest_range_, &QComboBox::currentIndexChanged, this,
             [this](int) { applyPodcastLatestRange(); });
+    podcast_latest_range_->setFixedHeight(28); // one row with the pills, no extra air
     podcast_modes->addWidget(podcast_latest_range_);
     podcast_toolbar_layout->addLayout(podcast_modes);
     podcast_layout->addWidget(podcast_toolbar);
@@ -1733,6 +1732,9 @@ Window::Window(bool english) : english_(english) {
     auto* episode_actions = new QHBoxLayout;
     episode_actions->setContentsMargins(0, 0, 0, 0);
     episode_actions->setSpacing(8);
+    auto* episode_actions_row = new QWidget;
+    episode_actions_row->setObjectName(QStringLiteral("podcastEpisodeActions"));
+    episode_actions_row->setLayout(episode_actions);
     podcast_more_ = new QPushButton;
     podcast_more_->setObjectName(QStringLiteral("podcastMoreEpisodes"));
     podcast_more_->setProperty("compact", true);
@@ -1757,10 +1759,12 @@ Window::Window(bool english) : english_(english) {
     });
     episode_actions->addWidget(podcast_all_);
     episode_actions->addStretch(1);
-    podcast_layout->addLayout(episode_actions);
+    podcast_layout->addWidget(episode_actions_row);
     podcast_episode_actions_ = episode_actions;
+    podcast_episode_row_ = episode_actions_row;
     podcast_more_->hide();
     podcast_all_->hide();
+    episode_actions_row->hide();
     // No stored subscription: the page offers to add one instead of showing an empty
     // tree, including the file import (OPML or the XML export of an iTunes library).
     podcast_empty_ = createPodcastEmptyState(podcast_page);
@@ -1770,7 +1774,9 @@ Window::Window(bool english) : english_(english) {
     // carries the same text, but it is hidden unless the user opens it, so the page
     // needs its own copy - otherwise a refresh would run silently.
     auto* podcast_page_status = new QLabel; podcast_page_status->setObjectName(QStringLiteral("podcastPageStatus"));
-    podcast_page_status->setTextFormat(Qt::PlainText); podcast_page_status->setWordWrap(true);
+    podcast_page_status->setTextFormat(Qt::PlainText);
+    podcast_page_status->setWordWrap(true);
+    podcast_page_status->hide(); // only takes space when it has something to say
     podcast_layout->addWidget(podcast_page_status);
     // One selection for both places: a tree row selects the same feed and episode
     // the dock and the actions read.
@@ -5407,9 +5413,13 @@ void Window::openPodcasts(bool device_source) {
 void Window::setPodcastStatus(const QString& message) {
     // One text for both surfaces: the dock (only visible on request) and the page,
     // which is the surface the reference shows (podcastBrowser._set_status).
-    if (podcast_status_) podcast_status_->setText(message);
-    if (auto* label = findChild<QLabel*>(QStringLiteral("podcastPageStatus")))
+    // Wrapped like the hint, so nothing clips: the fit test forbids cut-off text.
+    if (podcast_status_) { podcast_status_->setText(message); podcast_status_->setToolTip(QString{}); podcast_status_->setVisible(!message.isEmpty()); }
+    if (auto* label = findChild<QLabel*>(QStringLiteral("podcastPageStatus"))) {
         label->setText(message);
+        label->setToolTip(QString{});
+        label->setVisible(!message.isEmpty());
+    }
 }
 
 void Window::placeFeedPoll() {
@@ -5472,15 +5482,13 @@ void Window::updatePodcastMode() {
     // (podsyncHeader.py offers both paths through the same sidebar category).
     auto* hint = findChild<QLabel*>(QStringLiteral("podcastPageHint"));
     if (!hint) return;
-    hint->setText(podcast_local_
-                      ? text("Abos dieses PCs. Sie brauchen kein Gerät; neue Abos und Downloads "
-                             "liegen unter „library/podcasts“.",
-                             "Subscriptions of this PC. No device is needed; new subscriptions "
-                             "and downloads live under \"library/podcasts\".")
-                      : text("Abos des geöffneten Geräts. Die Auswahl gilt auch für die "
-                             "Geräteansicht.",
-                             "Subscriptions of the open device. The selection also drives the "
-                             "device view."));
+    const auto hint_text = podcast_local_
+                       ? text("PC-Abos - ohne Geraet. Neu: unter \"library/podcasts\".",
+                              "PC subscriptions - no device needed. New: under \"library/podcasts\".")
+                       : text("Abos des Geraets - Auswahl gilt auch fuer die Geraeteansicht.",
+                              "Device subscriptions - selection drives the device view.");
+    hint->setText(hint_text);
+    hint->setToolTip(QString{}); // short enough for one line, nothing clips
     placeFeedPoll();
     if (podcast_tree_) {
         // The device holds a finite number of episodes: the page lists them all at once,
@@ -5688,6 +5696,7 @@ void Window::updatePodcastEpisodeButtons() {
                       podcast_tree_->fetchedCount(row) < podcast_tree_->visibleCount(row);
     podcast_more_->setVisible(more);
     podcast_all_->setVisible(more);
+    if (podcast_episode_row_) podcast_episode_row_->setVisible(more);
 }
 
 void Window::applyPodcastLatestRange() {
