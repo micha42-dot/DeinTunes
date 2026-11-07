@@ -177,6 +177,9 @@ public:
     int pageCount() const;
     Sidebar* sidebar() const { return sidebar_; }
     void setEnglish(bool english);
+    // 0 = system, 1 = light, 2 = dark. Applies the chosen palette and repaints.
+    void applyTheme(int index);
+    int themeIndex() const;
     // The library sync preview without a dialog: scans the configured folders,
     // compares them with the open device and returns the review. Read-only;
     // std::nullopt plus `error` when no preview can be built.

@@ -8,8 +8,11 @@
 // header invents a value; each constant keeps the reference location it was
 // taken from so a later reference change can be traced.
 #include <QChar>
+#include <QGuiApplication>
 #include <QLatin1String>
 #include <QString>
+#include <QStyleHints>
+#include <QWidget>
 #include <utility>
 
 namespace deintunes::desktop::qt::style {
@@ -90,47 +93,65 @@ inline constexpr int PODCAST_FEED_ICON = 36;    // podcastBrowser.py:1837 (show 
 inline constexpr int PODCAST_FEED_ROW_HEIGHT = 48;  // the port's two-line show row (§89)
 } // namespace design
 
-// ── palette (native/src/iopenpod/themes/podsync-dark.json) ──────────────────
-// The paint name after the arrow is what the reference asks for
-// (styles.py paint_css("surface.default") and friends).
-inline constexpr auto canvas = "#1C1D20";          // background      → canvas.default
-inline constexpr auto background_alt = "#222428";  // background_alt  → surface.inset
-inline constexpr auto surface = "#292C31";         // surface         → surface.default
-inline constexpr auto surface_raised = "#33373D";  // surface_raised  → surface.raised
-inline constexpr auto surface_hover = "#454C57";   //                 → surface.hover
-inline constexpr auto border_default = "#454C57";  // border          → border.default
-inline constexpr auto border_subtle = "#33373D";   //                 → border.subtle
-inline constexpr auto text_primary = "#F1F2F4";    // text_primary    → text.primary
-inline constexpr auto text_secondary = "#C3C8D0";  // text_secondary  → text.secondary
-inline constexpr auto text_tertiary = "#A0A8B4";   // text_tertiary   → text.tertiary
-inline constexpr auto text_disabled = "#7D8794";   // text_disabled   → text.disabled
-inline constexpr auto accent = "#73ADFF";          // accent          → control.primary.fill
-inline constexpr auto accent_light = "#9AC3FF";    // accent_light    → control.primary.hover_fill
-inline constexpr auto danger = "#FF8993";          // danger
-inline constexpr auto success = "#65D49A";         // success         → status.success.text
-inline constexpr auto warning = "#EFBC69";         // warning
+// ── palette: two restrained sets, dark and light ──────────────────────────
+// One dusty blue-grey accent per mode, no pure white, no pure black. The sheet
+// below reads the functions so the theme switch repaints everything at once.
+enum class Theme { dark, light };
+inline Theme active_theme = Theme::dark;
+inline const char* canvas_dark = "#1C1D20";          inline const char* canvas_light = "#EDEEF0";
+inline const char* background_alt_dark = "#222428";  inline const char* background_alt_light = "#E2E4E8";
+inline const char* surface_dark = "#292C31";         inline const char* surface_light = "#D8DBDF";
+inline const char* surface_raised_dark = "#33373D";  inline const char* surface_raised_light = "#CCCFD4";
+inline const char* surface_hover_dark = "#454C57";   inline const char* surface_hover_light = "#BFC4CB";
+inline const char* border_default_dark = "#454C57";  inline const char* border_default_light = "#A9B0B9";
+inline const char* border_subtle_dark = "#33373D";   inline const char* border_subtle_light = "#C6CBD1";
+inline const char* text_primary_dark = "#F1F2F4";    inline const char* text_primary_light = "#24272B";
+inline const char* text_secondary_dark = "#C3C8D0";  inline const char* text_secondary_light = "#4A5058";
+inline const char* text_tertiary_dark = "#A0A8B4";   inline const char* text_tertiary_light = "#6B7280";
+inline const char* text_disabled_dark = "#7D8794";   inline const char* text_disabled_light = "#9AA1AB";
+inline const char* accent_dark = "#73ADFF";          inline const char* accent_light = "#3E6FA8";
+inline const char* accent_soft_dark = "#9AC3FF";     inline const char* accent_soft_light = "#6E99C9";
+inline const char* success_dark = "#65D49A";         inline const char* success_light = "#3E8E5F";
+inline const char* danger_dark = "#FF8993";          inline const char* danger_light = "#B34A54";
+inline const char* warning_dark = "#EFBC69";         inline const char* warning_light = "#9A7422";
+inline const char* canvas() { return active_theme == Theme::light ? canvas_light : canvas_dark; }           // background      → canvas.default
+inline const char* background_alt() { return active_theme == Theme::light ? background_alt_light : background_alt_dark; } // background_alt  → surface.inset
+inline const char* surface() { return active_theme == Theme::light ? surface_light : surface_dark; }         // surface         → surface.default
+inline const char* surface_raised() { return active_theme == Theme::light ? surface_raised_light : surface_raised_dark; } // surface_raised  → surface.raised
+inline const char* surface_hover() { return active_theme == Theme::light ? surface_hover_light : surface_hover_dark; }   //                 → surface.hover
+inline const char* border_default() { return active_theme == Theme::light ? border_default_light : border_default_dark; } // border          → border.default
+inline const char* border_subtle() { return active_theme == Theme::light ? border_subtle_light : border_subtle_dark; }   //                 → border.subtle
+inline const char* text_primary() { return active_theme == Theme::light ? text_primary_light : text_primary_dark; }    // text_primary    → text.primary
+inline const char* text_secondary() { return active_theme == Theme::light ? text_secondary_light : text_secondary_dark; } // text_secondary  → text.secondary
+inline const char* text_tertiary() { return active_theme == Theme::light ? text_tertiary_light : text_tertiary_dark; }   // text_tertiary   → text.tertiary
+inline const char* text_disabled() { return active_theme == Theme::light ? text_disabled_light : text_disabled_dark; }  // text_disabled   → text.disabled
+inline const char* accent() { return active_theme == Theme::light ? accent_light : accent_dark; }          // accent          → control.primary.fill
+inline const char* accent_soft() { return active_theme == Theme::light ? accent_soft_light : accent_soft_dark; } // → control.primary.hover_fill
+inline const char* danger() { return active_theme == Theme::light ? danger_light : danger_dark; }          // danger
+inline const char* success() { return active_theme == Theme::light ? success_light : success_dark; }         // success         → status.success.text
+inline const char* warning() { return active_theme == Theme::light ? warning_light : warning_dark; }         // warning
 
-// One table for the {token} placeholders of the sheet below: colours keep the
-// literal from the theme file, measurements their constant, so the sheet cannot
-// drift away from the two lists above.
+// One table for the {token} placeholders of the sheet below: colours call the
+// theme functions, measurements their constant, so the sheet cannot drift away
+// from the two lists above and follows the active theme.
 inline QString expand_tokens(QString css) {
     const std::pair<const char*, QString> tokens[] = {
-        {"canvas", QLatin1String(canvas)},
-        {"background_alt", QLatin1String(background_alt)},
-        {"surface", QLatin1String(surface)},
-        {"surface_raised", QLatin1String(surface_raised)},
-        {"surface_hover", QLatin1String(surface_hover)},
-        {"border_default", QLatin1String(border_default)},
-        {"border_subtle", QLatin1String(border_subtle)},
-        {"text_primary", QLatin1String(text_primary)},
-        {"text_secondary", QLatin1String(text_secondary)},
-        {"text_tertiary", QLatin1String(text_tertiary)},
-        {"text_disabled", QLatin1String(text_disabled)},
-        {"accent", QLatin1String(accent)},
-        {"accent_light", QLatin1String(accent_light)},
-        {"danger", QLatin1String(danger)},
-        {"success", QLatin1String(success)},
-        {"warning", QLatin1String(warning)},
+        {"canvas", QLatin1String(canvas())},
+        {"background_alt", QLatin1String(background_alt())},
+        {"surface", QLatin1String(surface())},
+        {"surface_raised", QLatin1String(surface_raised())},
+        {"surface_hover", QLatin1String(surface_hover())},
+        {"border_default", QLatin1String(border_default())},
+        {"border_subtle", QLatin1String(border_subtle())},
+        {"text_primary", QLatin1String(text_primary())},
+        {"text_secondary", QLatin1String(text_secondary())},
+        {"text_tertiary", QLatin1String(text_tertiary())},
+        {"text_disabled", QLatin1String(text_disabled())},
+        {"accent", QLatin1String(accent())},
+        {"accent_light", QLatin1String(accent_soft())},
+        {"danger", QLatin1String(danger())},
+        {"success", QLatin1String(success())},
+        {"warning", QLatin1String(warning())},
         {"font_xs", QString::number(metrics::FONT_XS)},
         {"font_sm", QString::number(metrics::FONT_SM)},
         {"font_md", QString::number(metrics::FONT_MD)},
@@ -175,7 +196,7 @@ QWidget:disabled { color: {text_disabled}; }
 #podsyncLibrary QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; }
 #podsyncLibrary QPushButton:hover { background: {surface_hover}; }
 #podsyncLibrary QPushButton:pressed { background: {surface}; }
-#podsyncLibrary QPushButton:checked { background: {surface_raised}; color: {text_primary}; font-weight: 600; }
+#podsyncLibrary QPushButton:checked { background: {accent}; color: {canvas}; }
 #podsyncLibrary QPushButton:disabled { color: {text_disabled}; background: transparent; }
 #sidebar { background: {canvas}; border: none; border-left: 1px solid {border_subtle}; }
 /* device pane: transparent frame that turns accent while a drop is over it
@@ -184,7 +205,7 @@ QScrollArea#podsyncDevicePane { background: {canvas}; border: 2px solid transpar
 QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {accent}; }
 #sidebar QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; font-weight: 400; }
 #sidebar QPushButton:hover { background: {surface_hover}; }
-#sidebar QPushButton:checked { background: {surface_raised}; color: {text_primary}; font-weight: 600; }
+#sidebar QPushButton:checked { background: {accent}; color: {canvas}; }
 #sidebar QPushButton:disabled { color: {text_disabled}; background: transparent; }
 /* a drop over a category row marks that row (podcastDrag.py:31-36) */
 #sidebar QPushButton[podsyncDropActive="true"] { border: 2px solid {accent}; }
@@ -207,6 +228,12 @@ QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_s
 QPushButton { padding: 6px 16px; font-size: 10pt; text-align: center; }
 #pageSync QPushButton { font-size: 9pt; }
 #sidebarDeviceActions QPushButton { font-size: 9pt; padding: 3px 4px; min-height: 24px; }
+/* ── Variante C „Akzent-Navigation" (fest eingebaut): Primär-Buttons tragen den
+   gedeckten Akzent, Hover/Pressed bleiben dezent, Disabled fällt zurück. */
+QPushButton[primary="true"] { background: {accent}; color: {canvas}; border: 1px solid {accent}; font-weight: 600; }
+QPushButton[primary="true"]:hover { background: {accent_light}; border-color: {accent_light}; }
+QPushButton[primary="true"]:pressed { background: {accent}; border-color: {accent}; }
+QPushButton[primary="true"]:disabled { background: {surface}; border-color: {border_subtle}; color: {text_disabled}; }
 #sidebarSelectDevice { min-width: 0; }
 #sidebarEject { min-width: 0; }
 QDialogButtonBox QPushButton { min-width: 96px; }
@@ -262,9 +289,22 @@ QTabBar::tab:selected { background: {surface}; color: {text_primary}; }
 inline QString connection_style(bool connected) {
     return QStringLiteral("font-size: %1pt; font-weight: 600; color: %2; padding: %3px %4px;")
         .arg(metrics::FONT_XS)
-        .arg(QLatin1String(connected ? success : text_tertiary))
+        .arg(QLatin1String(connected ? success() : text_tertiary()))
         .arg(design::CONNECTION_PADDING_V)
         .arg(design::CONNECTION_PADDING_H);
+}
+
+// The theme switch: pick the palette, then repaint the whole window from it.
+inline void apply_theme(QWidget* window, Theme theme) {
+    active_theme = theme;
+    if (window) window->setStyleSheet(style_sheet());
+    if (window) {
+        for (auto* list : window->findChildren<QWidget*>()) {
+            if (list) list->update();
+        }
+    }
+    QGuiApplication::styleHints()->setColorScheme(
+        theme == Theme::light ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
 }
 
 } // namespace deintunes::desktop::qt::style

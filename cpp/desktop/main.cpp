@@ -99,6 +99,8 @@ int main(int argc, char** argv) {
     if (parser.isSet("fetch-feed")) return fetch_feed_probe(parser.value("fetch-feed"));
     {
         // settings_schema.py:29-31: auto leaves the scheme to the operating system.
+        // The window repaints itself from the stored mode on construction
+        // (Window::retranslate calls applyTheme), so main only seeds Qt's scheme.
         const auto mode = settings.themeMode();
         QGuiApplication::styleHints()->setColorScheme(
             mode == QLatin1String("light") ? Qt::ColorScheme::Light

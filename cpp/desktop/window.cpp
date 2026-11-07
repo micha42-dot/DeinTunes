@@ -286,7 +286,7 @@ protected:
         const QRectF shape = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         const auto radius = static_cast<qreal>(style::design::CONTROL_RADIUS);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(QLatin1String(style::accent)));
+        painter.setBrush(QColor(QLatin1String(style::accent())));
         painter.drawRoundedRect(shape, radius, radius);
         if (progress_ > 0) {
             painter.save();
@@ -296,10 +296,15 @@ protected:
             painter.fillRect(QRectF(shape.left(), shape.top(),
                                     shape.width() * static_cast<qreal>(progress_) / 1000.0,
                                     shape.height()),
-                             QColor(QLatin1String(style::accent_light)));
+                             QColor(QLatin1String(style::accent_soft())));
             painter.restore();
         }
-        painter.setPen(QColor(QLatin1String(style::canvas)));
+        // The dark palette paints light text on the accent; the muted light accent
+        // keeps the dark text, so both modes stay readable.
+        const auto text_colour = style::active_theme == style::Theme::light
+                                     ? QColor(QLatin1String(style::text_primary()))
+                                     : QColor(QLatin1String(style::canvas()));
+        painter.setPen(text_colour);
         painter.setFont(font());
         painter.drawText(rect(), Qt::AlignCenter, text());
     }
@@ -388,7 +393,7 @@ public:
         // colour because the tint stays light; the sheet's white selection text would be
         // unreadable on it in the light palette.
         if (selected || hovered) {
-            const QColor accent(QLatin1String(style::accent));
+            const QColor accent(QLatin1String(style::accent()));
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing, true);
             painter->setPen(Qt::NoPen);
@@ -936,11 +941,13 @@ Window::Window(bool english) : english_(english) {
         applyQuickActionsSetting();
     });
     // "Erscheinungsbild": the reference offers Light and Dark. The port adds
-    // "System" because Qt reports the OS colour scheme to the dark palette.
+    // "System" because Qt reports the OS colour scheme. Unlike the earlier port
+    // state - which only flipped Qt's colour scheme while the sheet stayed dark -
+    // the switch repaints the whole window from the chosen palette.
     auto scheme = view->addMenu(QString{}); scheme->setObjectName("themeMenu"); theme_menu_ = scheme; auto themeGroup = new QActionGroup(this); // :84
     for (int i = 0; i < 3; ++i) {
         auto action = scheme->addAction(QString{}); action->setObjectName(QStringLiteral("theme%1").arg(i)); action->setCheckable(true); themeGroup->addAction(action); action->setChecked(i == 0);
-        connect(action, &QAction::triggered, this, [i] { QGuiApplication::styleHints()->setColorScheme(i == 1 ? Qt::ColorScheme::Light : i == 2 ? Qt::ColorScheme::Dark : Qt::ColorScheme::Unknown); });
+        connect(action, &QAction::triggered, this, [this, i] { applyTheme(i); });
     }
     auto language = view->addMenu(QString{}); language->setObjectName("languageMenu"); language_menu_ = language; auto languageGroup = new QActionGroup(this); // :85
     for (int i = 0; i < 2; ++i) {
@@ -1528,6 +1535,7 @@ Window::Window(bool english) : english_(english) {
     // which is what the reference does as well (":59-62 - actions live in the app
     // menu, the toolbar keeps the status text").
     auto* podcast_page_subscribe = new QPushButton; podcast_page_subscribe->setObjectName(QStringLiteral("podcastPageSubscribe"));
+    podcast_page_subscribe->setProperty("primary", true); // Variante C: die eine Aktion der Seite
     connect(podcast_page_subscribe, &QPushButton::clicked, this, &Window::subscribePodcast);
     // A toolbar row instead of a bare widget: a QPushButton in a QVBoxLayout
     // stretches over the whole page, and the port used a fixed 220 px cap against
@@ -2038,9 +2046,7 @@ Window::Window(bool english) : english_(english) {
                                        : QStringLiteral("auto");
         settings_store_.setThemeMode(mode);
         commitSettings();
-        QGuiApplication::styleHints()->setColorScheme(index == 1 ? Qt::ColorScheme::Light
-                                                    : index == 2 ? Qt::ColorScheme::Dark
-                                                                 : Qt::ColorScheme::Unknown);
+        applyTheme(index);
     });
     connect(settings_log_, &QLineEdit::editingFinished, this, [this] {
         settings_store_.setLogDirectory(settings_log_->text().trimmed());
@@ -2322,6 +2328,17 @@ Window::Window(bool english) : english_(english) {
     }
 }
 QString Window::text(const char* german, const char* english) const { return QString::fromUtf8(english_ ? english : german); }
+int Window::themeIndex() const {
+    const auto mode = settings_store_.themeMode();
+    return mode == QLatin1String("light") ? 1 : mode == QLatin1String("dark") ? 2 : 0;
+}
+void Window::applyTheme(int index) {
+    // \"auto\" follows the OS; explicit choices map to the muted palettes of design.hpp.
+    // The earlier port only flipped Qt's colour scheme here and left its hardcoded
+    // dark sheet in place, so \"Hell\" did nothing visible.
+    const bool light = index == 1 || (index == 0 && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light);
+    style::apply_theme(this, light ? style::Theme::light : style::Theme::dark);
+}
 void Window::setEnglish(bool english) {
     QCoreApplication::removeTranslator(&translation_);
     if (!english && (translation_.load("qtbase_de", QCoreApplication::applicationDirPath() + "/translations") || translation_.load("qtbase_de", QLibraryInfo::path(QLibraryInfo::TranslationsPath)))) QCoreApplication::installTranslator(&translation_);
@@ -2383,6 +2400,18 @@ void Window::retranslate() {
     theme_menu_->setTitle(text("Erscheinungsbild", "Appearance"));
     const char* de[]{"System", "Hell", "Dunkel"}, *en[]{"System", "Light", "Dark"};
     for (int i = 0; i < 3; ++i) findChild<QAction*>(QStringLiteral("theme%1").arg(i))->setText(QString::fromUtf8(english_ ? en[i] : de[i]));
+    {
+        // The menu group and the settings box mirror the stored mode; the sheet
+        // itself follows one line below.
+        const int index = themeIndex();
+        if (auto* action = findChild<QAction*>(QStringLiteral("theme%1").arg(index)))
+            action->setChecked(true);
+        if (settings_theme_) {
+            QSignalBlocker block(settings_theme_);
+            settings_theme_->setCurrentIndex(index);
+        }
+        applyTheme(index);
+    }
     language_menu_->setTitle(text("Sprache / Language", "Sprache / Language"));
     findChild<QAction*>(QStringLiteral("language%1").arg(english_ ? 1 : 0))->setChecked(true);
     podcast_menu_->setTitle(text("&Podcast", "&Podcast"));

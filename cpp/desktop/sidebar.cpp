@@ -451,6 +451,7 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
     // the wider button, not both equally.
     select_device_button_ = new QPushButton;                        // sidebar.py:988
     select_device_button_->setObjectName(QStringLiteral("sidebarSelectDevice"));
+    select_device_button_->setProperty("primary", true); // Variante C: Geräte wählen
     select_device_button_->setCursor(Qt::PointingHandCursor);
     connect(select_device_button_, &QPushButton::clicked, this, [this] {
         if (select_device_activated) select_device_activated();

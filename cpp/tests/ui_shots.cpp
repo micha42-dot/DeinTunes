@@ -5,9 +5,11 @@
 //   ui-shots [database] [language de|en]
 //   ui-shots --fixture <dir> [de|en]
 //   ui-shots --check            (walk a generated device fixture, fail on findings)
+//   ui-shots --mockup final [light] (the shipped look as PNG under ui-shots/mockups)
 //
 // Runs with QT_QPA_PLATFORM=offscreen; QWidget::grab() does not need a screen.
 #include "window.hpp"
+#include "design.hpp"
 #include "playlist_rules_dialog.hpp"
 #include "smart_rules.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
@@ -54,6 +56,16 @@ QString widget_path(const QString& parent, const QWidget* widget) {
                           ? QString::fromLatin1(widget->metaObject()->className())
                           : widget->objectName();
     return parent.isEmpty() ? name : parent + QLatin1Char('/') + name;
+}
+
+// ── final look (shipped): Variante C „Akzent-Navigation" ────────────────────
+// The mockup flag is retired: variant C is the shipped sheet now, so --mockup
+// only keeps an empty overlay for the file-name contract of older scripts.
+QString mockup_overlay(char variant) {
+    (void)variant;
+    // No overlay: the shipped sheet IS variant C. Kept so older --mockup calls
+    // still render the real window instead of failing on an unknown variant.
+    return {};
 }
 
 // Everything the pixels cannot tell: wording, size, visibility and whether a text
@@ -349,6 +361,71 @@ int main(int argc, char** argv) {
     if (check && !scratch.isValid()) {
         std::cerr << "could not create the temporary directory\n";
         return 1;
+    }
+    // Final look (shipped): the window itself, dark plus an optional "light" pass.
+    // --mockup final [light] renders the real sheet into ui-shots/mockups; the
+    // old a|b|c flags map onto the same final window.
+    {
+        int at = arguments.indexOf(QStringLiteral("--mockup"));
+        if (at >= 0) {
+            const QString which = arguments.value(at + 1).toLower();
+            const char variant = which.isEmpty() ? 'c' : which.at(0).toLatin1();
+            if (variant != 'a' && variant != 'b' && variant != 'c' && variant != 'f') {
+                std::cerr << "unknown mockup, want final (a, b, c map to it too)\n";
+                return 1;
+            }
+            QTemporaryDir fixture_dir;
+            if (!fixture_dir.isValid() || !fixture::write(fixture_dir.path())) {
+                std::cerr << "could not create the device fixture\n";
+                return 1;
+            }
+            const bool english = arguments.contains(QStringLiteral("en"));
+            const bool light = arguments.contains(QStringLiteral("light"));
+            Window window(english);
+            window.resize(1400, 900);
+            // The wanted theme lands before the window shows, like the stored mode
+            // does at startup (main seeds Qt, retranslate applies the palette).
+            if (light)
+                deintunes::desktop::qt::style::apply_theme(
+                    &window, deintunes::desktop::qt::style::Theme::light);
+            window.show();
+            settle(800);
+            window.openDatabase(fixture_dir.path() +
+                                QStringLiteral("/iPod_Control/iTunes/iTunesDB"));
+            settle(1500);
+            // After the publish: openDatabase ends in retranslate(), which repaints
+            // from the stored mode (dark in the fixture) and would undo the light
+            // choice above. Re-apply the wanted theme here; there is no overlay:
+            // the shipped sheet IS the final look.
+            if (light)
+                deintunes::desktop::qt::style::apply_theme(
+                    &window, deintunes::desktop::qt::style::Theme::light);
+            settle();
+            const QString dir = QStringLiteral("ui-shots/mockups");
+            QDir().mkpath(dir);
+            out_dir = dir;
+            quiet = true;
+            const QString suffix = light ? QStringLiteral("-light") : QString{};
+            const QString tag = QStringLiteral("final");
+            const auto grab = [&](const QString& name) { shoot(&window, name + suffix); };
+            grab(QStringLiteral("mockup-%1-window").arg(tag));
+            if (auto* sidebar = window.findChild<QWidget*>(QStringLiteral("sidebar")))
+                shoot(sidebar, QStringLiteral("mockup-%1-sidebar%2").arg(tag).arg(suffix));
+            if (auto* table = window.findChild<QTableView*>(QStringLiteral("trackTable")))
+                shoot(table, QStringLiteral("mockup-%1-tracks%2").arg(tag).arg(suffix));
+            window.setPage(kPagePodcasts);
+            settle();
+            grab(QStringLiteral("mockup-%1-podcasts").arg(tag));
+            if (auto* playlists_row =
+                    window.findChild<QPushButton*>(QStringLiteral("sidebarCategory6"))) {
+                playlists_row->click();
+                settle();
+                window.setPage(kPageDevice);
+                settle();
+                grab(QStringLiteral("mockup-%1-playlists").arg(tag));
+            }
+            return 0;
+        }
     }
     out_dir = check ? scratch.path() : QStringLiteral("ui-shots");
     quiet = check;
