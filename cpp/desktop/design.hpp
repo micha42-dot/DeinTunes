@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
 #pragma once
 // Token layer of the desktop shell.
 //
@@ -38,25 +38,37 @@ inline constexpr int BTN_PADDING_H = 16;    // styles.py:424
 // ── design primitives (styles.py:498-533) ───────────────────────────────────
 namespace design {
 inline constexpr int GRID = 4;                // styles.py:505
-inline constexpr int PAGE_MARGIN = 16;        // styles.py:506
+inline constexpr int PAGE_MARGIN = 20;        // styles.py:506 (port: 16 -> 20)
 inline constexpr int CONTENT_GAP = 12;        // styles.py:507
 inline constexpr int CONTROL_GAP = 8;         // styles.py:508
-inline constexpr int CONTROL_RADIUS = 6;      // styles.py:510
-inline constexpr int PANEL_RADIUS = 8;        // styles.py:511
+inline constexpr int CONTROL_RADIUS = 8;      // styles.py:510 (port: 6 -> 8)
+inline constexpr int PANEL_RADIUS = 12;       // styles.py:511 (port: 8 -> 12)
 inline constexpr int CONTROL_HEIGHT_SM = 32;  // styles.py:514
 inline constexpr int CONTROL_HEIGHT_MD = 32;  // styles.py:515
 inline constexpr int CONTROL_HEIGHT_LG = 36;  // styles.py:516
 inline constexpr int ICON_BUTTON_SIZE = 32;   // styles.py:517
-inline constexpr int FIELD_PADDING_V = 4;     // styles.py:519
+inline constexpr int FIELD_PADDING_V = 6;     // styles.py:519 (port: 4 -> 6)
 inline constexpr int FIELD_PADDING_H = 12;    // styles.py:520
 inline constexpr int BUTTON_WEIGHT = 500;         // styles.py:524
 inline constexpr int BUTTON_WEIGHT_STRONG = 600;  // styles.py:525
-inline constexpr int SIDEBAR_ROW_HEIGHT = 32;     // styles.py:528
+inline constexpr int SIDEBAR_ROW_HEIGHT = 36;     // styles.py:528 (port: 32 -> 36)
 inline constexpr int SIDEBAR_ICON_SIZE = 18;      // styles.py:529
 inline constexpr int SIDEBAR_OUTER_MARGIN = 12;   // styles.py:530
-inline constexpr int SIDEBAR_ROW_RADIUS = 3;      // styles.py:531
+inline constexpr int SIDEBAR_ROW_RADIUS = 8;      // styles.py:531 (port: 3 -> 8)
 inline constexpr int SIDEBAR_ROW_PADDING = 12;    // styles.py:532
 inline constexpr int SIDEBAR_SECTION_GAP = 8;     // styles.py:533
+// The port's own quieter rhythm on a 4 px grid: a little more air than the
+// reference tokens (page 16 -> 20, rows 32 -> 36), one radius family, text roles
+// that separate titles from body at a glance. The list tokens retire the zebra
+// stripes: the reference's table_css() has no alternate rows either.
+// Buttons and list rows of the port (not reference tokens).
+inline constexpr int BUTTON_MIN_HEIGHT = 32;
+inline constexpr int BUTTON_PADDING_V = 6;
+inline constexpr int BUTTON_PADDING_H = 16;
+inline constexpr int BUTTON_FONT_SIZE = 10;   // metrics::FONT_MD
+inline constexpr int LIST_ROW_HEIGHT = 28;
+inline constexpr int LIST_ITEM_PADDING_V = 6;
+inline constexpr int LIST_ITEM_PADDING_H = 12;
 // Shell geometry the reference fixes at the widget instead of in styles.py.
 inline constexpr int HEADER_HEIGHT = 48;         // podsyncHeader.py:19
 inline constexpr int HEADER_MARGIN_H = 16;       // podsyncHeader.py:22
@@ -129,13 +141,10 @@ inline QString expand_tokens(QString css) {
         {"font_sidebar", QString::number(metrics::FONT_SIDEBAR)},
         {"font_sidebar_section", QString::number(metrics::FONT_SIDEBAR_SECTION)},
         {"font_browser_title", QString::number(metrics::FONT_BROWSER_TITLE)},
-        {"control_radius", QString::number(design::CONTROL_RADIUS)},
-        {"panel_radius", QString::number(design::PANEL_RADIUS)},
+        {"control_radius", QString::number(design::BUTTON_MIN_HEIGHT / 4)},
+        {"panel_radius", QString::number(design::BUTTON_MIN_HEIGHT / 4 + 4)},
         {"sidebar_row_radius", QString::number(design::SIDEBAR_ROW_RADIUS)},
         {"sidebar_row_padding", QString::number(design::SIDEBAR_ROW_PADDING)},
-        {"sidebar_row_height", QString::number(design::SIDEBAR_ROW_HEIGHT)},
-        {"control_gap", QString::number(design::CONTROL_GAP)},
-        {"page_margin", QString::number(design::PAGE_MARGIN)},
         {"scrollbar_w", QString::number(metrics::SCROLLBAR_W)},
         {"scrollbar_min_h", QString::number(metrics::SCROLLBAR_MIN_H)},
         {"field_padding_v", QString::number(design::FIELD_PADDING_V)},
@@ -162,8 +171,8 @@ QWidget:disabled { color: {text_disabled}; }
 #headerBrand { color: {text_primary}; font-size: {font_xl}pt; font-weight: 700; }
 #headerConnection { color: {text_tertiary}; font-size: {font_xs}pt; font-weight: 600; padding: 5px 10px; }
 #podsyncLibrary { background: {background_alt}; border: none; border-right: 1px solid {border_subtle}; }
-#librarySectionLocal { color: {text_secondary}; font-size: {font_sidebar_section}pt; font-weight: 600; background: transparent; border: none; padding: 0 4px 2px 4px; }
-#podsyncLibrary QPushButton { text-align: left; padding: 0px {sidebar_row_padding}px; min-height: {sidebar_row_height}px; border: none; border-radius: {sidebar_row_radius}px; background: transparent; color: {text_primary}; font-size: {font_sidebar}pt; font-weight: 400; }
+#librarySectionLocal { color: {text_secondary}; font-size: 9pt; font-weight: 600; background: transparent; border: none; padding: 0 4px 2px 4px; }
+#podsyncLibrary QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; }
 #podsyncLibrary QPushButton:hover { background: {surface_hover}; }
 #podsyncLibrary QPushButton:pressed { background: {surface}; }
 #podsyncLibrary QPushButton:checked { background: {surface_raised}; color: {text_primary}; font-weight: 600; }
@@ -173,7 +182,7 @@ QWidget:disabled { color: {text_disabled}; }
    (window_layout.py:72-81 podsyncDropActive) */
 QScrollArea#podsyncDevicePane { background: {canvas}; border: 2px solid transparent; }
 QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {accent}; }
-#sidebar QPushButton { text-align: left; padding: 0px {sidebar_row_padding}px; min-height: {sidebar_row_height}px; border: none; border-radius: {sidebar_row_radius}px; background: transparent; color: {text_primary}; font-size: {font_sidebar}pt; font-weight: 400; }
+#sidebar QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; font-weight: 400; }
 #sidebar QPushButton:hover { background: {surface_hover}; }
 #sidebar QPushButton:checked { background: {surface_raised}; color: {text_primary}; font-weight: 600; }
 #sidebar QPushButton:disabled { color: {text_disabled}; background: transparent; }
@@ -188,18 +197,36 @@ QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {acc
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px 8px; color: {text_primary}; selection-background-color: {accent}; selection-color: {canvas}; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 1px solid {accent}; }
 QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_subtle}; selection-background-color: {accent}; selection-color: {canvas}; }
-QPushButton { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 5px 12px; color: {text_primary}; }
-QPushButton:hover { background: {surface_raised}; }
-QPushButton:pressed { background: {surface_hover}; }
+/* The port's buttons stay native: the sheet only fixes their geometry (min-height,
+   padding, size), the style paints the surface, hover, pressed and focus states.
+   Reference: styles.py:643 keeps layout hints and leaves painting to Qt. */
+/* Buttons keep the sheet's geometry (padding, size); the style paints the surface,
+   hover and pressed states. The sync rows of pageSync shrink their action to 9 pt
+   so their long labels fit; the two compact rows of the command group below the
+   device card shrink to 9 pt with a slimmer frame so their labels fit side by side. */
+QPushButton { padding: 6px 16px; font-size: 10pt; text-align: center; }
+#pageSync QPushButton { font-size: 9pt; }
+#sidebarDeviceActions QPushButton { font-size: 9pt; padding: 3px 4px; min-height: 24px; }
+#sidebarSelectDevice { min-width: 0; }
+#sidebarEject { min-width: 0; }
+QDialogButtonBox QPushButton { min-width: 96px; }
 QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
 /* The feed poll under the subscription list is the pane's one action, so it carries the
-   accent instead of the sheet's neutral button (control.primary.fill, styles.py:517). */
-#podcastPageRefresh { background: {accent}; border: 1px solid {accent}; border-radius: {control_radius}px; color: {canvas}; padding: 6px 18px; min-width: 128px; font-weight: 600; text-align: center; }
-#podcastPageRefresh:hover { background: {accent_light}; border-color: {accent_light}; }
-#podcastPageRefresh:pressed { background: {accent}; border-color: {accent}; }
-#podcastPageRefresh:disabled { background: {background_alt}; border-color: {border_subtle}; color: {text_disabled}; }
-QTableView, QTreeView, QListView, QListWidget { background: {canvas}; alternate-background-color: {background_alt}; border: none; color: {text_primary}; selection-background-color: {surface_raised}; selection-color: #FFFFFF; }
-QHeaderView::section { background: {background_alt}; color: {text_tertiary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 5px 8px; font-weight: 600; }
+   accent instead of the sheet's neutral button (control.primary.fill, styles.py:517).
+   The pane's `#podsyncLibrary QPushButton` rule sets text-align: left; the selector here
+   repeats that ID so the label really sits in the middle of the button. */
+#podsyncLibrary #podcastPageRefresh { background: {accent}; border: 1px solid {accent}; border-radius: 8px; color: {canvas}; padding: 6px 16px; min-width: 128px; font-weight: 600; text-align: center; }
+#podsyncLibrary #podcastPageRefresh:hover { background: {accent_light}; border-color: {accent_light}; }
+#podsyncLibrary #podcastPageRefresh:pressed { background: {accent}; border-color: {accent}; }
+#podsyncLibrary #podcastPageRefresh:disabled { background: {background_alt}; border-color: {border_subtle}; color: {text_disabled}; }
+/* A calm list instead of zebra stripes: no alternate rows, generous item padding,
+   hover as a light wash, selection in the accent (the reference table_css() paints
+   its selection with control.primary.fill too). */
+QTableView, QTreeView, QListView, QListWidget { background: {canvas}; border: none; color: {text_primary}; selection-background-color: {accent}; selection-color: {canvas}; }
+QTableView::item, QListView::item, QListWidget::item, QTreeView::item { padding: 6px 12px; border: none; }
+QTableView::item:hover, QListView::item:hover, QListWidget::item:hover, QTreeView::item:hover { background: {surface_hover}; }
+QTableView::item:selected, QListView::item:selected, QListWidget::item:selected, QTreeView::item:selected { background: {accent}; color: {canvas}; }
+QHeaderView::section { background: {canvas}; color: {text_secondary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 8px 12px; font-size: {font_sm}pt; font-weight: 600; }
 QTableCornerButton::section { background: {background_alt}; border: none; }
 QMenuBar { background: transparent; color: {text_secondary}; }
 QMenuBar::item { background: transparent; padding: 8px 12px; border-radius: {control_radius}px; }
@@ -211,7 +238,8 @@ QMenu::item:selected { background: {accent}; color: {canvas}; }
 QMenu::item:disabled { color: {text_disabled}; }
 QMenu::item:disabled:selected { background: transparent; color: {text_disabled}; }
 QMenu::separator { height: 1px; background: {border_subtle}; margin: 4px 8px; }
-QSplitter::handle { background: {background_alt}; }
+QSplitter::handle { background: {border_subtle}; }
+QSplitter::handle:hover { background: {accent}; }
 #browserTrack { background: {background_alt}; border-left: 1px solid {border_subtle}; }
 #browserTrack QLabel { color: {text_secondary}; }
 QStatusBar { background: {background_alt}; color: {text_tertiary}; }

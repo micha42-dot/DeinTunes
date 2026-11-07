@@ -62,6 +62,19 @@ diese Datei zeigt:
 - [2026-11-07-feed-poll-button-centred.md](2026-11-07-feed-poll-button-centred.md) — §104:
   der „Aktualisieren“-Knopf unter der Abo-Liste steht mittig in einer eigenen Zeile und trägt
   die Akzentfarbe.
+- [2026-11-07-feed-poll-progress.md](2026-11-07-feed-poll-progress.md) — §105: die
+  Beschriftung des Knopfes sitzt jetzt wirklich mittig (Stylesheet-Spezifität), und während
+  „Alle Feeds aktualisieren“ läuft, zeigt der Knopf selbst den Fortschritt (Feeds erledigt,
+  gesamt, laufende Sekunden).
+- [2026-11-07-device-podcasts-and-paging.md](2026-11-07-device-podcasts-and-paging.md) — §106:
+  die Podcastseite des iPods zeigt wieder alle Sendungen des Geräts (auch bei offenem
+  PC-Index) und blendet „Mehr laden“/„Alle Folgen laden“ sofort aus.
+- [2026-11-07-device-playlist-list.md](2026-11-07-device-playlist-list.md) — §107: „Playlists“
+  auf dem iPod zeigt jetzt alle Wiedergabelisten des Geräts in einem eigenen Bereich neben
+  der Titelliste (vorher öffnete die Zeile nur die erste Liste des versteckten Quellenbaums).
+- [2026-11-07-visual-polish.md](2026-11-07-visual-polish.md) — §108: port-eigene, ruhigere
+  Optik (native Buttons, keine Zebra-Streifen, mehr Luft, Seitentitel-Hierarchie).
+
 
 
 

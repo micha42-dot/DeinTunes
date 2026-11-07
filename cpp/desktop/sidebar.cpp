@@ -418,20 +418,12 @@ void Sidebar::buildTechnicalDetails(QVBoxLayout* device_layout) {
     for (const char* label : {"Disk Size", "Free Space", "Art Formats", "Photo Formats",
                               "Chapter Img"})
         add_row(label);
-    // sidebar.py:1009 puts "Neu einlesen" into the technical content.
+    // sidebar.py:1009 puts "Neu einlesen" into the technical content. It keeps
+    // the pane's quiet centred button style (no local font or padding tweaks).
     rescan_button_ = new QPushButton;
     rescan_button_->setObjectName(QStringLiteral("sidebarRescan"));
     rescan_button_->setCursor(Qt::PointingHandCursor);
     rescan_button_->setEnabled(false);
-    {
-        // button_css("secondary", "sm") as for the command group (:992-995).
-        QFont font = rescan_button_->font();
-        font.setPointSize(style::metrics::FONT_SM);
-        rescan_button_->setFont(font);
-        rescan_button_->setStyleSheet(
-            QStringLiteral("QPushButton { font-size: %1pt; padding: 0 6px; text-align: center; }")
-                .arg(style::metrics::FONT_SM));
-    }
     connect(rescan_button_, &QPushButton::clicked, this, [this] {
         if (rescan_available_ && rescan_device_activated) rescan_device_activated();
     });
@@ -441,19 +433,10 @@ void Sidebar::buildTechnicalDetails(QVBoxLayout* device_layout) {
 }
 
 void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
-    // sidebar.py:976-1021: one compact command group below the card. Its buttons use
-    // button_css("secondary", "sm"): FONT_SM and a small padding (:992-995, :1014-1015).
-    const auto style_button = [](QPushButton* button) {
-        QFont font = button->font();
-        font.setPointSize(style::metrics::FONT_SM);
-        button->setFont(font);
-        // The pane's own rule (#sidebar QPushButton, design.hpp:163) sets 10 pt and a
-        // left-aligned transparent row; a widget rule wins for these four buttons, so
-        // they keep button_css("secondary", "sm"): 9 pt, small centred padding.
-        button->setStyleSheet(
-            QStringLiteral("QPushButton { font-size: %1pt; padding: 0 6px; text-align: center; }")
-                .arg(style::metrics::FONT_SM));
-    };
+    // sidebar.py:976-1021: one compact command group below the card. The buttons
+    // keep the pane's quiet centred style from the sheet; nothing here tweaks
+    // their font or padding on top of it.
+    const auto style_button = [](QPushButton*) {};
     auto* actions = new QWidget;
     actions->setObjectName(QStringLiteral("sidebarDeviceActions"));
     auto* actions_layout = new QVBoxLayout(actions);
@@ -462,6 +445,10 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
     auto* select_row = new QHBoxLayout;
     select_row->setContentsMargins(0, 0, 0, 0);
     select_row->setSpacing(kGap);
+    // "iPod auswählen" and "Auswerfen" share one row: both keep their natural
+    // width so no label gets squeezed below its hint (the layout gate flags
+    // CUT-HORIZONTAL when the hint is wider than the box). The row stretches
+    // the wider button, not both equally.
     select_device_button_ = new QPushButton;                        // sidebar.py:988
     select_device_button_->setObjectName(QStringLiteral("sidebarSelectDevice"));
     select_device_button_->setCursor(Qt::PointingHandCursor);
@@ -478,7 +465,9 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
     });
     style_button(eject_button_);
     select_row->addWidget(select_device_button_, 1);
-    select_row->addWidget(eject_button_, 1);
+    select_row->addWidget(eject_button_, 0);
+    // The row's free space goes to the wider button alone; sharing it equally
+    // squeezed both labels below their hints (ui-shots CUT-HORIZONTAL).
     actions_layout->addLayout(select_row);
     sync_settings_button_ = new QPushButton;                        // sidebar.py:1013
     sync_settings_button_->setObjectName(QStringLiteral("sidebarSyncSettings"));

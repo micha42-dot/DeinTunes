@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "design.hpp"
 #include "podcast_row_delegate.hpp"
 
 #include "window.hpp"
@@ -69,7 +70,10 @@ std::filesystem::path fs_path(const QString& value) {
 }
 void put(Bytes& bytes, std::size_t at, std::uint32_t value) { for (unsigned i = 0; i < 4; ++i) bytes.at(at + i) = static_cast<std::uint8_t>(value >> (i * 8)); }
 Bytes header(const char* magic, std::size_t size) { Bytes bytes(size); std::copy_n(magic, 4, bytes.begin()); put(bytes, 4, static_cast<std::uint32_t>(size)); return bytes; }
-Bytes database(std::size_t count) {
+// `extra_playlists` adds user playlists beside the "Manual" one; a test that wants to
+// see the device page's playlist list (playlistBrowser.py:1795-1815) needs more than a
+// single list, while every other check keeps the one playlist it knows.
+Bytes database(std::size_t count, const std::vector<std::string>& extra_playlists = {}) {
     auto root = header("mhbd", 244); put(root, 12, 1); put(root, 16, 79); put(root, 20, 6);
     // The authoring pipeline needs the database's secondary identity (the 64-bit
     // id at offset 36); a zero id aborts with "Missing database secondary identity"
@@ -89,6 +93,16 @@ Bytes database(std::size_t count) {
     RecordDocument playlist; playlist.header = header("mhyp", 108); set_record_unsigned(playlist, "playlist_id", 900);
     playlist.metadata = {write_mhod_text(1, "Manual")};
     if (count >= 3) for (const auto id : {3U, 1U, 3U}) { PlaylistEntryValues entry; entry.track_id = id; entry.position = static_cast<std::uint32_t>(playlist.entries.size()); playlist.entries.push_back(read_record(write_playlist_entry(entry))); }
+    std::vector<RecordDocument> user_lists;
+    user_lists.push_back(playlist);
+    for (std::size_t index = 0; index < extra_playlists.size(); ++index) {
+        RecordDocument extra; extra.header = header("mhyp", 108);
+        set_record_unsigned(extra, "playlist_id", static_cast<std::uint32_t>(901 + index));
+        extra.metadata = {write_mhod_text(1, extra_playlists[index])};
+        PlaylistEntryValues entry; entry.track_id = 1; entry.position = 0;
+        extra.entries.push_back(read_record(write_playlist_entry(entry)));
+        user_lists.push_back(std::move(extra));
+    }
     // The removal and authoring pipelines need the master playlist of dataset 2;
     // it lists every track in order, like a real device. It stays untitled so the
     // sidebar keeps exercising the reference's "Unk iPod" fallback (app.py:1456).
@@ -99,11 +113,13 @@ Bytes database(std::size_t count) {
         entry.position = static_cast<std::uint32_t>(master.entries.size());
         master.entries.push_back(read_record(write_playlist_entry(entry)));
     }
-    auto lists = header("mhlp", 12); put(lists, 8, 2);
-    for (const auto* source : {&master, &playlist}) {
-        const auto bytes = write_record(*source);
+    auto lists = header("mhlp", 12); put(lists, 8, static_cast<std::uint32_t>(1 + user_lists.size()));
+    const auto append_record = [&lists](const RecordDocument& source) {
+        const auto bytes = write_record(source);
         lists.insert(lists.end(), bytes.begin(), bytes.end());
-    }
+    };
+    append_record(master);
+    for (const auto& user : user_lists) append_record(user);
     auto playlist_ds = header("mhsd", 16); put(playlist_ds, 12, 2); playlist_ds.insert(playlist_ds.end(), lists.begin(), lists.end()); put(playlist_ds, 8, static_cast<std::uint32_t>(playlist_ds.size()));
     // An empty album container: the authoring and removal paths require the
     // track, playlist and album lists to exist (device_write.hpp).
@@ -155,7 +171,10 @@ void checks() {
     const auto file = temporary.path() + "/iTunesDB";
     const auto bad = temporary.path() + "/bad.db";
     const auto host = temporary.path() + "/media-index.sqlite3";
-    struct Cleanup { QString file, bad, host, directory; ~Cleanup() { QFile::remove(file); QFile::remove(bad); for (const auto& suffix : {"", "-wal", "-shm", "-journal"}) QFile::remove(host + suffix); QDir().rmdir(directory); } } cleanup{file, bad, host, temporary.path()};
+    // The device's playlists of the last check live in their own iPod tree, so the fixture
+    // every other check knows stays exactly as it was.
+    const auto playlists_device = temporary.path() + "/ipod-playlists";
+    struct Cleanup { QString directory; ~Cleanup() { QDir(directory).removeRecursively(); } } cleanup{temporary.path()};
     { QFile out(file); require(out.open(QIODevice::WriteOnly), "Cannot create Qt database fixture"); const auto bytes = database(5); require(out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == static_cast<qint64>(bytes.size()), "Qt fixture write failed"); }
     { QFile out(bad); require(out.open(QIODevice::WriteOnly) && out.write("bad", 3) == 3, "Cannot create malformed fixture"); }
     // A scanned music folder for the library sync preview: one audio file without
@@ -1667,9 +1686,11 @@ void checks() {
                     "The podcast list is not shown on the podcast page");
             const auto tree_width = page_tree->width(), tree_height = page_tree->height();
             const auto page_width = podcast_page->width(), page_height = podcast_page->height();
-            // Title, hint, toolbar, status row and margins take ~150 px; a list that only
-            // reaches the middle of the page (239 px in 622) fails here.
-            require(tree_width >= page_width - 2 * 12 && tree_height >= page_height - 220,
+            // Title, hint, toolbar, status row and margins take ~150 px plus the
+            // page's own margins; a list that only reaches the middle of the page
+            // (239 px in 622) fails here.
+            const int margin = style::design::PAGE_MARGIN;
+            require(tree_width >= page_width - 2 * margin && tree_height >= page_height - 220 - 2 * margin,
                     qPrintable(QStringLiteral("The podcast list does not fill the page: tree "
                                               "%1x%2, page %3x%4")
                                    .arg(tree_width).arg(tree_height).arg(page_width)
@@ -2031,6 +2052,76 @@ void checks() {
         auto* all = window.findChild<QPushButton*>("podcastAllEpisodes");
         require(more && all && !more->isVisible() && !all->isVisible(),
                 "The device podcast page still offers the paging buttons");
+        // The poll button doubles as the progress bar of the run it starts: it names the
+        // share and the running time, and returns to its label when the run ends.
+        auto* poll = window.findChild<QPushButton*>("podcastPageRefresh");
+        require(poll && poll->property("progressPerMille").toInt() == -1,
+                "The feed poll reports progress without a run");
+        poll->click();
+        require(poll->property("progressPerMille").toInt() >= 0 &&
+                    poll->text().contains(QStringLiteral("/1")),
+                qPrintable(QStringLiteral("The feed poll shows no progress (%1, '%2')")
+                               .arg(poll->property("progressPerMille").toInt())
+                               .arg(poll->text())));
+        // The feed cannot be reached (example.invalid), so the run ends quickly.
+        for (int wait = 0; wait < 400 && poll->property("progressPerMille").toInt() != -1; ++wait) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(5);
+        }
+        require(poll->property("progressPerMille").toInt() == -1 &&
+                    (poll->text() == QStringLiteral("Aktualisieren") ||
+                     poll->text() == QStringLiteral("Refresh")),
+                qPrintable(QStringLiteral("The feed poll kept its progress ('%1')")
+                               .arg(poll->text())));
+    }
+    // ── the device's playlists are a list, not one auto-opened playlist ────────
+    // playlistBrowser.py:1795-1815: the reference's playlist browser puts every playlist
+    // of the device in a list panel beside the track list. The port opened whichever
+    // playlist its hidden category tree listed first, so the other playlists of an iPod
+    // stayed unreachable (reported for a device with four of them).
+    {
+        {
+            // A device tree of its own: the device page only opens categories of a
+            // database that sits in an iPod_Control folder (deviceRootOf).
+            require(QDir().mkpath(playlists_device + "/iPod_Control/iTunes"),
+                    "Cannot create the playlist device");
+            QFile out(playlists_device + "/iPod_Control/iTunes/iTunesDB");
+            require(out.open(QIODevice::WriteOnly), "Cannot create the playlist fixture");
+            const auto bytes = database(5, {"Letzte Musik", "Letzte Podcasts", "Oft gespielt"});
+            require(out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()) ==
+                        static_cast<qint64>(bytes.size()),
+                    "The playlist fixture write failed");
+        }
+        window.openDatabase(playlists_device + "/iPod_Control/iTunes/iTunesDB"); settle(window);
+        window.findChild<QPushButton*>("sidebarCategory6")->click(); settle(window);
+        auto* list = window.findChild<QListWidget*>("devicePlaylists");
+        auto* pane = window.findChild<QWidget*>("devicePlaylistPane");
+        require(list != nullptr && pane != nullptr && pane->isVisible(),
+                "The device page shows no playlist list");
+        QStringList names;
+        for (int row = 0; row < list->count(); ++row)
+            if (list->item(row)->data(Qt::UserRole).isValid()) names << list->item(row)->text();
+        require(names == QStringList({"Manual", "Letzte Musik", "Letzte Podcasts", "Oft gespielt"}),
+                qPrintable(QStringLiteral("The device's playlist list shows '%1'")
+                               .arg(names.join(QStringLiteral("', '")))));
+        require(list->currentItem() != nullptr &&
+                    list->currentItem()->text() == QStringLiteral("Manual") &&
+                    window.findChild<QLabel*>("viewTitle")->text() == QStringLiteral("Manual"),
+                "The playlist list did not open the first playlist");
+        // Every playlist of the list opens its own titles.
+        int target = -1;
+        for (int row = 0; row < list->count(); ++row)
+            if (list->item(row)->text() == QStringLiteral("Oft gespielt")) target = row;
+        require(target >= 0, "The playlist list dropped a playlist");
+        list->setCurrentRow(target); settle(window);
+        require(window.findChild<QLabel*>("viewTitle")->text() == QStringLiteral("Oft gespielt") &&
+                    table->model()->rowCount() == 1,
+                qPrintable(QStringLiteral("Opening a playlist shows '%1' with %2 titles")
+                               .arg(window.findChild<QLabel*>("viewTitle")->text())
+                               .arg(table->model()->rowCount())));
+        // The list belongs to the playlists category: the iPod's music keeps the list alone.
+        window.findChild<QPushButton*>("sidebarCategory0")->click(); settle(window);
+        require(!pane->isVisible(), "The playlist list stayed beside the device's music");
     }
     window.close();
     {

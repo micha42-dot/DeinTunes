@@ -3827,3 +3827,90 @@ behält seine natürliche Breite und steht mittig; farblich trägt er die Akzent
 Ausarbeitung: [docs/2026-11-07-feed-poll-button-centred.md](docs/2026-11-07-feed-poll-button-centred.md).
 Nachweis: `qt_window_tests` (Knopf unter der Abo-Liste, Zeile breiter als der Knopf, Mitte
 höchstens 2 px versetzt), `ctest` **69 von 69**, `ui-shots --check de|en` je 0 Befunde.
+
+
+## 105. Der Aktualisieren-Knopf: Beschriftung mittig, und er zeigt den Fortschritt
+
+Nach §104 stand der Knopf mittig, sein Wort aber links: die Leisten-Regel
+`#podsyncLibrary QPushButton` setzt `text-align: left`, und nach den Qt-Stylesheet-Regeln
+schlägt ein Nachfahren-Selektor mit einer ID (101) eine einzelne ID (100). Die Regel heißt
+jetzt `#podsyncLibrary #podcastPageRefresh` und gewinnt.
+
+Für „Alle Feeds aktualisieren“ gab es keine Fortschrittsanzeige. `PodcastCatalog::refresh_all()`
+meldet jetzt nach jedem Feed `received`/`total`; der Knopf wird selbst zum Balken
+(`FeedPollButton`): Akzentfarbe als Fläche, `accent_light` für den erledigten Anteil, und die
+Beschriftung „Aktualisiere… 3/12 · 7 s“ — Feeds erledigt, gesamt, laufende Sekunden. Nach dem
+Lauf (auch bei Abbruch) setzt `resetFeedPollProgress()` den Knopf zurück. Der Zustand liegt als
+Property `progressPerMille` am Knopf, damit der Test ihn lesen kann.
+
+Ausarbeitung: [docs/2026-11-07-feed-poll-progress.md](docs/2026-11-07-feed-poll-progress.md).
+Nachweis: `qt_window_tests` (vor dem Klick −1, danach ≥ 0 mit „/1“ in der Beschriftung, nach
+dem Lauf wieder −1 und „Aktualisieren“), `ctest` **69 von 69**, `ui-shots --check de|en` je 0
+Befunde.
+
+## 106. Die Podcastseite des iPods zeigt wieder alle Sendungen (und keine Seitenknöpfe)
+
+Nutzermeldung: auf iPod → Podcasts erschien weiterhin nur „Machine Gods“, und „Mehr laden“ /
+„Alle Folgen laden“ standen weiter unten. Das Gerät trug 22 Podcast-Folgen in 10 Sendungen.
+
+`reconcilePodcasts()` verlangte, dass der *angezeigte* Snapshot die Gerätedatenbank ist —
+sobald eine PC-Sammlung auf dem Schirm war, lief `device_only_podcast_feeds()` nie; und
+`openPodcasts(true)` öffnete den Katalog, ohne selbst abzustimmen (die Abstimmung lief nur
+beim Kopfzeilen-Update, also vorher). Außerdem setzte `updatePodcastMode()` die Seitengröße,
+rief aber nie `updatePodcastEpisodeButtons()` auf.
+
+Behoben: die Abstimmung nimmt die Gerätedatenbank aus `snapshot_` **oder** `device_snapshot_`
+und leitet den Wurzelpfad mit `deviceRootOf(source)` ab; `openPodcasts(true)` stimmt nach dem
+Öffnen und auf dem Pfad „Katalog ist schon der des Geräts“ ab; `updatePodcastMode()` aktualisiert
+die Seitenknöpfe.
+
+Ausarbeitung: [docs/2026-11-07-device-podcasts-and-paging.md](docs/2026-11-07-device-podcasts-and-paging.md).
+Nachweis: `qt_window_tests` (Geräteseite listet „Testshow“ **und** „Album“, beide Seitenknöpfe
+unsichtbar; vor dem Fix fehlte „Album“), `ctest` **69 von 69**, `ui-shots --check de|en` je 0
+Befunde.
+
+## 107. Die Wiedergabelisten des iPods sind eine Liste, nicht eine einzige Playlist
+
+Nutzermeldung: „Und wenn ich bei iPod auf Playlists gehe, sehe ich nicht die vorhandenen
+Playlists, sondern nur die Letzte Musik-Playlist. Nicht die anderen.“
+
+Die Gerätedatenbank trägt in Dataset 2 fünf Wiedergabelisten (Master plus „Letzte Musik“,
+„Letzte Podcasts“, „Oft gespielt“, „Podcasts“); `desktop_library.cpp` liest sie alle. Die
+Seitenleiste öffnete davon aber nur die erste: `openDeviceCategory(kSidebarPlaylistCategory)`
+klappte den Knoten „Playlists“ des versteckten Quellenbaums auf und wählte dessen erstes
+Kind – der Baum ist reiner Navigationszustand, die übrigen Listen waren im Fenster nicht
+erreichbar. Die Vorlage zeigt dafür das Listenfenster `PlaylistListPanel` des
+`PlaylistBrowser` (playlistBrowser.py:1458-1471, :1795-1815).
+
+Behoben: die Geräteseite hat neben der Titelliste einen Wiedergabelisten-Bereich
+(`deviceSplit`/`devicePlaylistPane`, `devicePlaylists`, `devicePlaylistsHeader`), den
+`updateDevicePlaylists()` aus `device_snapshot_->playlists` füllt – Gruppen
+„Wiedergabelisten“ und „Intelligente Wiedergabelisten“, ohne Master. `openDevicePlaylist(id)`
+öffnet die gewählte Liste (Filter `playlist_id`, `source_order`); `device_playlist_mode_`
+blendet den Bereich für die übrigen Kategorien wieder aus.
+
+Ausarbeitung: [docs/2026-11-07-device-playlist-list.md](docs/2026-11-07-device-playlist-list.md).
+Nachweis: `qt_window_tests` (Gerät mit vier Benutzerlisten: alle vier Zeilen sichtbar, erste
+Liste geöffnet, „Oft gespielt“ zeigt ihren einen Titel, „Musik“ blendet den Bereich aus),
+`ctest` **69 von 69**, `ui-shots --check de|en` je 0 Befunde (der Gate-Lauf öffnet die
+Kategorie „Playlists“ und prüft den neuen Bereich mit).
+
+
+## 108. Ruhigere Optik: native Buttons, keine Zebra-Streifen, mehr Luft
+
+Nutzermeldung: die Optik wirkte „altbacken“ — kantige, selbst gemalte Button-Flächen,
+enge Abstände, Zebra-Listen, flache Hierarchie. Gewählt: **port-eigene, reduzierte
+Optik** (keine 1:1-Vorlagenwerte).
+
+`design.hpp` malt Buttons nicht mehr selbst (nur Geometrie, den Rest malt der Stil —
+wie `styles.py:643`); Seitentitel 14 pt/fett, Status sekundär/kleiner, Kopfzeile und
+Kopfspalte ruhiger, Splitter-Griff mit Akzent-Hover. Listen ohne Zebra (Hover + Akzent-
+Selektion wie `table_css()` der Vorlage): `setAlternatingRowColors(false)` überall.
+Abstände auf `PAGE_MARGIN`/`CONTROL_GAP`-Tokens (Seite 20, Zeilen 28/36, Radien 8/12
+statt 6/8); Sidebar-Befehlszeile teilt die freie Breite nicht mehr gleich (sonst
+`CUT-HORIZONTAL`); Sync-Knöpfe 9 pt; `sidebar.cpp`-Sonderregeln entfernt.
+
+Ausarbeitung: [docs/2026-11-07-visual-polish.md](docs/2026-11-07-visual-polish.md).
+Nachweis: `ctest` **69 von 69**, `ui-shots --check de|en` je 0 Befunde; Vorher/Nachher:
+`ui-shots/01-window-initial.png`, `ui-shots/08-track-table.png` (Tofu dort = fehlendes
+Offscreen-Fontpaket der Testumgebung, keine echten Zeichen).

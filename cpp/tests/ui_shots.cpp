@@ -418,6 +418,16 @@ int main(int argc, char** argv) {
         shoot(&window, name);
         dump_page(QString::fromLatin1(name));
     }
+    // The device's playlists are a list beside the tracks (playlistBrowser.py:1795-1815):
+    // the shot proves the panel, and the walk checks its rows for cut text.
+    if (auto* playlists_row = window.findChild<QPushButton*>(QStringLiteral("sidebarCategory6"))) {
+        playlists_row->click();
+        settle();
+        window.setPage(kPageDevice);
+        settle();
+        shoot(&window, QStringLiteral("11-device-playlists"));
+        dump_page(QStringLiteral("11-device-playlists"));
+    }
     // The column set and widths the settings file produced (MBListView.py:563-587).
     if (auto* table = window.findChild<QTableView*>(QStringLiteral("trackTable"))) {
         if (auto* model = table->model()) {

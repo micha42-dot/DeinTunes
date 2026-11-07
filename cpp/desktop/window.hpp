@@ -214,6 +214,11 @@ private:
     void closeDatabases();
     void activateSource(bool host, const QModelIndex& index);
     void submit(LibraryFilter filter);
+    // playlistBrowser.py:1795-1815: the reference's playlist browser is a list panel of
+    // every playlist beside the track list. The device page shows it for the playlists
+    // category; a row opens that playlist's titles.
+    void openDevicePlaylist(std::uint64_t id);
+    void updateDevicePlaylists();
     void poll();
     void pollImport();
     struct ImportOutcome {
@@ -638,6 +643,10 @@ private:
     std::filesystem::path localLibraryDirectory() const;
     // Names the podcast catalogue on the page: the open device or this PC.
     void updatePodcastMode();
+    // "Alle Feeds aktualisieren" runs inside one worker; the poll button of the left pane
+    // doubles as its progress bar (feeds done / feeds to refresh, plus the running time).
+    void showFeedPollProgress(std::int64_t done, std::int64_t total);
+    void resetFeedPollProgress();
     // Writes the podcast status to the page and to the dock (which is optional).
     void setPodcastStatus(const QString& message);
     // Thumbnail of one row for the artwork column: decoded once per (device, image)
@@ -810,6 +819,13 @@ private:
     QLabel* library_playlists_header_ = nullptr;
     QListWidget* library_playlists_ = nullptr;
     QPushButton* library_playlists_new_ = nullptr;
+    // Device page: the same list panel for the iPod's own playlists
+    // (playlistBrowser.py:1795-1815). It only appears for the playlists category - the
+    // device's other categories keep the page without it.
+    QWidget* device_playlist_pane_ = nullptr;
+    QLabel* device_playlists_header_ = nullptr;
+    QListWidget* device_playlists_ = nullptr;
+    bool device_playlist_mode_ = false;
     QSortFilterProxyModel* library_proxy_ = nullptr;
     // Library sync row of the sync page (sync_policy.py modes and the review).
     QComboBox* library_sync_mode_ = nullptr;
@@ -917,6 +933,8 @@ private:
     // True while the running task is the single "refresh all" worker run; its status
     // names how many feeds could be updated (podcastBrowser.py:2644-2666).
     bool podcast_refresh_running_ = false;
+    // Start of that run (ms since the epoch), so the button can name the running time.
+    qint64 podcast_refresh_started_ = 0;
     // "Podcast-Abos importieren…": the addresses still to subscribe, the counts for
     // the closing message and whether the running task belongs to the import.
     QAction* podcast_import_ = nullptr;
