@@ -2,6 +2,7 @@
 // Photo image adapter (reference: sync/photos.py _load_photo and
 // _fit_photo_to_format).
 #include "photo_image.hpp"
+#include "path_text.hpp"
 #include "deintunes/ipod/ithmb_codec.hpp"
 #include <QFileInfo>
 #include <QPainter>
@@ -102,7 +103,7 @@ QImage photo_export_image(const std::filesystem::path& device_root, const ipod::
     // photoBrowser.py:1834-1838 prefers the full-resolution file.
     if (!photo.full_res_path.empty()) {
         const auto file = device_root / "Photos" / std::filesystem::path(photo.full_res_path);
-        if (const auto image = load_photo_image(QString::fromStdString(file.string())); !image.isNull())
+        if (const auto image = load_photo_image(qt_path(file)); !image.isNull())
             return image;
     }
     // Otherwise the largest tile the record carries.
@@ -162,7 +163,7 @@ PhotoImportOutcome import_photo_to_device(const std::filesystem::path& device_ro
         const auto target = photos / std::filesystem::path(record.full_res_path);
         std::filesystem::create_directories(target.parent_path());
         const auto temporary = target.parent_path() / (target.filename().string() + ".deintunes-tmp");
-        if (!image.save(QString::fromStdString(temporary.string()), "JPG", 92))
+        if (!image.save(qt_path(temporary), "JPG", 92))
             return fail("the full-resolution picture could not be written");
         std::error_code error;
         std::filesystem::rename(temporary, target, error);

@@ -33,7 +33,7 @@ def main():
         "Start-DeinTunes-CPP.vbs", "scripts/setup_cpp_qt.py", "scripts/build_cpp_desktop.ps1", "scripts/check_cpp_desktop_runtime.py",
         "cpp/qt-sdk-manifest.json", "cpp/requirements-desktop.txt", ".github/workflows/cpp-desktop.yml",
     )]
-    for directory in ("native/src", "native/tests", "cpp/include", "cpp/src", "cpp/desktop", "cpp/tests", "cpp/resources", "cpp/vendor"):
+    for directory in ("native/src", "native/tests", "cpp/include", "cpp/src", "cpp/desktop", "cpp/docs", "cpp/tests", "cpp/resources", "cpp/vendor"):
         files.extend(p for p in (ROOT / directory).rglob("*")
                      if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
     missing = [str(p) for p in files if not p.is_file()]

@@ -3,6 +3,7 @@
 // atomic save (reference: infrastructure/settings_persistence.py and
 // settings_paths.py).
 #include "settings_store.hpp"
+#include "data_directory.hpp"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -42,6 +43,25 @@ void checks() {
     require(store.loaded() && store.loadError().isEmpty(), "a missing file must not be an error");
     require(store.language() == "de" && store.themeMode() == "auto" && store.logDirectory().isEmpty(),
             "the defaults differ from the reference");
+    require(store.showArtworkInTracklist() && store.quickActions() &&
+                store.backupDirectory().isEmpty() && store.maxBackups() == 5 &&
+                store.windowWidth() == 1280 && store.windowHeight() == 720,
+            "the ported option defaults differ from the reference");
+
+    // ── The template's portable data directory is found above the executable. ──
+    {
+        const auto portable = root + "/portable";
+        QDir().mkpath(portable + "/runtime/native-state/settings");
+        QDir().mkpath(portable + "/app/sub");
+        require(portable_data_directory(portable + "/app/sub") == portable + "/runtime/native-state",
+                "the portable data directory was not found above the executable");
+        QDir().mkpath(portable + "/app/runtime/native-state/data");
+        require(portable_data_directory(portable + "/app") == portable + "/app/runtime/native-state",
+                "the closest portable data directory was not preferred");
+        QDir().mkpath(root + "/empty/deep");
+        require(portable_data_directory(root + "/empty/deep").isEmpty(),
+                "a tree without runtime/native-state must return empty");
+    }
 
     // ── An existing file keeps unknown keys and its legacy theme. ──
     write_text(store.path(),
@@ -120,6 +140,24 @@ void checks() {
                 "a folder chosen before the first load was dropped");
     }
 
+    // ── The open PC collection survives the restart. ──
+    {
+        SettingsStore remembered;
+        remembered.load();
+        remembered.setHostCollection("71b74f9aab48167717b7965d33264f05");
+        QString save_error;
+        require(remembered.save(save_error), "saving the collection failed: " + save_error.toStdString());
+        SettingsStore reloaded;
+        reloaded.load();
+        require(reloaded.hostCollection() == "71b74f9aab48167717b7965d33264f05",
+                "the open PC collection was not stored");
+        reloaded.setHostCollection(QString{});
+        require(reloaded.save(save_error), "clearing the collection failed: " + save_error.toStdString());
+        SettingsStore cleared;
+        cleared.load();
+        require(cleared.hostCollection().isEmpty(), "clearing the collection left a key");
+    }
+
     {
         write_text(root + "/settings/settings.json", R"({"media_folder":"D:/Alt"})");
         SettingsStore legacy;
@@ -130,6 +168,35 @@ void checks() {
                 "the legacy folder was not read");
         require(entries[0].toObject().value("media_types").toArray().size() == 4,
                 "the legacy entry misses the default media types");
+    }
+
+    // ── The ported options of the settings page survive and clamp. ──
+    {
+        SettingsStore options;
+        options.load();
+        options.setShowArtworkInTracklist(false);
+        options.setQuickActions(false);
+        options.setBackupDirectory("D:/Sicherungen");
+        options.setMaxBackups(42); // settings schema: 1..10
+        require(options.maxBackups() == 10, "the snapshot limit was not clamped");
+        QString save_error;
+        require(options.save(save_error),
+                "saving the ported options failed: " + save_error.toStdString());
+        SettingsStore reloaded;
+        reloaded.load();
+        require(!reloaded.showArtworkInTracklist() && !reloaded.quickActions() &&
+                    reloaded.backupDirectory() == "D:/Sicherungen" && reloaded.maxBackups() == 10,
+                "the ported options did not survive the save");
+        reloaded.setMaxBackups(0);
+        require(reloaded.maxBackups() == 1, "a snapshot limit below one was stored");
+        reloaded.setWindowSize(1024, 704);
+        require(reloaded.windowWidth() == 1024 && reloaded.windowHeight() == 704,
+                "the window size was not stored");
+        reloaded.setBackupDirectory(QString{});
+        require(reloaded.save(save_error), "clearing the backup folder failed");
+        SettingsStore cleared;
+        cleared.load();
+        require(cleared.backupDirectory().isEmpty(), "clearing the backup folder left a key");
     }
 
     // ── A redirect at the default location switches the directory. ──

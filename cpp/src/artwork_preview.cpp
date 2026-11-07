@@ -39,18 +39,22 @@ std::optional<IthmbFormat> format_for(std::uint32_t format_id) {
     if (auto global = ithmb_format(format_id, IthmbFormatProfile::global)) return global;
     return ithmb_format(format_id, IthmbFormatProfile::nano_7g_cover);
 }
-std::optional<ArtworkPreview> read_preview(const std::filesystem::path& directory,
-    std::uint32_t image_id, std::uintmax_t max_bytes, std::stop_token stop);
+std::filesystem::path artwork_directory(const std::filesystem::path& ipod_root) {
+    return ipod_root / "iPod_Control" / "Artwork";
+}
+std::optional<ArtworkCatalog> catalog_of(const std::filesystem::path& directory,
+    std::uintmax_t max_bytes, std::stop_token stop);
+std::optional<ArtworkPreview> preview_of(const std::filesystem::path& directory,
+    const ArtworkCatalog& catalog, std::uint32_t image_id, std::uintmax_t max_bytes,
+    std::stop_token stop);
 } // namespace
 
-std::optional<ArtworkPreview> read_artwork_preview(const std::filesystem::path& ipod_root,
-    std::uint32_t image_id, std::uintmax_t max_bytes, std::stop_token stop) {
+std::optional<ArtworkCatalog> read_artwork_catalog(const std::filesystem::path& ipod_root,
+    std::uintmax_t max_bytes, std::stop_token stop) {
     check(stop);
-    const auto directory = ipod_root / "iPod_Control" / "Artwork";
     try {
-        return read_preview(directory, image_id, max_bytes, stop);
+        return catalog_of(artwork_directory(ipod_root), max_bytes, stop);
     } catch (const DatabaseError& error) {
-        // Cancellation is a caller decision; a damaged database is not.
         if (error.code() == DatabaseErrorCode::cancelled) throw;
         return std::nullopt;
     } catch (const std::exception&) {
@@ -58,13 +62,41 @@ std::optional<ArtworkPreview> read_artwork_preview(const std::filesystem::path& 
     }
 }
 
-namespace {
-std::optional<ArtworkPreview> read_preview(const std::filesystem::path& directory,
+std::optional<ArtworkPreview> read_artwork_preview(const std::filesystem::path& ipod_root,
+    const ArtworkCatalog& catalog, std::uint32_t image_id, std::uintmax_t max_bytes,
+    std::stop_token stop) {
+    check(stop);
+    try {
+        return preview_of(artwork_directory(ipod_root), catalog, image_id, max_bytes, stop);
+    } catch (const DatabaseError& error) {
+        // Cancellation is a caller decision; a damaged shard is not.
+        if (error.code() == DatabaseErrorCode::cancelled) throw;
+        return std::nullopt;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<ArtworkPreview> read_artwork_preview(const std::filesystem::path& ipod_root,
     std::uint32_t image_id, std::uintmax_t max_bytes, std::stop_token stop) {
+    const auto catalog = read_artwork_catalog(ipod_root, max_bytes, stop);
+    if (!catalog) return std::nullopt;
+    return read_artwork_preview(ipod_root, *catalog, image_id, max_bytes, stop);
+}
+
+namespace {
+std::optional<ArtworkCatalog> catalog_of(const std::filesystem::path& directory,
+    std::uintmax_t max_bytes, std::stop_token stop) {
     check(stop);
     const auto database_bytes = read_limited(directory / "ArtworkDB", max_bytes);
     if (database_bytes.empty()) return std::nullopt;
-    const auto catalog = artwork_catalog(read_artwork_database(database_bytes, stop), stop);
+    return artwork_catalog(read_artwork_database(database_bytes, stop), stop);
+}
+
+std::optional<ArtworkPreview> preview_of(const std::filesystem::path& directory,
+    const ArtworkCatalog& catalog, std::uint32_t image_id, std::uintmax_t max_bytes,
+    std::stop_token stop) {
+    check(stop);
     const ArtworkImage* image = nullptr;
     for (const auto& candidate : catalog.images) {
         if (candidate.image_id == image_id) {

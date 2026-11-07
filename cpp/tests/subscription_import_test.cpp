@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: MIT
-// Podcast subscription import: OPML and iTunes library XML (subscription_import.py).
+// Podcast subscription import: OPML, iTunes library XML and the binary .itl
+// library (subscription_import.py).
+#include "deintunes/ipod/aes.hpp"
 #include "subscription_import.hpp"
 #include <QFile>
+#include <zlib.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace deintunes::desktop::qt;
 namespace {
@@ -33,6 +41,104 @@ struct Temporary {
         return file;
     }
 };
+
+// ── binary library fixtures ────────────────────────────────────────────────
+// native/tests/test_subscription_import.py:12-28 builds the same file: a "hdfm"
+// header, the body AES-ECB encrypted over its leading whole blocks and zlib
+// compressed, then one "mhoh"/"hohm" record per feed.
+
+void put_number(std::string& target, std::size_t at, std::uint32_t value, bool little) {
+    for (std::size_t index = 0; index < 4; ++index) {
+        const auto shift = little ? index : 3 - index;
+        target[at + index] = static_cast<char>((value >> (8 * shift)) & 0xFFu);
+    }
+}
+
+// encoding 2 is UTF-8, encoding 1 is UTF-16 in the container's byte order.
+std::string stored_text(const std::string& url, std::uint32_t encoding, bool little) {
+    if (encoding == 2) return url;
+    std::string text;
+    for (const auto character : url) {
+        const auto unit = static_cast<std::uint16_t>(static_cast<unsigned char>(character));
+        text.push_back(static_cast<char>(little ? unit & 0xFF : unit >> 8));
+        text.push_back(static_cast<char>(little ? unit >> 8 : unit & 0xFF));
+    }
+    return text;
+}
+
+std::string feed_record(const std::string& url, std::uint32_t kind, std::uint32_t encoding,
+                        bool little) {
+    const auto text = stored_text(url, encoding, little);
+    std::string record(40, '\0');
+    std::memcpy(record.data(), little ? "mhoh" : "hohm", 4);
+    put_number(record, 4, 24, little);
+    put_number(record, 8, static_cast<std::uint32_t>(40 + text.size()), little);
+    put_number(record, 12, kind, little);
+    put_number(record, 24, encoding, little);
+    put_number(record, 28, static_cast<std::uint32_t>(text.size()), little);
+    return record + text;
+}
+
+// :160-171 - the atom carries its size four bytes before the tag and its text 16
+// bytes behind it, so the record keeps 16 free bytes before the atom's size field.
+std::string atom_record(const std::string& url, bool little) {
+    const auto text = url + '\0';
+    const auto atom_size = static_cast<std::uint32_t>(20 + text.size());
+    std::string record(36, '\0');
+    std::memcpy(record.data(), little ? "mhoh" : "hohm", 4);
+    put_number(record, 4, 24, little);
+    put_number(record, 8, static_cast<std::uint32_t>(36 + text.size()), little);
+    put_number(record, 12, 0x67, little);
+    put_number(record, 16, atom_size, little);
+    std::memcpy(record.data() + 20, little ? " lru" : "url ", 4);
+    return record + text;
+}
+
+std::string deflate_bytes(const std::string& source) {
+    uLongf size = compressBound(static_cast<uLong>(source.size()));
+    std::string target(size, '\0');
+    const auto status = compress2(reinterpret_cast<Bytef*>(target.data()), &size,
+                                  reinterpret_cast<const Bytef*>(source.data()),
+                                  static_cast<uLong>(source.size()), Z_DEFAULT_COMPRESSION);
+    if (status != Z_OK) throw std::runtime_error("zlib compression failed");
+    target.resize(size);
+    return target;
+}
+
+std::string itl_file(const std::vector<std::string>& records, bool little = true,
+                     const std::string& version = "12.13.10.3", bool compress = true,
+                     bool truncated = false) {
+    std::string body = little ? "msdh" : "hdsm";
+    body.resize(8, '\0');
+    put_number(body, 4, 8, little);
+    for (const auto& record : records) body += record;
+    const auto packed = compress ? deflate_bytes(body) : body;
+    // :124-126 - format 10 and later encrypt only the leading part of the body.
+    const auto major = version.empty() ? 0 : std::stoi(version.substr(0, version.find('.')));
+    auto encrypted = major >= 10 ? std::min<std::size_t>(packed.size(), 102400) : packed.size();
+    encrypted -= encrypted % 16;
+    auto stored = packed;
+    if (encrypted) {
+        const std::array<std::uint8_t, 16> key{'B', 'H', 'U', 'I', 'L', 'u', 'i', 'l',
+                                               'f', 'g', 'h', 'u', 'i', 'l', 'a', '3'};
+        const auto blocks = deintunes::ipod::aes128_ecb(
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(stored.data()),
+                                          encrypted),
+            key, true);
+        std::memcpy(stored.data(), blocks.data(), blocks.size());
+    }
+    std::string header(144, '\0');
+    // The container header is big-endian whenever the magic is "hdfm"; only the
+    // records inside the body follow the container's own byte order.
+    std::memcpy(header.data(), "hdfm", 4);
+    put_number(header, 4, static_cast<std::uint32_t>(header.size()), false);
+    put_number(header, 8, static_cast<std::uint32_t>(header.size() + stored.size()), false);
+    header[16] = static_cast<char>(version.size());
+    std::memcpy(header.data() + 17, version.data(), version.size());
+    auto file = header + stored;
+    if (truncated) file.pop_back();
+    return file;
+}
 
 void feed_key_normalizes() {
     // subscription_import.py:28-36: scheme and host fold, path/query keep their case,
@@ -134,28 +240,173 @@ void invalid_input_is_rejected() {
                 "Malformed XML was accepted");
     }
     {
-        const auto file = temporary.write("Library.itl", "hdfm0000binary");
+        // :47-48 - the .itl suffix without the container magic is not a library.
+        const auto file = temporary.write("broken.itl", "not a library");
         QString error;
-        // :45-48 - the binary path needs AES; the port reports the reference's advice.
         require(read_subscriptions(file, error).empty() && error.contains("XML"),
-                "A binary ITL library was not refused with the XML guidance");
+                "An .itl file without the container magic was not refused with the XML guidance");
     }
+    {
+        // :113-117 - the header names a file size the file does not have.
+        const auto file = temporary.write(
+            "truncated.itl",
+            itl_file({feed_record("https://example.test/rss", 0x131, 2, true)}, true,
+                     "12.13.10.3", true, true));
+        QString error;
+        require(read_subscriptions(file, error).empty() && !error.isEmpty(),
+                "A truncated binary library was accepted");
+    }
+    {
+        // :127-136 - the body is neither a container nor a readable zlib stream.
+        auto bytes = itl_file({feed_record("https://example.test/rss", 0x131, 2, true)}, true,
+                              "12.13.10.3", false);
+        bytes[144] = 'x'; // the first encrypted block no longer decrypts to "msdh"
+        const auto file = temporary.write("damaged.itl", bytes);
+        QString error;
+        require(read_subscriptions(file, error).empty() && error.contains("XML"),
+                "A damaged binary library body was accepted");
+    }
+}
+
+void binary_library_is_read() {
+    Temporary temporary;
+    // native/tests/test_subscription_import.py:31-39 - the same fixture: one feed
+    // record in a compressed body, the address keeps its case.
+    const auto file = temporary.write(
+        "iTunes Library.itl",
+        itl_file({feed_record("https://example.test/feed.xml?token=CaseSensitive", 0x131, 2,
+                              true)}));
+    QString error;
+    const auto feeds = read_subscriptions(file, error);
+    require(error.isEmpty(), "The binary iTunes library was rejected");
+    require(feeds.size() == 1 &&
+                feeds[0].url == QStringLiteral("https://example.test/feed.xml?token=CaseSensitive"),
+            "The binary library lost the feed address or its case");
+}
+
+void binary_library_containers_are_read() {
+    // :111-173 - the layouts a real library can carry: both byte orders, a UTF-16
+    // address, a body that already carries the container, format 9 (whole body
+    // encrypted) and the older podcast playlist atom.
+    Temporary temporary;
+    struct Case {
+        const char* name;
+        std::string bytes;
+        const char* url;
+    };
+    const std::vector<Case> cases{
+        {"big-endian.itl",
+         itl_file({feed_record("https://example.test/zwei.xml", 0x131, 1, false)}, false),
+         "https://example.test/zwei.xml"},
+        {"uncompressed.itl",
+         itl_file({feed_record("https://example.test/drei.xml", 0x25, 2, true)}, true,
+                  "12.13.10.3", false),
+         "https://example.test/drei.xml"},
+        {"format9.itl",
+         itl_file({feed_record("https://example.test/vier.xml", 0x131, 2, true)}, true, "9.2.1"),
+         "https://example.test/vier.xml"},
+        {"atom.itl", itl_file({atom_record("https://example.test/fuenf.xml", true)}),
+         "https://example.test/fuenf.xml"},
+        {"atom-big-endian.itl",
+         itl_file({atom_record("https://example.test/sechs.xml", false)}, false),
+         "https://example.test/sechs.xml"},
+    };
+    for (const auto& entry : cases) {
+        const auto file = temporary.write(entry.name, entry.bytes);
+        QString error;
+        const auto feeds = read_subscriptions(file, error);
+        require(error.isEmpty(), entry.name);
+        require(feeds.size() == 1 && feeds[0].url == QString::fromUtf8(entry.url), entry.name);
+    }
+}
+
+void binary_library_deduplicates() {
+    Temporary temporary;
+    // :51-55 - two records with the same feed collapse into one entry.
+    const auto file = temporary.write(
+        "twice.itl",
+        itl_file({feed_record("https://Example.test/rss", 0x131, 2, true),
+                  feed_record("https://example.test/rss", 0x131, 2, true)}));
+    QString error;
+    const auto feeds = read_subscriptions(file, error);
+    require(error.isEmpty() && feeds.size() == 1 &&
+                feeds[0].url == QStringLiteral("https://example.test/rss"),
+            "The binary library did not deduplicate by feed key");
 }
 
 void checks() {
     feed_key_normalizes();
     opml_is_read();
     itunes_xml_is_read();
+    binary_library_is_read();
+    binary_library_containers_are_read();
+    binary_library_deduplicates();
     invalid_input_is_rejected();
 }
 
 } // namespace
 
-int main() {
+namespace {
+
+std::string json_text(const QString& value) {
+    std::string out{"\""};
+    for (const auto character : value.toUtf8()) {
+        switch (character) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (static_cast<unsigned char>(character) < 0x20) {
+                char escaped[7];
+                std::snprintf(escaped, sizeof(escaped), "\\u%04x",
+                              static_cast<unsigned char>(character));
+                out += escaped;
+            } else {
+                out += character;
+            }
+        }
+    }
+    return out + '"';
+}
+
+// cpp/tests/subscription_import_parity.py feeds "import <path>" lines and compares
+// one JSON object per file with the retained Python reference.
+int probe() {
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        const auto space = line.find(' ');
+        const auto path = space == std::string::npos ? std::string{} : line.substr(space + 1);
+        QString error;
+        std::vector<SubscriptionReference> feeds;
+        try {
+            feeds = read_subscriptions(std::filesystem::path(path), error);
+        } catch (const std::exception& failure) {
+            // A probe line still has to answer: the parity script compares one object
+            // per file and must not lose the process to one broken fixture.
+            error = QString::fromUtf8(failure.what());
+            feeds.clear();
+        }
+        std::cout << "{\"feeds\":[";
+        for (std::size_t index = 0; index < feeds.size(); ++index) {
+            if (index) std::cout << ',';
+            std::cout << "{\"url\":" << json_text(feeds[index].url)
+                      << ",\"title\":" << json_text(feeds[index].title) << '}';
+        }
+        std::cout << "],\"error\":" << json_text(error) << "}\n";
+    }
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--probe") return probe();
     try {
         checks();
-        std::cout << "Validated podcast subscription import: feed keys, OPML, iTunes XML "
-                     "and rejected input\n";
+        std::cout << "Validated podcast subscription import: feed keys, OPML, iTunes XML, "
+                     "binary ITL libraries and rejected input\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

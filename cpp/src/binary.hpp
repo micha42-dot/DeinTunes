@@ -3,6 +3,9 @@
 #include "deintunes/ipod/database.hpp"
 
 namespace deintunes::ipod::detail {
+// A view of bytes that already exist (parsed chunks, buffers). A function that *produces*
+// bytes returns std::vector<std::uint8_t> instead: `Bytes` over a local dies with it, and
+// the compiler cannot tell the difference (§101).
 using Bytes = std::span<const std::uint8_t>;
 inline void require_range(Bytes bytes, std::size_t at, std::size_t length, std::size_t end) {
     if (end > bytes.size() || at > end || length > end - at)

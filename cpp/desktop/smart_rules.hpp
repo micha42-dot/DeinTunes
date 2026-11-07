@@ -83,6 +83,18 @@ struct SmartLimitSort {
     QString label_en;
 };
 const std::vector<SmartLimitSort>& smart_limit_sorts();
+
+// The "Anzeigereihenfolge" of a playlist: how its members are ordered on the
+// device and in the list. Reference: playlistEditor.py:1725-1746
+// (_PLAYLIST_SORT_OPTION_IDS with _PLAYLIST_SORT_LABEL_OVERRIDES). The chosen id
+// is stored as the payload's "sort_order"; 1 ("Manuell") is the default a stored
+// playlist usually carries.
+struct SmartSortOrder {
+    int id = 1;
+    QString label_de;
+    QString label_en;
+};
+const std::vector<SmartSortOrder>& smart_sort_orders();
 struct SmartDateUnit {
     std::int64_t seconds = 0;
     QString label_de;

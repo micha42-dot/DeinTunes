@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QSaveFile>
+#include <algorithm>
 
 namespace deintunes::desktop::qt {
 namespace {
@@ -177,6 +178,15 @@ void SettingsStore::setPodcastBadge(const QString& value) {
                                                                : QStringLiteral("unplayed"));
 }
 
+QString SettingsStore::hostCollection() const {
+    return string_value(document_, "podsync_host_collection");
+}
+
+void SettingsStore::setHostCollection(const QString& value) {
+    if (value.isEmpty()) document_.remove(QStringLiteral("podsync_host_collection"));
+    else document_.insert(QStringLiteral("podsync_host_collection"), value);
+}
+
 QJsonArray SettingsStore::mediaFolders() const {
     // infrastructure/media_folders.py keeps a list of entry objects; a file
     // written before that change only had the single "media_folder" string.
@@ -218,6 +228,61 @@ bool SettingsStore::showArtworkInTracklist() const {
     // settings_schema defaults the switch to on, like the reference's settings page.
     const auto value = document_.value(QStringLiteral("show_art_in_tracklist"));
     return value.isBool() ? value.toBool() : true;
+}
+
+void SettingsStore::setShowArtworkInTracklist(bool value) {
+    document_.insert(QStringLiteral("show_art_in_tracklist"), value);
+}
+
+bool SettingsStore::quickActions() const {
+    // The port keeps its card glyph until the user turns it off: the switch was
+    // ported after the card already carried it.
+    const auto value = document_.value(QStringLiteral("podsync_quick_actions"));
+    return value.isBool() ? value.toBool() : true;
+}
+
+void SettingsStore::setQuickActions(bool value) {
+    document_.insert(QStringLiteral("podsync_quick_actions"), value);
+}
+
+QString SettingsStore::backupDirectory() const { return string_value(document_, "backup_dir"); }
+
+void SettingsStore::setBackupDirectory(const QString& value) {
+    if (value.isEmpty()) document_.remove(QStringLiteral("backup_dir"));
+    else document_.insert(QStringLiteral("backup_dir"), value);
+}
+
+int SettingsStore::maxBackups() const {
+    // settings_schema.py:282 with the page's 1-10 range (settingsPage.py:1413-1421).
+    const auto value = document_.value(QStringLiteral("max_backups"));
+    if (!value.isDouble()) return 5;
+    return std::clamp(value.toInt(), 1, 10);
+}
+
+void SettingsStore::setMaxBackups(int value) {
+    document_.insert(QStringLiteral("max_backups"), std::clamp(value, 1, 10));
+}
+
+namespace {
+
+// settings_schema.py:271-272 keeps the last window size; anything outside a usable
+// range (a corrupt file, a screen that shrank) falls back to the schema's default.
+int window_extent(const QJsonObject& document, const char* key, int fallback) {
+    const auto value = document.value(QLatin1String(key));
+    if (!value.isDouble()) return fallback;
+    const auto extent = value.toInt();
+    return extent >= 320 && extent <= 10000 ? extent : fallback;
+}
+
+} // namespace
+
+int SettingsStore::windowWidth() const { return window_extent(document_, "window_width", 1280); }
+
+int SettingsStore::windowHeight() const { return window_extent(document_, "window_height", 720); }
+
+void SettingsStore::setWindowSize(int width, int height) {
+    if (width >= 320 && width <= 10000) document_.insert(QStringLiteral("window_width"), width);
+    if (height >= 320 && height <= 10000) document_.insert(QStringLiteral("window_height"), height);
 }
 
 } // namespace deintunes::desktop::qt

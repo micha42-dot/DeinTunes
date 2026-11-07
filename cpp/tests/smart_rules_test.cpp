@@ -4,6 +4,7 @@
 // application/local_playlists.py:135-232).
 #include "smart_rules.hpp"
 
+#include <algorithm>
 #include <QJsonArray>
 #include <iostream>
 #include <stdexcept>
@@ -42,15 +43,27 @@ void vocabulary() {
     require(!smart_field(0x02)->choice, "a free-text field became a choice field");
 
     require(smart_actions(0x02).size() == 6, "the string actions are incomplete");
-    require(smart_actions(0x19).size() == 5, "the integer actions are incomplete");
-    require(smart_actions(0x10).size() == 7, "the date actions are incomplete");
+    require(smart_actions(0x19).size() == 6, "the integer actions are incomplete");
+    require(smart_actions(0x10).size() == 8, "the date actions are incomplete");
     require(smart_actions(0x1D).size() == 2, "the boolean actions are incomplete");
+    // iTunes offers the negated range for numbers and dates ("is not in the range"),
+    // and the device has an action of its own for it (0x02000100).
+    for (const auto id : {0x19u, 0x10u}) {
+        const auto& actions = smart_actions(id);
+        const auto negated = std::find_if(actions.begin(), actions.end(), [](const auto& action) {
+            return action.id == 0x02000100u;
+        });
+        require(negated != actions.end() &&
+                    negated->label_en == QLatin1String("is not in the range") &&
+                    negated->label_de == QStringLiteral("ist nicht im Bereich"),
+                "the negated range action is missing");
+    }
     require(smart_actions(0x28).size() == 2 && smart_actions(0x28)[0].id == 0x00000001u,
             "the playlist field must offer is / is not");
     // An unauthorable text field still offers its string actions; an unknown
     // field falls back to the integer list like the reference's `case _`.
     require(smart_actions(0x9F).size() == 6, "an unauthorable text field lost its actions");
-    require(smart_actions(0x77).size() == 5, "an unknown field must fall back to the integers");
+    require(smart_actions(0x77).size() == 6, "an unknown field must fall back to the integers");
     // Location uses the binary action ids but reads as is / is not.
     require(smart_actions(0x85)[0].id == 0x00000400u &&
                 smart_actions(0x85)[0].label_de == QStringLiteral("ist"),

@@ -236,6 +236,27 @@ void check_session() {
     require(session.additions({entry}, false, added, error), "the second scan failed");
     require(added.size() == 1 && added.files[0].endsWith("second.mp3"),
             "the session did not report the new file");
+    // Two configured folders can overlap (a folder and one of its subfolders, or the
+    // same folder listed twice). The session baseline is per folder, so the same new file
+    // is seen through both of them - it must be reported once, or the sync adds the same
+    // file twice and the device shows the title twice.
+    {
+        MediaFolderEntry sub;
+        sub.directory = base + "/sub";
+        sub.recurse = true;
+        write_file(base + "/sub/third.mp3", 14);
+        // A fresh baseline over both folders, so only the file below counts as new.
+        session.clear();
+        require(session.observe({entry, sub}, false, error),
+                "the overlapping baselines were not recorded: " + error.toStdString());
+        write_file(base + "/sub/fourth.mp3", 16);
+        AudioInventory overlapping;
+        require(session.additions({entry, sub}, false, overlapping, error),
+                "the overlapping scan failed");
+        require(overlapping.size() == 1 && overlapping.files[0].endsWith("fourth.mp3"),
+                "an overlapping folder reported the same new file " +
+                    std::to_string(overlapping.size()) + " times");
+    }
     session.clear();
     require(!session.observed(base, true), "clear kept the baseline");
     QDir(base).removeRecursively();

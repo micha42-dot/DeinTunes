@@ -86,6 +86,15 @@ double gigabyte(quint64 bytes) {
     return static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
 }
 
+// The value beside a meter reserves room for the widest number the reference shows
+// (three digits). A fixed pixel width clipped "124 GB frei" to 88px (the tool
+// ui-shots reported it as CUT-HORIZONTAL); sizing from the sample keeps the bar
+// steady while the free space drops from 124 to 9 GB and follows the language.
+void reserve_value_width(QLabel* label, const QString& sample) {
+    if (!label) return;
+    label->setMinimumWidth(label->fontMetrics().horizontalAdvance(sample) + 4);
+}
+
 // The pane's plain labels (sidebar.py:101 label_widget / :581): plain text, no
 // minimum width, optional bold face.
 QLabel* makeSidebarLabel(const char* name, bool bold) {
@@ -294,7 +303,6 @@ void Sidebar::buildCapacityBlock(QVBoxLayout* device_layout) {
     storage_heading->addStretch(1);
     storage_value_ = makeSidebarLabel("sidebarStorageValue", false);         // :254
     storage_value_->setText(QStringLiteral("—"));
-    storage_value_->setFixedWidth(88);
     storage_value_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     storage_heading->addWidget(storage_value_);
     meter_layout->addLayout(storage_heading);
@@ -317,7 +325,6 @@ void Sidebar::buildCapacityBlock(QVBoxLayout* device_layout) {
     database_heading->addStretch(1);
     database_value_ = makeSidebarLabel("sidebarDatabaseValue", false);       // :292
     database_value_->setText(QStringLiteral("—"));
-    database_value_->setFixedWidth(88);
     database_value_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     database_heading->addWidget(database_value_);
     database_layout->addLayout(database_heading);
@@ -610,8 +617,9 @@ void Sidebar::ensureSelectedVisible() {
 void Sidebar::setCategoryEnabled(int category, bool enabled) {
     if (category < 0 || category >= kSidebarCategoryCount || !categories_[category]) return;
     categories_[category]->setEnabled(enabled);
-    // A disabled row must not stay selected (sidebar.py:1225 rejects it).
-    if (selected_ == category && !categoryUsable(category)) selectCategory(category);
+    // sidebar.py:1216-1240 refuses a *click* on a disabled row; greying a row - for a
+    // moment, while a task runs - must not move the selection or the page in front. Only
+    // a hidden row re-homes the selection (sidebar.py:1154).
 }
 
 void Sidebar::setVideoVisible(bool visible) {
@@ -811,6 +819,8 @@ void Sidebar::refreshCapacity() {
     // i18n: "{v0:.0f} GB frei" / "{v0:.0f} GB free" (sidebar.py:731).
     storage_value_->setText(fill(text("{v0} GB frei", "{v0} GB free"),
                                  {QString::number(gigabyte(free_bytes_), 'f', 0)}));
+    reserve_value_width(storage_value_,
+                        fill(text("{v0} GB frei", "{v0} GB free"), {QStringLiteral("000")}));
     // The reference builds this hint without tr() (:727-730), so it stays English.
     const QString detail = fill(QStringLiteral("Device storage: {v0} GB free of {v1} GB"),
                                 {QString::number(gigabyte(free_bytes_), 'f', 1),
@@ -856,6 +866,8 @@ void Sidebar::refreshDatabase() {
     // i18n: "{v0}% belegt" / "{v0}% used" (sidebar.py:815).
     database_value_->setText(fill(text("{v0}% belegt", "{v0}% used"),
                                   {QString::number(percent)}));
+    reserve_value_width(database_value_,
+                        fill(text("{v0}% belegt", "{v0}% used"), {QStringLiteral("000")}));
     if (storage_manage_button_) {
         storage_manage_button_->setToolTip(fill(
             text("Datenbankspeicher verwalten\n{v0}: {v1} von {v2} Datenbanklimit {v3}",

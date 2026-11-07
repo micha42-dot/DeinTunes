@@ -4,6 +4,7 @@
 // server announced the same representation, so unrelated versions of an
 // episode are never concatenated.
 #include "podcast_download.hpp"
+#include "user_error.hpp"
 #include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -387,7 +388,7 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
     const auto temporary = directory / (".podsync-" + identity + ".tmp");
     for (const auto& path : {partial, manifest, temporary})
         if (std::filesystem::is_symlink(path, ignored))
-            throw std::runtime_error("Download-Zwischendatei ist eine Verknüpfung.");
+            throw UserError("download/link-file", "Download-Zwischendatei ist eine Verknüpfung.");
 
     const auto saved_validator = read_manifest(manifest).validator;
     std::int64_t offset = 0;
@@ -419,7 +420,7 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         std::ofstream output;
         std::filesystem::path destination;
         std::int64_t done = offset, total = 0;
-        std::string failure;
+        std::string failure, failure_status;
         bool retry = false, reuse = false, streaming = false, decided = false, timed_out = false;
 
         QEventLoop loop;
@@ -431,11 +432,17 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         // Everything except the payload is decided once the headers are in.
         QObject::connect(reply, &QNetworkReply::metaDataChanged, &loop, [&] {
             if (decided) return;
-            decided = true;
             // From here the read timeout counts: a full episode may take minutes,
-            // only silence is a failure (resumable_download.py: timeout=(15, 30)).
+            // only silence is a failure (resumable_download.py: timeout=(15, 30)). It
+            // also bounds a hanging redirect chain.
             deadline.start(options.read_timeout_ms);
             const auto page = page_of(reply);
+            // A redirect arrives as its own response before the manager requests the new
+            // location, so its 3xx must not decide the download: the response that carries
+            // the payload does. (The reference downloads through requests, which follows
+            // redirects as well; reporting "302" as the download answer was the bug.)
+            if (page.status >= 300 && page.status < 400 && page.status != 304) return;
+            decided = true;
             if (offset > 0 && page.status == 416) {
                 offset = 0;
                 retry = true;
@@ -444,6 +451,7 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
             }
             if (page.status != 200 && page.status != 206) {
                 failure = "Unerwartete Downloadantwort: " + std::to_string(page.status);
+                failure_status = std::to_string(page.status);
                 reply->abort();
                 return;
             }
@@ -543,12 +551,26 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         }
         const auto network_error = reply->error();
         const auto network_text = reply->errorString().toStdString();
+        // The status the reply ended with: a redirect the manager refuses (a downgrade to
+        // http) never produces a payload response, so this names what came instead.
+        const auto final_status = page_of(reply).status;
         reply->deleteLater();
 
         if (failure.empty() && timed_out) failure = "Zeitüberschreitung beim Download.";
-        if (failure.empty() && !streaming && !retry && !reuse)
-            failure = network_error != QNetworkReply::NoError ? network_text : "Unerwartete Downloadantwort: 0";
-        if (!failure.empty()) throw std::runtime_error(failure);
+        if (failure.empty() && !streaming && !retry && !reuse) {
+            if (network_error != QNetworkReply::NoError) {
+                failure = network_text;
+            } else {
+                failure = "Unerwartete Downloadantwort: " + std::to_string(final_status);
+                failure_status = std::to_string(final_status);
+            }
+        }
+        if (!failure.empty()) {
+            // A refused redirect ends here: the status names what came instead.
+            if (!failure_status.empty())
+                throw UserError("download/unexpected-response", failure, {failure_status});
+            throw std::runtime_error(failure);
+        }
         if (retry) continue;
         if (reuse) {
             episode.downloaded_path = destination.string();
@@ -561,7 +583,8 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         output.flush();
         output.close();
         if (done == 0 || (total > 0 && done != total))
-            throw std::runtime_error("Der Download ist unvollständig und kann erneut fortgesetzt werden.");
+            throw UserError("download/incomplete",
+                             "Der Download ist unvollständig und kann erneut fortgesetzt werden.");
         flush_file(partial);
         std::filesystem::remove(destination, ignored);
         std::filesystem::rename(partial, destination, ignored);
@@ -572,7 +595,8 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         episode.size_bytes = static_cast<std::uint32_t>(std::min<std::int64_t>(done, 0xffffffff));
         return DownloadResult{destination, done, false};
     }
-    throw std::runtime_error("Der Server hat die Datei während des Downloads verändert. Bitte erneut versuchen.");
+    throw UserError("download/server-changed",
+                     "Der Server hat die Datei während des Downloads verändert. Bitte erneut versuchen.");
 }
 
 } // namespace deintunes::desktop::qt

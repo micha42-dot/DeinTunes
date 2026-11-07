@@ -2,6 +2,7 @@
 // On-device podcast subscriptions. The JSON document is
 // {"version": 1, "feeds": [...]} with the stored subset of each model.
 #include "podcast_store.hpp"
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -169,7 +170,7 @@ QJsonObject local_feed_to_json(const PodcastFeed& feed) {
     return row;
 }
 
-QJsonObject read_document(const std::filesystem::path& file) {
+std::string read_text(const std::filesystem::path& file) {
     std::ifstream input(file, std::ios::binary | std::ios::ate);
     if (!input) fail("Cannot read the podcast subscriptions file");
     const auto end = input.tellg();
@@ -182,12 +183,18 @@ QJsonObject read_document(const std::filesystem::path& file) {
     std::string text(static_cast<std::size_t>(end), '\0');
     if (!text.empty() && !input.read(text.data(), static_cast<std::streamsize>(text.size())))
         fail("Cannot read the podcast subscriptions file");
+    return text;
+}
+
+QJsonObject document_of(const std::string& text) {
     QJsonParseError parse_error;
     const auto document = QJsonDocument::fromJson(QByteArray::fromStdString(text), &parse_error);
     if (parse_error.error != QJsonParseError::NoError || !document.isObject())
         fail("The podcast subscriptions file is malformed; it was left unchanged");
     return document.object();
 }
+
+QJsonObject read_document(const std::filesystem::path& file) { return document_of(read_text(file)); }
 
 std::vector<PodcastFeed> feeds_of(const QJsonObject& document) {
     const auto feeds = document.value(QLatin1String("feeds"));
@@ -199,11 +206,10 @@ std::vector<PodcastFeed> feeds_of(const QJsonObject& document) {
     return result;
 }
 
-void write_document(const std::filesystem::path& target, const QJsonObject& document) {
+void write_bytes(const std::filesystem::path& target, const QByteArray& bytes) {
     std::error_code error;
     std::filesystem::create_directories(target.parent_path(), error);
     if (error) fail("Cannot create the podcast folder: " + error.message());
-    const auto bytes = QJsonDocument(document).toJson(QJsonDocument::Indented);
     const auto temporary = target.parent_path() / (target.filename().string() + ".deintunes-tmp");
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
@@ -226,6 +232,10 @@ void write_document(const std::filesystem::path& target, const QJsonObject& docu
         }
     }
 }
+
+void write_document(const std::filesystem::path& target, const QJsonObject& document) {
+    write_bytes(target, QJsonDocument(document).toJson(QJsonDocument::Indented));
+}
 } // namespace
 
 std::filesystem::path podcast_subscriptions_path(const std::filesystem::path& ipod_root) {
@@ -241,7 +251,11 @@ std::vector<PodcastFeed> load_subscriptions(const std::filesystem::path& ipod_ro
 
 void save_subscriptions(const std::filesystem::path& ipod_root, std::span<const PodcastFeed> feeds) {
     QJsonArray array;
-    for (const auto& feed : feeds) array.append(feed_to_json(feed));
+    // Shows the device merely carries are derived from its database on every
+    // reconciliation; writing them would turn them into subscriptions without a
+    // feed address.
+    for (const auto& feed : feeds)
+        if (!feed.device_only) array.append(feed_to_json(feed));
     QJsonObject document;
     document.insert("version", 1);
     document.insert("feeds", array);
@@ -276,11 +290,24 @@ void save_local_subscriptions(const std::filesystem::path& library_directory,
     // missing file), so no subscription was ever written.
     QJsonObject document;
     std::error_code probe;
-    if (std::filesystem::is_regular_file(target, probe) && !probe)
-        document = read_document(target);
+    if (std::filesystem::is_regular_file(target, probe) && !probe) {
+        // local_store.py:194-204: a malformed file is refused before anything is
+        // replaced, and the accepted document is kept byte for byte as
+        // subscriptions.previous.json so a bad bulk change can be recovered. It is
+        // written like the main file (temp + rename): a plain copy_file reports
+        // `file_exists` as soon as a previous document exists on some filesystems,
+        // which aborted every save after the first one.
+        const auto text = read_text(target);
+        document = document_of(text);
+        const auto previous = target.parent_path() / (target.stem().string() + ".previous.json");
+        write_bytes(previous, QByteArray::fromStdString(text));
+    }
     document.insert("version", 1);
     QJsonArray array;
-    for (const auto& feed : feeds) array.append(local_feed_to_json(feed));
+    // Device-only shows are derived from the device database, never subscribed: they
+    // must not end up in the PC's subscription file either.
+    for (const auto& feed : feeds)
+        if (!feed.device_only) array.append(local_feed_to_json(feed));
     document.insert("feeds", array);
     write_document(target, document);
 }

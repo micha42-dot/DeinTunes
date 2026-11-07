@@ -78,6 +78,18 @@ void checks() {
 
     const auto loaded = load_subscriptions(root);
     require(loaded.size() == 1, "The stored feed was not loaded");
+    // A show the device merely carries is derived from its database and must never be
+    // written as a subscription (it has no feed address).
+    {
+        auto derived = feed();
+        derived.title = "Nur auf dem iPod";
+        derived.feed_url.clear();
+        derived.device_only = true;
+        save_subscriptions(root, std::vector<PodcastFeed>{feed(), derived});
+        const auto after = load_subscriptions(root);
+        require(after.size() == 1 && after.front().title == "Sendung",
+                "A derived show was stored as a subscription");
+    }
     const auto& restored = loaded.front();
     require(restored.title == "Sendung" && restored.author == "Netzwerk", "Feed metadata was lost");
     require(restored.artwork_url == "https://example.invalid/cover.jpg?jpg", "Artwork URL was not normalized");
@@ -186,6 +198,10 @@ void checks() {
         require(after.size() == 1 && after.front().episodes.size() == 3,
                 "The host file must keep every episode, not only the local ones");
         require(after.front().description == "Beschreibung", "The feed description was lost");
+        // local_store.py:194-204 keeps the accepted document before replacing it.
+        const auto previous = target.parent_path() / "subscriptions.previous.json";
+        require(std::filesystem::is_regular_file(previous),
+                "The host store did not keep the previous document");
         const PodcastEpisode* was_on_ipod = nullptr;
         const PodcastEpisode* never_on_ipod = nullptr;
         for (const auto& entry : after.front().episodes) {
@@ -216,6 +232,11 @@ void checks() {
             rejected = true;
         }
         require(rejected, "A malformed host file was overwritten");
+        std::ifstream kept(target, std::ios::binary);
+        const std::string kept_text((std::istreambuf_iterator<char>(kept)), std::istreambuf_iterator<char>());
+        require(kept_text == "not json", "A rejected host file was modified");
+        require(std::filesystem::is_regular_file(previous),
+                "A rejected write removed the previous document");
     }
 
     // ── The very first save creates the document. ──
@@ -230,6 +251,32 @@ void checks() {
         const auto reloaded = load_local_subscriptions(fresh);
         require(reloaded.size() == 1 && reloaded.front().episodes.size() == 3,
                 "the first save did not store the feed");
+    }
+
+    // ── A second save replaces the previous document instead of failing. ──
+    // local_store.py:194-204 keeps each accepted document; a plain copy fails on
+    // Windows when subscriptions.previous.json already exists.
+    {
+        const auto twice = temp.path / "twice" / "library";
+        auto first = feed();
+        save_local_subscriptions(twice, std::vector<PodcastFeed>{first});
+        first.title = "Zweiter Lauf";
+        std::string failure;
+        bool rejected = false;
+        try {
+            save_local_subscriptions(twice, std::vector<PodcastFeed>{first});
+        } catch (const std::exception& error) {
+            rejected = true;
+            failure = error.what();
+        }
+        require(!rejected, ("the second save failed: " + failure).c_str());
+        const auto reloaded = load_local_subscriptions(twice);
+        require(reloaded.size() == 1 && reloaded.front().title == "Zweiter Lauf",
+                "the second save did not replace the document");
+        require(std::filesystem::is_regular_file(
+                    local_podcast_subscriptions_path(twice).parent_path() /
+                    "subscriptions.previous.json"),
+                "the second save did not keep the previous document");
     }
 }
 

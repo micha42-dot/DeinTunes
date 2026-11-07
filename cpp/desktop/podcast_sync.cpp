@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -159,19 +160,21 @@ bool episode_was_listened(const PodcastEpisode& episode, const DevicePodcastTrac
     return episode.play_count > 0 || on_device > 0;
 }
 
-bool reconcile_feed(PodcastFeed& feed, const std::vector<DevicePodcastTrack>& tracks,
-                    const std::function<bool(const std::string&)>& file_exists) {
+PodcastTrackIndex build_podcast_track_index(const std::vector<DevicePodcastTrack>& tracks) {
     // The index is built once and keeps the last definition of a key, exactly
     // like the reference constructor.
-    std::map<std::string, const DevicePodcastTrack*> by_enclosure;
-    std::map<std::pair<std::string, std::string>, const DevicePodcastTrack*> by_title_album;
+    PodcastTrackIndex index;
     for (const auto& track : tracks) {
         if (!(track.media_type & media_type_podcast)) continue;
-        if (!track.enclosure_url.empty()) by_enclosure[track.enclosure_url] = &track;
+        if (!track.enclosure_url.empty()) index.by_enclosure[track.enclosure_url] = &track;
         if (!track.title.empty() && !track.album.empty())
-            by_title_album[{lowered(track.title), lowered(track.album)}] = &track;
+            index.by_title_album[{lowered(track.title), lowered(track.album)}] = &track;
     }
+    return index;
+}
 
+bool reconcile_feed(PodcastFeed& feed, const PodcastTrackIndex& index,
+                    const std::function<bool(const std::string&)>& file_exists) {
     const auto exists = file_exists ? file_exists : file_present;
     const auto feed_title = lowered(feed.title);
     bool changed = false;
@@ -179,14 +182,14 @@ bool reconcile_feed(PodcastFeed& feed, const std::vector<DevicePodcastTrack>& tr
     for (auto& episode : feed.episodes) {
         const DevicePodcastTrack* matched = nullptr;
         if (!episode.audio_url.empty()) {
-            const auto found = by_enclosure.find(episode.audio_url);
-            if (found != by_enclosure.end()) matched = found->second;
+            const auto found = index.by_enclosure.find(episode.audio_url);
+            if (found != index.by_enclosure.end()) matched = found->second;
         }
         // The album of a podcast track is the show title, so the fallback key
         // pairs the episode title with the title of its feed.
         if (!matched && !episode.title.empty() && !feed.title.empty()) {
-            const auto found = by_title_album.find({lowered(episode.title), feed_title});
-            if (found != by_title_album.end()) matched = found->second;
+            const auto found = index.by_title_album.find({lowered(episode.title), feed_title});
+            if (found != index.by_title_album.end()) matched = found->second;
         }
 
         if (matched) {
@@ -220,6 +223,69 @@ bool reconcile_feed(PodcastFeed& feed, const std::vector<DevicePodcastTrack>& tr
         }
     }
     return changed;
+}
+
+bool reconcile_feed(PodcastFeed& feed, const std::vector<DevicePodcastTrack>& tracks,
+                    const std::function<bool(const std::string&)>& file_exists) {
+    return reconcile_feed(feed, build_podcast_track_index(tracks), file_exists);
+}
+
+std::vector<PodcastFeed> device_only_podcast_feeds(const std::vector<DevicePodcastTrack>& tracks,
+                                                   const std::vector<PodcastFeed>& feeds) {
+    // Everything a subscription already claims stays with that subscription.
+    std::set<std::uint32_t> claimed;
+    for (const auto& feed : feeds)
+        for (const auto& episode : feed.episodes)
+            if (episode.ipod_db_track_id != 0) claimed.insert(episode.ipod_db_track_id);
+
+    // The device groups its podcast tracks by show; the show name is the album field
+    // (iTunes writes it there, the reference's PodcastTrackMatcher matches on it too).
+    std::map<std::string, std::vector<const DevicePodcastTrack*>> groups;
+    std::map<std::string, std::string> display;
+    for (const auto& track : tracks) {
+        if (track.track_id == 0 || claimed.contains(track.track_id)) continue;
+        if ((track.media_type & 0x04u) == 0) continue;
+        auto name = track.album.empty() ? track.title : track.album;
+        if (name.empty()) name = "Podcast";
+        auto key = lowered(name);
+        if (key.empty()) key = name;
+        groups[key].push_back(&track);
+        display.emplace(key, name);
+    }
+
+    std::vector<PodcastFeed> shows;
+    shows.reserve(groups.size());
+    for (auto& [key, rows] : groups) {
+        PodcastFeed show;
+        show.device_only = true;
+        show.title = display.at(key);
+        show.episodes.reserve(rows.size());
+        for (const auto* track : rows) {
+            PodcastEpisode episode;
+            // A stable identity, so the row keeps its state across reconciliations.
+            episode.guid = "device:" + std::to_string(track->track_id);
+            episode.title = track->title.empty() ? show.title : track->title;
+            episode.audio_url = track->enclosure_url;
+            episode.pub_date = track->date_added;
+            episode.size_bytes = static_cast<std::uint32_t>(
+                std::min<std::uint64_t>(track->size_bytes, 0xffffffffULL));
+            episode.ipod_db_track_id = track->track_id;
+            episode.play_count = track->play_count;
+            episode.last_played = track->last_played;
+            episode.status = std::string(podcast_status_on_ipod);
+            show.episodes.push_back(std::move(episode));
+        }
+        // Newest first, the order the page shows a subscribed show in.
+        std::stable_sort(show.episodes.begin(), show.episodes.end(),
+                         [](const PodcastEpisode& a, const PodcastEpisode& b) {
+                             return a.pub_date > b.pub_date;
+                         });
+        shows.push_back(std::move(show));
+    }
+    std::sort(shows.begin(), shows.end(), [](const PodcastFeed& a, const PodcastFeed& b) {
+        return lowered(a.title) < lowered(b.title);
+    });
+    return shows;
 }
 
 } // namespace deintunes::desktop::qt

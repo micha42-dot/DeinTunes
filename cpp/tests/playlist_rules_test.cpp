@@ -5,13 +5,17 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
+#include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFrame>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QThread>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -25,6 +29,17 @@ void require(bool value, const std::string& message) {
 }
 
 void settle() { QApplication::processEvents(QEventLoop::AllEvents, 50); }
+
+// The editor recomputes its preview on a 200 ms timer, so a test that reads the
+// line right after an edit has to let the event loop run for that long.
+void settle_for(int milliseconds) {
+    QElapsedTimer timer;
+    timer.start();
+    do {
+        QApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(1);
+    } while (timer.elapsed() < milliseconds);
+}
 
 TextPair german() {
     return [](const char* de, const char*) { return QString::fromUtf8(de); };
@@ -172,6 +187,68 @@ void field_conversion() {
     std::cout << "conversion ok\n";
 }
 
+void layout_and_preview() {
+    // The dialog reads like the reference: column captions over the criteria, an
+    // "Optionen" rail beside them, the display order and a live preview underneath.
+    int calls = 0;
+    SmartPlaylistDialog dialog(
+        options(), german(),
+        [&calls](const QJsonObject& payload) {
+            ++calls;
+            SmartPreview preview;
+            preview.available = true;
+            preview.total = 58;
+            const auto rules = parse_smart_rules(
+                payload.value(QStringLiteral("smart_playlist_rules")).toObject());
+            preview.matches = rules.entries.empty() ? 58 : 12;
+            if (!rules.entries.empty()) preview.titles = {QStringLiteral("Track 1")};
+            return preview;
+        });
+    dialog.set_payload(QJsonObject{{QStringLiteral("Title"), QStringLiteral("Neu")}});
+    settle();
+    require(dialog.findChildren<QLabel*>(QStringLiteral("smartRuleColumn")).size() == 3,
+            "the criteria rows carry no column captions");
+    require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesSection"))->text() ==
+                QStringLiteral("Regeln"),
+            "the rules panel has no section title");
+    auto* rail = dialog.findChild<QFrame*>(QStringLiteral("smartOptionsRail"));
+    require(rail != nullptr &&
+                dialog.findChild<QCheckBox*>(QStringLiteral("smartLimitCheck"))->parentWidget() ==
+                    rail &&
+                dialog.findChild<QComboBox*>(QStringLiteral("smartSortOrder"))->parentWidget() ==
+                    rail,
+            "the limits and the display order do not sit in the options rail");
+
+    // A rule change re-runs the preview, which names the selection and its size.
+    dialog.add_rule(SmartRule{});
+    settle_for(400);
+    auto* preview = dialog.findChild<QLabel*>(QStringLiteral("smartPlaylistPreview"));
+    require(preview != nullptr && calls > 0, "the preview was never computed");
+    require(preview->text().contains(QStringLiteral("12 von 58")),
+            "the preview does not count the matches: " + preview->text().toStdString());
+    require(preview->text().contains(QStringLiteral("Track 1")),
+            "the preview does not name the first matches: " + preview->text().toStdString());
+
+    // "Anzeigereihenfolge" is the payload's sort_order, in both directions.
+    auto* order = dialog.findChild<QComboBox*>(QStringLiteral("smartSortOrder"));
+    require(order != nullptr && order->count() == smart_sort_orders().size(),
+            "the display order offers the reference's choices");
+    require(order->findData(3) >= 0, "the display order lacks \"Name\" (3)");
+    // The limit sort keeps iTunes' thirteen choices, including the reverse ("least")
+    // variants that carry bit 31 (spl_evaluator.py:369-370).
+    auto* limit_sort = dialog.findChild<QComboBox*>(QStringLiteral("smartLimitSort"));
+    require(limit_sort != nullptr && limit_sort->count() == smart_limit_sorts().size(),
+            "the limit sort does not offer the reference's choices");
+    require(limit_sort->findData(static_cast<qlonglong>(0x80000010)) >= 0 &&
+                limit_sort->findData(static_cast<qlonglong>(0x80000017)) >= 0,
+            "the reverse limit sorts are missing");
+    order->setCurrentIndex(order->findData(3));
+    settle();
+    require(dialog.payload().value(QStringLiteral("sort_order")).toInteger() == 3,
+            "the display order does not reach the payload");
+    std::cout << "layout and preview ok\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -180,8 +257,9 @@ int main(int argc, char** argv) {
         stored_payload();
         editing_rows();
         field_conversion();
+        layout_and_preview();
         std::cout << "Validated the smart playlist editor: stored payloads, rule rows, a nested "
-                     "group, the limits and the star conversion\n";
+                     "group, the limits, the star conversion, the layout and its live preview\n";
         return 0;
     } catch (const std::exception& failure) {
         std::cerr << "playlist-rules: " << failure.what() << "\n";

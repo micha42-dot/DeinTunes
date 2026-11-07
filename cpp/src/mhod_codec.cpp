@@ -46,6 +46,22 @@ std::string decode_big_text(Bytes bytes) {
     for (std::size_t i = 0; i + 1 < little.size(); i += 2) std::swap(little[i], little[i + 1]);
     return decode_text(little, false);
 }
+// mhod_writer.py:74-124: the reference clamps a string MHOD to 4096 UTF-16 bytes, to 8192
+// for comment, description and lyrics, and drops a dangling high surrogate. Podcast notes
+// are regularly longer than that, so the clamp is the normal path, not an error. The
+// result is the payload as it is stored: UTF-16 little-endian, never a view of a local.
+std::vector<std::uint8_t> text_payload(std::uint32_t type, std::string_view utf8) {
+    auto data = encode_utf16be(utf8);
+    const auto limit = type == 8 || type == 10 || type == 14 ? 8192U : 4096U;
+    if (data.size() > limit) {
+        data.resize(limit);
+        // Python's bounded text writer discards an incomplete surrogate pair.
+        const auto last = big(data, data.size() - 2, 2);
+        if (last >= 0xd800 && last <= 0xdbff) data.resize(data.size() - 2);
+    }
+    for (std::size_t i = 0; i < data.size(); i += 2) std::swap(data[i], data[i + 1]);
+    return data;
+}
 bool container(std::string_view type) { return type == "sean" || type == "chap"; }
 std::size_t atom_header_size(std::string_view type) { return container(type) ? 20 : type == "name" ? 22 : 8; }
 ChapterAtom parse_atom(Bytes bytes, std::size_t depth, std::size_t& nodes) {
@@ -138,22 +154,19 @@ std::vector<std::uint8_t> write_mhod_text(std::uint32_t type, std::string_view u
     if (utf8.empty()) return {};
     if (!is_string_mhod(type)) throw std::invalid_argument("MHOD type is not a standard text type");
     budget(utf8.size());
-    auto data = encode_utf16be(utf8);
-    const auto limit = type == 8 || type == 10 || type == 14 ? 8192U : 4096U;
-    if (data.size() > limit) {
-        data.resize(limit);
-        // Python's bounded text writer discards an incomplete surrogate pair.
-        const auto last = big(data, data.size() - 2, 2);
-        if (last >= 0xd800 && last <= 0xdbff) data.resize(data.size() - 2);
-    }
+    auto data = text_payload(type, utf8);
     if (data.empty()) return {};
-    for (std::size_t i = 0; i < data.size(); i += 2) std::swap(data[i], data[i + 1]);
     auto output = header(type, 40 + data.size(), options);
     output.resize(40);
     put(output, 24, 1); put(output, 28, static_cast<std::uint32_t>(data.size()));
     put(output, 32, options.string_unknown_32); put(output, 36, options.string_unknown_36);
     append(output, data);
     return output;
+}
+std::string mhod_text_as_stored(std::uint32_t type, std::string_view utf8) {
+    if (utf8.empty()) return {};
+    budget(utf8.size());
+    return detail::decode_text(text_payload(type, utf8), false);
 }
 std::vector<std::uint8_t> write_mhod_url(std::uint32_t type, std::string_view utf8, TextMetadataOptions options) {
     if (utf8.empty()) return {};

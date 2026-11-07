@@ -13,6 +13,7 @@
 #include <QIcon>
 #include <QString>
 #include <functional>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -22,8 +23,9 @@ namespace deintunes::desktop::qt {
 // podsyncHeader.py:201-202: "Podcastreihen" keeps the subscriptions as parents,
 // "Neueste Podcasts" is one list across every subscription, newest first.
 // "Ungespielt" is the flat list of the episodes the catalogue does not consider
-// heard - the view behind "Nur ungespielte Folgen".
-enum class PodcastPresentation { shows, latest, unplayed };
+// heard - the view behind "Nur ungespielte Folgen". "Geladen" is the flat list of the
+// episodes whose file is available: downloaded on this PC or already on the device.
+enum class PodcastPresentation { shows, latest, unplayed, loaded };
 
 class PodcastTreeModel final : public QAbstractItemModel {
 public:
@@ -47,6 +49,18 @@ public:
     static constexpr int ShowTitleRole = Qt::UserRole + 33;
     static constexpr int DateTextRole = Qt::UserRole + 34;
     static constexpr int DurationTextRole = Qt::UserRole + 35;
+    // Card interaction of the flat unplayed list: whether the notes are expanded
+    // ("mehr"/"weniger") and whether the episode has a local copy the play glyph can
+    // start.
+    static constexpr int ExpandedRole = Qt::UserRole + 36;
+    static constexpr int PlayableRole = Qt::UserRole + 37;
+    // Download progress of one episode: -1 = none, -2 = running with an unknown size,
+    // otherwise 0…1000 per mille. The delegate turns it into the filling ring that
+    // replaces the play glyph while the episode loads.
+    static constexpr int ProgressRole = Qt::UserRole + 38;
+    // True on the description row below an expanded episode (podcastTree.py:149-167).
+    // Mirrors PodcastRowDelegate::DetailRole.
+    static constexpr int DetailRole = Qt::UserRole + 39;
 
     explicit PodcastTreeModel(QObject* parent = nullptr);
 
@@ -71,6 +85,36 @@ public:
     // "Nur ungespielte Folgen": hides the episodes the reference counts as heard.
     void unplayedOnly(bool only);
     bool unplayedOnly() const noexcept { return unplayed_only_; }
+    // A single subscription as the only parent of the tree (the show the library pane
+    // selected); -1 keeps every show. The reference's localPodcastBrowser shows one
+    // show's episodes after a pick in its list.
+    void showOnly(int feed_row);
+    int showOnly() const noexcept { return show_only_; }
+    // Episodes a show expands per step (0 = every episode at once). The reference's
+    // show list starts with the newest 50 and offers "mehr"/"alle Folgen".
+    void episodeLimit(int limit);
+    int episodeLimit() const noexcept { return episode_limit_; }
+    // "Neueste Podcasts": only episodes published within the last `days` days
+    // (0 = every episode). The page's range box drives this.
+    void latestDays(int days);
+    int latestDays() const noexcept { return latest_days_; }
+    // Materialises every remaining episode of one show ("alle Folgen laden").
+    void fetchAll(int feed_row);
+    // Episodes of a show the current filter allows and the number already materialised.
+    int visibleCount(int feed_row) const;
+    int fetchedCount(int feed_row) const;
+    // The episode that is downloading right now (catalogue indices, -1 = none) and its
+    // share in per mille (-2 = unknown size). A change repaints only the two affected
+    // rows, never the whole list.
+    void setTransferProgress(int feed_row, int episode_row, int per_mille);
+    // "mehr"/"weniger" of one card row; the view relayouts the affected row.
+    bool cardExpanded(int feed_row, int episode_row) const;
+    void toggleCardExpanded(const QModelIndex& index);
+    void clearCardExpansion();
+    // "mehr"/"weniger" of a description row: the notes below an episode whose text is
+    // longer than the row shows. Kept apart from the card state, so expanding the notes in
+    // the tree leaves the same episode's card in a flat list alone.
+    bool detailExpanded(int feed_row, int episode_row) const;
 
     Location location(const QModelIndex& index) const;
     const PodcastFeed* feed(int row) const noexcept;
@@ -83,7 +127,10 @@ public:
 private:
     void rebuildLatest();
     QModelIndex showIndex(int feed_row) const;
-    QString description_of(int feed_row, int episode_row) const;
+    // Plain (tag-stripped) notes of one episode. The delegate measures and paints the
+    // second line on every repaint, so the text is converted once instead of once per
+    // paint - stripping the HTML again was the most expensive step of a long list.
+    const QString& plainDescription(int feed_row, int episode_row) const;
     // True when expanding the episode would reveal more than the row already shows:
     // notes that merely repeat the title stay in the row alone.
     bool has_details(int feed_row, int episode_row) const;
@@ -92,14 +139,31 @@ private:
     // All visible episodes across the subscriptions, newest first; the `latest`
     // presentation is exactly this list.
     std::vector<std::pair<int, int>> latest_;
-    // Shows whose children are already announced; `replace` and a filter change
-    // clear it.
-    std::vector<char> fetched_;
+    // Shows whose children are announced; `replace` and a filter change clear it.
+    // The value counts the episodes already materialised, so "mehr laden" can add the
+    // next page without rebuilding the rows above.
+    std::vector<int> fetched_;
+    // Converted notes per (feed, episode); an empty optional was not needed yet. Sized
+    // in replace(), so a catalogue reload starts from a clean cache.
+    mutable std::vector<std::vector<std::optional<QString>>> plain_;
     // The (feed, episode) rows whose description was materialised.
     std::set<std::pair<int, int>> description_fetched_;
+    // The card rows whose notes the user expanded ("mehr"/"weniger").
+    std::set<std::pair<int, int>> expanded_cards_;
+    // The description rows whose notes the user expanded past the row's box.
+    std::set<std::pair<int, int>> expanded_details_;
     PodcastPresentation presentation_ = PodcastPresentation::shows;
     bool unplayed_only_ = false;
     bool english_ = false;
+    // The episode the catalogue is downloading right now (see setTransferProgress).
+    int progress_feed_ = -1;
+    int progress_episode_ = -1;
+    int progress_value_ = -1;
+    // Single show of the tree (-1 = every subscription), page size and "Neueste
+    // Podcasts" range (see the accessors above).
+    int show_only_ = -1;
+    int episode_limit_ = 50;
+    int latest_days_ = 0;
 };
 
 } // namespace deintunes::desktop::qt

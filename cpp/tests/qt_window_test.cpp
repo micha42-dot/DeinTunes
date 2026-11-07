@@ -11,17 +11,25 @@
 #include <QAbstractItemModelTester>
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QDir>
 #include <QDockWidget>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFrame>
+#include <QHeaderView>
 #include <QIcon>
 #include <QImage>
+#include <QItemSelection>
+#include <QItemSelectionModel>
 #include <QProgressBar>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
+#include <QStandardItemModel>
+#include <QPixmap>
+#include <QRegion>
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QJsonDocument>
@@ -169,6 +177,9 @@ void checks() {
       const auto bytes = QJsonDocument(document).toJson();
       require(out.write(bytes) == bytes.size(), "Cannot write settings.json"); }
     Window window; window.show();
+    // settings_schema.py:271-272: without a stored size the schema's 1280x720 applies.
+    require(window.width() == 1280 && window.height() == 720,
+            "The window does not open with the reference's default size");
     auto table = window.findChild<QTableView*>("trackTable"); auto tree = window.findChild<QTreeView*>("sourceTree"); auto search = window.findChild<QLineEdit*>("librarySearch");
     require(table && tree && search && table->model()->rowCount() == 0, "Viewer fabricated initial rows");
     // The reference shows the artwork as a column of the list (show_art_in_tracklist,
@@ -177,6 +188,40 @@ void checks() {
                 window.findChild<QLabel*>("coverPreview") == nullptr,
             "The invented cover pane is still there");
     require(table->iconSize() == QSize(32, 32), "The artwork column lost its thumbnail size");
+    // Without an open PC library no library action can act; they are visibly greyed
+    // instead of looking clickable.
+    require(!window.findChild<QPushButton*>("libraryRescan")->isEnabled() &&
+                !window.findChild<QPushButton*>("libraryEditTags")->isEnabled() &&
+                !window.findChild<QAction*>("libraryEditTagsAction")->isEnabled() &&
+                !window.findChild<QAction*>("libraryRemoveAction")->isEnabled() &&
+                !window.findChild<QAction*>("transferToIpodAction")->isEnabled(),
+            "A library action is clickable without a PC library");
+    // ── "Auf diesem PC" without an index opens its page with an empty state ──
+    // The categories are not dead ends: the page names what is missing and offers the
+    // action that creates it ("Musikordner hinzufügen", files, a playlist).
+    {
+        auto* pc_music = window.findChild<QPushButton*>("libraryLocal0");
+        auto* pc_playlists = window.findChild<QPushButton*>("libraryLocal6");
+        require(pc_music && pc_playlists && pc_music->isEnabled() && pc_playlists->isEnabled(),
+                "The PC rows do not work without a library index");
+        pc_music->click(); settle(window);
+        require(window.currentPage() == kPageLibrary &&
+                    window.findChild<QWidget*>("libraryEmpty")->isVisible() &&
+                    !window.findChild<QWidget*>("librarySplit")->isVisible(),
+                "An empty PC category shows no empty state");
+        require(window.findChild<QPushButton*>("libraryEmptyMusicFolder")->isVisible() &&
+                    window.findChild<QPushButton*>("libraryEmptyAddFiles")->isVisible() &&
+                    window.findChild<QPushButton*>("libraryEmptyAddFolder")->isVisible(),
+                "The empty music category does not offer adding media");
+        require(window.findChild<QLabel*>("libraryEmptyTitle")->text().contains(
+                    "musi", Qt::CaseInsensitive),
+                "The empty state does not name the category");
+        pc_playlists->click(); settle(window);
+        require(window.findChild<QPushButton*>("libraryEmptyNewPlaylist")->isVisible() &&
+                    window.findChild<QPushButton*>("libraryEmptyNewSmart")->isVisible(),
+                "The empty playlists category does not offer creating a playlist");
+        window.setPage(kPageDevice);
+    }
     // ── PC podcasts need no device (podcasts/local_store.py) ────────────────
     // The reference keeps host subscriptions under <data>/library/podcasts and can
     // subscribe without an iPod; the port offered the catalogue only for a device.
@@ -193,9 +238,117 @@ void checks() {
     require(window.findChild<QLabel*>("podcastPageStatus") != nullptr &&
                 !window.findChild<QLabel*>("podcastPageStatus")->text().isEmpty(),
             "The podcast page does not report the catalogue state");
+    // A page without subscriptions offers to add one instead of showing an empty
+    // tree: the feed address and the import of a subscription file (OPML or the XML
+    // export of an iTunes library).
+    window.setPage(kPagePodcasts);
+    require(window.findChild<QWidget*>("podcastEmpty")->isVisible() &&
+                window.findChild<QPushButton*>("podcastEmptySubscribe")->isVisible() &&
+                window.findChild<QPushButton*>("podcastEmptyRestore")->isVisible() &&
+                !window.findChild<QTreeView*>("podcastPageTree")->isVisible(),
+            "The empty podcast page does not offer adding a subscription");
+    window.setPage(kPageDevice);
     require(window.findChild<QDockWidget*>("podcastDock") != nullptr &&
                 !window.findChild<QDockWidget*>("podcastDock")->isVisible(),
             "The device podcast pane is shown without a device");
+    // podcastTree.py:81 gives the podcast tree 32 px artwork, the show list of the browser
+    // 36 px (podcastBrowser.py:1837). Without the size the style kept the icon's own
+    // 64 px, taller than the 40 px show row, and the cover looked bitten off at its top
+    // and bottom edge.
+    require(window.findChild<QTreeView*>("podcastPageTree")->iconSize() == QSize(32, 32),
+            "The podcast tree lost its 32 px artwork");
+    require(window.findChild<QListWidget*>("libraryPodcastShows")->iconSize() == QSize(36, 36),
+            "The subscription list lost the size of its cover");
+    // The track list grows its rows while the artwork column shows: 32 px of cover plus
+    // 4 px of air (MBListView.py:2025), which a 28 px row cut off.
+    const bool artwork_column = table->model()->columnCount() > 0 &&
+                                table->model()->headerData(0, Qt::Horizontal).toString().isEmpty();
+    require(table->verticalHeader()->defaultSectionSize() == (artwork_column ? 36 : 28),
+            "The row height does not follow the artwork column");
+    // ── the artwork of a podcast row ────────────────────────────────────────
+    // A cover is drawn once, at the row's own size: the reference clears it from the
+    // style option first (podcastShowDelegate.py:34-38), which the port did not, so the
+    // style painted it again a few pixels off.
+    {
+        QImage art(64, 64, QImage::Format_RGB32);
+        art.fill(QColor(220, 30, 30));
+        const QIcon cover(QPixmap::fromImage(art));
+        QStandardItemModel model;
+        for (const bool with_notes : {false, true}) {
+            auto* item = new QStandardItem(with_notes ? QStringLiteral("Episode")
+                                                      : QStringLiteral("Show"));
+            item->setData(QVariant::fromValue(cover), Qt::DecorationRole);
+            if (with_notes)
+                item->setData(QStringLiteral("Notes of the episode"),
+                              PodcastRowDelegate::DescriptionRole);
+            model.appendRow(item);
+        }
+        QTreeView view;
+        view.setItemDelegate(new PodcastRowDelegate(&view));
+        view.setIconSize(QSize(32, 32));
+        view.setModel(&model);
+        view.resize(360, 200);
+        view.show();
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        const auto cover_box = [&view, &model](int row) {
+            const auto rect = view.visualRect(model.index(row, 0));
+            QImage shot(rect.size(), QImage::Format_ARGB32);
+            shot.fill(Qt::transparent);
+            view.viewport()->render(&shot, QPoint(), QRegion(rect));
+            QRect box;
+            for (int y = 0; y < shot.height(); ++y)
+                for (int x = 0; x < shot.width(); ++x) {
+                    const auto colour = QColor::fromRgba(shot.pixel(x, y));
+                    if (colour.red() < 170 || colour.green() > 90 || colour.blue() > 90) continue;
+                    box = box.isNull() ? QRect(x, y, 1, 1)
+                                       : box.united(QRect(x, y, 1, 1));
+                }
+            return box;
+        };
+        for (const int row : {0, 1}) {
+            const auto box = cover_box(row);
+            require(box.width() >= 30 && box.width() <= 33,
+                    "The podcast row paints its cover in the wrong width");
+            require(box.height() >= 30 && box.height() <= 33,
+                    "The podcast row cuts its cover at the top or bottom edge");
+        }
+        // Row 0 is the plain show row (the style draws its cover), row 1 the two-line
+        // episode row that paints it itself, from the row's 6 px margin. A copy painted
+        // by the style would show up left of that margin (podcastShowDelegate.py:34-38).
+        require(cover_box(1).left() == 6, "The podcast row paints its cover twice");
+    }
+    // ── the description row below an episode ────────────────────────────────
+    // podcastTree.py:15-57: the reference's box fits its wrapped notes between 48 px and
+    // 220 px and scrolls the rest. The port's painted row keeps that band and grows past it
+    // only for an explicit "mehr", so long notes are never cut without a way to read them.
+    {
+        QString notes;
+        for (int line = 0; line < 120; ++line)
+            notes += QStringLiteral("Zeile %1 mit etwas Text. ").arg(line);
+        QStandardItemModel model;
+        auto* episode = new QStandardItem(QStringLiteral("Episode"));
+        episode->setData(QStringLiteral("Kurze Inhaltsangabe"),
+                         PodcastRowDelegate::DescriptionRole);
+        auto* detail = new QStandardItem(notes);
+        detail->setData(true, PodcastRowDelegate::DetailRole);
+        episode->appendRow(detail);
+        model.appendRow(episode);
+        QTreeView view;
+        view.setItemDelegate(new PodcastRowDelegate(&view));
+        view.setModel(&model);
+        view.resize(600, 600);
+        view.show();
+        view.expandAll();
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        const auto detail_index = model.index(0, 0, model.index(0, 0));
+        const auto boxed = view.visualRect(detail_index).height();
+        require(boxed == 220, "The description row lost the reference's 220 px box");
+        detail->setData(true, PodcastRowDelegate::ExpandedRole);
+        view.doItemsLayout();
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        require(view.visualRect(detail_index).height() > 220,
+                "The expanded description row does not show the rest of the notes");
+    }
     QAbstractItemModelTester trackTester(table->model(), QAbstractItemModelTester::FailureReportingMode::Fatal);
     QAbstractItemModelTester sourceTester(tree->model(), QAbstractItemModelTester::FailureReportingMode::Fatal);
     int heartbeats = 0; QTimer heartbeat; heartbeat.setInterval(1); QObject::connect(&heartbeat, &QTimer::timeout, [&] { ++heartbeats; }); heartbeat.start();
@@ -304,22 +457,69 @@ void checks() {
     window.setPage(kPageLibrary);
     require(window.findChild<QLabel*>("libraryPageTitle")->text() == "Library",
             "The library page is not labelled in the active language");
-    // The podcast page is the PC's own catalogue without a device, so its row works.
-    window.findChild<QPushButton*>("sidebarCategory1")->click(); settle(window);
-    require(window.currentPage() == kPagePodcasts && sidebar->selectedCategory() == kSidebarPodcastCategory,
-            "The podcast category did not open the podcast page");
+    // The right sidebar's rows belong to the mounted iPod, so "Podcasts" is greyed
+    // without one; the PC's subscriptions are the left pane's row (podsyncHeader.py:70).
+    require(!window.findChild<QPushButton*>("sidebarCategory1")->isEnabled(),
+            "The iPod's podcast row is offered without a device");
+    window.findChild<QPushButton*>("libraryLocal1")->click(); settle(window);
+    require(window.currentPage() == kPagePodcasts,
+            "The PC podcast row did not open the podcast page");
     require(window.findChild<QLabel*>("podcastPageTitle")->text() == "Podcast subscriptions",
             "The podcast page is not labelled in the active language");
+    // The feed poll sits directly under the subscription list of the left pane - that is
+    // where the feeds it refreshes are listed. It keeps its own row, so the button stays at
+    // its natural width and centred, where a bare widget stretched over the whole pane.
+    {
+        auto* refresh = window.findChild<QPushButton*>("podcastPageRefresh");
+        auto* subscription_list = window.findChild<QListWidget*>("libraryPodcastShows");
+        auto* poll_row = window.findChild<QWidget*>("feedPollRow");
+        require(refresh && subscription_list && poll_row && refresh->parentWidget() == poll_row &&
+                    poll_row->parentWidget() == subscription_list->parentWidget() &&
+                    poll_row->y() > subscription_list->y() + subscription_list->height() - 1,
+                qPrintable(QStringLiteral("The feed poll does not sit under the subscription "
+                                          "list (button y %1 in %2 visible %3, list y %4 h %5)")
+                               .arg(refresh ? refresh->y() : -1)
+                               .arg(refresh && refresh->parentWidget()
+                                        ? refresh->parentWidget()->objectName()
+                                        : QStringLiteral("<none>"))
+                               .arg(refresh ? (refresh->isVisible() ? 1 : 0) : -1)
+                               .arg(subscription_list ? subscription_list->y() : -1)
+                               .arg(subscription_list ? subscription_list->height() : -1)));
+        // Centred and not stretched: the row spans the pane, the button keeps its width.
+        const int offset = refresh->x() + refresh->width() / 2 - poll_row->width() / 2;
+        require(poll_row->width() > refresh->width() + 20 && offset >= -2 && offset <= 2,
+                qPrintable(QStringLiteral("The feed poll is not centred in its row (button "
+                                          "%1..%2, row %3)")
+                               .arg(refresh->x())
+                               .arg(refresh->x() + refresh->width())
+                               .arg(poll_row->width())));
+        // Long show titles must not push the episode count out of the 248 px pane: the rows
+        // fit the viewport and elide instead of growing a horizontal scrollbar.
+        require(subscription_list->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff &&
+                    subscription_list->horizontalScrollBar()->maximum() == 0,
+                qPrintable(QStringLiteral("The subscription list scrolls sideways (%1 px)")
+                               .arg(subscription_list->horizontalScrollBar()->maximum())));
+        for (int row = 0; row < subscription_list->count(); ++row) {
+            const auto rect = subscription_list->visualItemRect(subscription_list->item(row));
+            require(rect.width() <= subscription_list->viewport()->width(),
+                    qPrintable(QStringLiteral("Subscription row %1 is %2 px wide in a %3 px pane")
+                                   .arg(row)
+                                   .arg(rect.width())
+                                   .arg(subscription_list->viewport()->width())));
+        }
+    }
+    // The list has to fill the content area. A trailing stretch used to share the
+    // remaining height with the tree, so the episodes ended in the middle of the page
+    // while the lower half stayed empty.
     window.setPage(99);
     require(window.currentPage() == 5, "An out-of-range page was not clamped");
     window.setPage(-4);
     require(window.currentPage() == 0, "A negative page was not clamped");
     // Page and category survive a rebuild (app.py:1212-1217).
-    window.findChild<QPushButton*>("sidebarCategory1")->click(); settle(window);
+    window.findChild<QPushButton*>("libraryLocal1")->click(); settle(window);
     window.setPage(kPageSync);
     window.setEnglish(false);
-    require(window.currentPage() == kPageSync && sidebar->selectedCategory() == kSidebarPodcastCategory,
-            "A language switch dropped page or category");
+    require(window.currentPage() == kPageSync, "A language switch dropped the page");
     require(window.findChild<QLabel*>("syncPageNote")->text().contains(
                 "Bibliotheks-Vorschau unten vergleicht"),
             "The disabled page did not follow the language switch");
@@ -328,18 +528,27 @@ void checks() {
                 !window.findChild<QLabel*>("photoPageNote")->text().contains("Foto-Schreibweg"),
             "The photo page still claims the whole writer is missing");
     window.openDatabase(file); settle(window);
-    require(window.currentPage() == kPageSync && sidebar->selectedCategory() == kSidebarPodcastCategory,
-            "A rescan dropped page or category");
+    // Opening a database rebuilds the window: the page in front survives (the device
+    // category is checked in the device block below, where a row can be clicked).
+    require(window.currentPage() == kPageSync, "A rescan dropped the page");
+    // The pane's back entry returns to the "Auf diesem PC" categories for the rest of
+    // the walk.
+    window.findChild<QPushButton*>("libraryPodcastBack")->click(); settle(window);
     window.setEnglish(true);
     window.setPage(kPageDevice);
     require(window.findChild<QLabel*>("sidebarDeviceName")->text() == "Unk iPod",
             "The sidebar does not name the opened library (app.py:1456 fallback)");
     // "Auf diesem PC -> Podcasts" is the one PC row that needs no index: the host
-    // subscriptions are the PC's own file (localCategoryReady).
+    // subscriptions are the PC's own file (localCategoryReady). Every other row opens
+    // the library page as well; its empty state offers the action that creates the
+    // category (checked at the start of this test).
     auto* pc_podcasts = window.findChild<QPushButton*>("libraryLocal1");
     auto* pc_music = window.findChild<QPushButton*>("libraryLocal0");
-    require(pc_podcasts && pc_music && pc_podcasts->isEnabled() && !pc_music->isEnabled(),
-            "The PC podcast row does not work without a library index");
+    require(pc_podcasts && pc_music && pc_podcasts->isEnabled() && pc_music->isEnabled(),
+            "The PC rows do not work without a library index");
+    pc_music->click(); settle(window);
+    require(window.currentPage() == kPageLibrary,
+            "The PC music row did not open the library page");
     pc_podcasts->click(); settle(window);
     require(window.currentPage() == kPagePodcasts,
             "The PC podcast row did not open the podcast page");
@@ -358,6 +567,15 @@ void checks() {
     QAbstractItemModelTester pcTester(pc_tree->model(), QAbstractItemModelTester::FailureReportingMode::Fatal);
     window.openHostIndex(host); settle(window);
     require(window.lastError().isEmpty() && table->model()->rowCount() == 1 && window.trackModel()->track(0)->title == "PC Track 1", "PC view did not start with music titles from its completed scan");
+    // The opened PC collection is remembered so the next start does not ask for it
+    // (infrastructure/local_index.py:69-74).
+    {
+        QFile stored(window.findChild<QLabel*>("settingsPath")->text());
+        require(stored.open(QIODevice::ReadOnly), "The settings file vanished");
+        const auto document = QJsonDocument::fromJson(stored.readAll()).object();
+        require(!document.value("podsync_host_collection").toString().isEmpty(),
+                "The open PC collection was not remembered");
+    }
     // Reading a music folder must not replace a chosen PC podcast catalogue: the
     // browser stays on the source the user opened (the reference keeps one browser).
     window.findChild<QPushButton*>("libraryLocal1")->click(); settle(window);
@@ -411,7 +629,83 @@ void checks() {
     }
     window.openHostIndex(host);
     settle(window);
+    // ── a category without titles is not a dead end (empty state) ──────────
+    // The fixture's snapshot carries music, a podcast and an audiobook; "Videos" has
+    // no title, so it is the empty category this check needs.
+    window.setPage(kPageLibrary);
+    window.findChild<QPushButton*>("libraryLocal5")->click(); settle(window);
+    {
+        auto* empty = window.findChild<QWidget*>("libraryEmpty");
+        auto* split = window.findChild<QWidget*>("librarySplit");
+        auto* empty_title = window.findChild<QLabel*>("libraryEmptyTitle");
+        auto* video_row = window.findChild<QPushButton*>("libraryLocal5");
+        const auto detail =
+            QStringLiteral("page %1, rows %2, videoRow %3, empty %4, emptyVisible %5, "
+                           "splitVisible %6, title %7")
+                .arg(window.currentPage())
+                .arg(library_view->model()->rowCount())
+                .arg(video_row && video_row->isEnabled() ? 1 : 0)
+                .arg(empty ? QStringLiteral("found") : QStringLiteral("missing"))
+                .arg(empty && empty->isVisible() ? 1 : 0)
+                .arg(split && split->isVisible() ? 1 : 0)
+                .arg(empty_title ? empty_title->text() : QStringLiteral("<none>"))
+                .toStdString();
+        require(window.currentPage() == kPageLibrary && empty && empty->isVisible() && split &&
+                    !split->isVisible(),
+                detail.c_str());
+    }
+    require(window.findChild<QPushButton*>("libraryEmptyAddFiles")->isVisible() &&
+                window.findChild<QPushButton*>("libraryEmptyAddFolder")->isVisible() &&
+                !window.findChild<QPushButton*>("libraryEmptyMusicFolder")->isVisible(),
+            "The empty video category does not offer adding files");
+    require(window.findChild<QLabel*>("libraryEmptyTitle")->text().contains("Videos"),
+            "The empty state does not name the video category");
+    window.findChild<QPushButton*>("libraryLocal0")->click(); settle(window);
+    require(!window.findChild<QWidget*>("libraryEmpty")->isVisible() &&
+                window.findChild<QWidget*>("librarySplit")->isVisible(),
+            "The empty state stayed over the filled music category");
+    // ── "Auf diesem PC → Podcasts" swaps the pane for the show list ─────────
+    // Reference: the show list replaces the categories, "↩ Übersicht" returns, and the
+    // page offers "Podcastreihen" / "Neueste Podcasts" with the range box beside them.
+    window.findChild<QPushButton*>("libraryLocal1")->click(); settle(window);
+    auto* pane_stack = window.findChild<QStackedWidget*>("libraryPaneStack");
+    auto* pane_back = window.findChild<QPushButton*>("libraryPodcastBack");
+    auto* pane_shows = window.findChild<QListWidget*>("libraryPodcastShows");
+    require(pane_stack && pane_back && pane_shows && window.currentPage() == kPagePodcasts &&
+                pane_stack->currentIndex() == 1 && pane_back->isVisible(),
+            "The Podcasts row did not turn the pane into the subscription list");
+    require(window.findChild<QLabel*>("locationBar") == nullptr,
+            "The redundant breadcrumb bar is still part of the content pane");
+    auto* mode_shows = window.findChild<QPushButton*>("podcastModeShows");
+    auto* mode_latest = window.findChild<QPushButton*>("podcastModeLatest");
+    auto* latest_range = window.findChild<QComboBox*>("podcastLatestRange");
+    require(mode_shows && mode_latest && latest_range && mode_shows->isChecked() &&
+                latest_range->isHidden(),
+            "The podcast page lacks the mode buttons or shows the range box in series mode");
+    mode_latest->click(); settle(window);
+    require(mode_latest->isChecked() && !mode_shows->isChecked() && latest_range->isVisible() &&
+                window.findChild<QAction*>("podcastLatest")->isChecked(),
+            "The latest mode did not open its range box or the View entry");
+    mode_shows->click(); settle(window);
+    require(mode_shows->isChecked() && latest_range->isHidden(),
+            "The series mode did not return to the show list");
+    pane_back->click(); settle(window);
+    require(pane_stack->currentIndex() == 0,
+            "The back entry did not restore the \"Auf diesem PC\" categories");
+    window.findChild<QPushButton*>("libraryLocal1")->click(); settle(window);
+    require(pane_stack->currentIndex() == 1,
+            "The Podcasts row did not reopen the show list");
+    window.findChild<QPushButton*>("libraryPodcastBack")->click(); settle(window);
+    require(pane_stack->currentIndex() == 0, "The pane stayed on the show list");
     table->setCurrentIndex(table->model()->index(0, 0)); settle(window);
+    // With a selected local row the same actions become clickable; without one they
+    // stay greyed. The library table drives them, not the device list.
+    library_view->setCurrentIndex(library_view->model()->index(0, 0)); settle(window);
+    require(window.findChild<QPushButton*>("libraryRescan")->isEnabled() &&
+                window.findChild<QPushButton*>("libraryEditTags")->isEnabled() &&
+                window.findChild<QAction*>("libraryEditTagsAction")->isEnabled() &&
+                window.findChild<QAction*>("libraryRemoveAction")->isEnabled(),
+            "The library actions stay greyed although a local row is selected");
     // ── status line under the list (localMusicBrowser.py:341) ──────────────
     auto* library_table = window.findChild<QTableView*>("libraryTable");
     auto* library_proxy = library_table ? qobject_cast<QSortFilterProxyModel*>(library_table->model()) : nullptr;
@@ -529,7 +823,10 @@ void checks() {
     auto subscribe = window.findChild<QPushButton*>("podcastSubscribe");
     require(dock && feed_table && episode_table && subscribe, "Podcast pane is missing");
     require(feed_table->model()->rowCount() == 0 && episode_table->model()->rowCount() == 0,
-            "Podcast pane fabricated subscriptions");
+            qPrintable(QStringLiteral("Podcast pane fabricated subscriptions: %1 shows, %2 "
+                                      "episodes")
+                           .arg(feed_table->model()->rowCount())
+                           .arg(episode_table->model()->rowCount())));
     require(!dock->isVisible(), "The podcast pane must stay hidden without a device");
     auto podcast_menu = window.findChild<QMenu*>("podcastMenu");
     require(podcast_menu && podcast_menu->title().contains("Podcast"), "The podcast menu is missing");
@@ -591,6 +888,38 @@ void checks() {
         settle(window);
         require(edit_track_action->isEnabled(),
                 "A selected device track must offer the editor");
+        // The removal sits in the list's own context menu and names the batch, like the
+        // reference's "Remove N Track(s) from iPod" (trackContextMenu.py:261-272).
+        require(remove_action->isEnabled(), "A selected device track must offer the removal");
+        require(remove_action->text() == QStringLiteral("Titel vom iPod entfernen\u2026") ||
+                    remove_action->text() == QStringLiteral("Remove track from iPod\u2026"),
+                qPrintable(QStringLiteral("The removal action does not name a single track: ") +
+                           remove_action->text()));
+        {
+            const auto model = device_table->model();
+            auto* selection = device_table->selectionModel();
+            selection->select(QItemSelection(model->index(0, 0), model->index(1, 0)),
+                              QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            settle(window);
+            require(remove_action->text() == QStringLiteral("2 Titel vom iPod entfernen\u2026") ||
+                        remove_action->text() == QStringLiteral("Remove 2 tracks from iPod\u2026"),
+                    qPrintable(QStringLiteral("The removal action does not count the selection: ") +
+                               remove_action->text()));
+            selection->clear();
+            device_table->setCurrentIndex(model->index(0, 0));
+            settle(window);
+        }
+        // The device podcast tree carries its own removal instead of the unsubscribe entry
+        // (podcastTree.py:216-218); it is not part of the Podcast menu.
+        {
+            auto* device_remove =
+                window.findChild<QAction*>(QStringLiteral("podcastDeviceRemoveAction"));
+            require(device_remove != nullptr,
+                    "The device podcast tree has no removal action");
+            for (auto* action : window.findChild<QMenu*>(QStringLiteral("podcastMenu"))->actions())
+                require(action != device_remove,
+                        "The device removal does not belong to the Podcast menu");
+        }
         // ── library sync row: stored mode, preview, honest refusals ─────────
         auto* library_mode = window.findChild<QComboBox*>("librarySyncMode");
         auto* library_review = window.findChild<QPushButton*>("librarySyncReview");
@@ -688,6 +1017,24 @@ void checks() {
         require(table->model()->rowCount() == 2, "The library sync did not apply");
         if (!copied) std::cerr << "titles: " << titles << " transfer: " << transfer_error.toStdString() << '\n';
         require(copied, "The copied track was not named after its file");
+        // The transfer strip names the outcome where the run started; the small bar in
+        // the status bar was easy to miss (transferStatus.py: the TransferStatus block).
+        {
+            auto* panel = window.findChild<QWidget*>(QStringLiteral("transferPanel"));
+            auto* heading = window.findChild<QLabel*>(QStringLiteral("transferHeading"));
+            auto* detail = window.findChild<QLabel*>(QStringLiteral("transferDetail"));
+            auto* bar = window.findChild<QProgressBar*>(QStringLiteral("transferBar"));
+            auto* cancel = window.findChild<QPushButton*>(QStringLiteral("transferCancel"));
+            require(panel && heading && detail && bar && cancel && panel->isVisible(),
+                    "The transfer strip is not shown after a run");
+            require(heading->text().contains(QStringLiteral("Übertragung")) ||
+                        heading->text().contains(QStringLiteral("Transfer")),
+                    qPrintable(QStringLiteral("The transfer strip names nothing: ") +
+                               heading->text()));
+            require(bar->maximum() > 0 && bar->value() == bar->maximum(),
+                    "The transfer strip does not end full");
+            require(!cancel->text().isEmpty(), "The transfer strip has no cancel label");
+        }
         library_mode->setCurrentIndex(0); settle(window);
         require(window.findChild<QAction*>("storageManagement")->isEnabled(),
                 "An open device does not offer the storage report");
@@ -778,8 +1125,8 @@ void checks() {
             "The library pane lists the media categories twice");
     require(window.findChild<QPushButton*>("libraryCategory0") == nullptr,
             "The old device-category rows are still in the library pane");
-    require(window.findChild<QWidget*>("contentPane") && window.findChild<QLabel*>("locationBar"),
-            "The content pane has no location bar");
+    require(window.findChild<QWidget*>("contentPane") != nullptr,
+            "The content pane is missing");
     // The sidebar sits in the scrollable device pane (window_layout.py:72-84).
     require(window.findChild<QWidget*>("podsyncDevicePane") &&
                 window.findChild<QWidget*>("podsyncDevicePane")->width() == 306,
@@ -816,10 +1163,12 @@ void checks() {
             "The local check-box entries are missing");
     require(!marked_check->isEnabled() && !marked_uncheck->isEnabled(),
             "The local check-box entries must wait for a local selection");
-    // The reference's inline "quick actions" toggle has no counterpart in the
-    // port's list, so the entry is gone rather than a switch that toggles nothing.
-    require(window.findChild<QAction*>("podcastQuickActions") == nullptr,
-            "A dead quick-action toggle is offered");
+    // "Schnell-Buttons in Zeilen" (podsyncHeader.py:78-82) toggles the compact card's
+    // play button; the entry mirrors the settings row and stores the choice in
+    // settings.json (`podsync_quick_actions`).
+    auto* quick_actions = window.findChild<QAction*>("viewQuickActions");
+    require(quick_actions != nullptr && quick_actions->isCheckable() && quick_actions->isChecked(),
+            "The quick-button switch is missing or off by default");
     // "Ausgewählte Playlist übertragen…" follows the open device exactly like the
     // playlist-sync button of the sidebar, because it opens the same review.
     auto* playlist_transfer = window.findChild<QAction*>("playlistTransfer");
@@ -866,6 +1215,64 @@ void checks() {
         require(document.value("ui_language").toString() == "en", "The language was not stored");
     }
     settings_language->setCurrentIndex(0); settle(window);
+    // ── the ported options of the reference's settings page ────────────────
+    auto* settings_show_art = window.findChild<QCheckBox*>("settingsShowArt");
+    auto* settings_quick = window.findChild<QCheckBox*>("settingsQuickActions");
+    auto* settings_backup_dir = window.findChild<QLineEdit*>("settingsBackupDir");
+    auto* settings_max_backups = window.findChild<QSpinBox*>("settingsMaxBackups");
+    require(settings_show_art && settings_quick && settings_backup_dir && settings_max_backups &&
+                settings_max_backups->minimum() == 1 && settings_max_backups->maximum() == 10,
+            "The settings page lacks the ported options");
+    require(settings_show_art->isChecked() && settings_quick->isChecked() &&
+                window.trackModel()->artwork() && quick_actions->isChecked(),
+            "The ported option defaults are wrong");
+    settings_show_art->setChecked(false);
+    settle(window);
+    require(!window.trackModel()->artwork() &&
+                window.trackModel()->columnOf(TrackModel::Column::artwork) < 0,
+            "Turning the artwork column off did not change the list");
+    {
+        QFile stored(window.findChild<QLabel*>("settingsPath")->text());
+        require(stored.open(QIODevice::ReadOnly), "The settings file vanished");
+        const auto document = QJsonDocument::fromJson(stored.readAll()).object();
+        require(document.value("show_art_in_tracklist").isBool() &&
+                    !document.value("show_art_in_tracklist").toBool(),
+                "The artwork switch was not stored");
+    }
+    settings_show_art->setChecked(true);
+    settle(window);
+    require(window.trackModel()->artwork(), "The artwork column did not return");
+    // The View entry and the settings row are one switch; the card delegate follows it.
+    quick_actions->setChecked(false);
+    settle(window);
+    require(!settings_quick->isChecked(), "The view entry does not mirror the settings row");
+    {
+        auto* page_tree = window.findChild<QTreeView*>("podcastPageTree");
+        require(page_tree && static_cast<PodcastRowDelegate*>(page_tree->itemDelegate())
+                                ->quick_actions == false,
+                "The card does not follow the quick-button switch");
+    }
+    settings_quick->setChecked(true);
+    settle(window);
+    require(quick_actions->isChecked(), "The settings row does not mirror the view entry");
+    // Backup root and snapshots per device are stored like the reference's page does.
+    settings_max_backups->setValue(3);
+    settle(window);
+    settings_backup_dir->setText(QStringLiteral("D:/Sicherungen"));
+    QMetaObject::invokeMethod(settings_backup_dir, "editingFinished");
+    settle(window);
+    {
+        QFile stored(window.findChild<QLabel*>("settingsPath")->text());
+        require(stored.open(QIODevice::ReadOnly), "The settings file vanished");
+        const auto document = QJsonDocument::fromJson(stored.readAll()).object();
+        require(document.value("max_backups").toInt() == 3 &&
+                    document.value("backup_dir").toString() == QStringLiteral("D:/Sicherungen"),
+                "The backup options were not stored");
+    }
+    settings_max_backups->setValue(5);
+    settings_backup_dir->clear();
+    QMetaObject::invokeMethod(settings_backup_dir, "editingFinished");
+    settle(window);
     window.setEnglish(true); settle(window);
     // ── menu bar and connection indicator of the header (podsyncHeader.py) ──
     auto* menus = window.findChild<QMenuBar*>("headerMenus");
@@ -874,8 +1281,28 @@ void checks() {
     auto* connection = window.findChild<QLabel*>("headerConnection");
     require(connection && (connection->text() == "● CONNECTED" || connection->text() == "● DISCONNECTED"),
             "The header lacks the connection indicator");
-    // Reference structure: New and Podcasts below Datei, Verwaltung below iPod,
-    // both library submenus with the seven categories (podsyncHeader.py:36-90).
+    // Menu bar of the header: iTunes' order, reduced to what the port has (Datei,
+    // Bearbeiten, Podcast, Anzeige, Steuerung), then the device menu and Hilfe.
+    {
+        QStringList bar;
+        for (auto* action : menus->actions())
+            bar << (action->menu() ? action->menu()->objectName() : action->text());
+        require(bar == QStringList{"fileMenu", "editMenu", "podcastMenu", "viewMenu",
+                                   "playbackMenu", "deviceMenu", "helpMenu"},
+                (QStringLiteral("The menu bar does not follow the shell order: ") +
+                 bar.join(QStringLiteral(", ")))
+                    .toStdString()
+                    .c_str());
+    }
+    // The bar names itself in the active language: "Anzeige" instead of the reference's
+    // "Ansicht", plus the iTunes names for the podcast and device entries.
+    window.setEnglish(false); settle(window);
+    require(window.findChild<QMenu*>("viewMenu")->title() == QStringLiteral("&Anzeige") &&
+                window.findChild<QMenu*>("podcastMenu")->title() == QStringLiteral("&Podcast") &&
+                window.findChild<QMenu*>("devicesMenu")->title() == QStringLiteral("Geräte") &&
+                window.findChild<QMenu*>("libraryMenu")->title() == QStringLiteral("Mediathek"),
+            "The menu titles do not follow the language");
+    window.setEnglish(true); settle(window);
     auto* new_menu = window.findChild<QMenu*>("newMenu");
     // Two playlist entries plus the template submenu (localPlaylists.py:363-367).
     require(new_menu && new_menu->actions().size() == 3,
@@ -883,33 +1310,81 @@ void checks() {
     auto* presets = window.findChild<QMenu*>("smartPlaylistPresets");
     require(presets && presets->actions().size() == 3,
             "The smart playlist templates are not offered");
-    require(window.findChild<QMenu*>("fileMenu")->findChild<QMenu*>("podcastMenu"),
-            "The podcast menu is not nested in the file menu");
-    // podsyncHeader.py:188-189: the subscription import sits at the top of the file menu.
+    // "Datei" follows iTunes: Neu ▸, die beiden Wege in die Mediathek, Mediathek ▸,
+    // Geräte ▸, Podcast abonnieren…, Beenden. Burning, Home sharing, streaming,
+    // converting and printing have no counterpart in this port.
     {
         auto* file_menu = window.findChild<QMenu*>("fileMenu");
-        auto* podcast_import = window.findChild<QAction*>("podcastImport");
-        QStringList first_actions;
-        for (int index = 0; index < std::min(3, static_cast<int>(file_menu->actions().size())); ++index)
-            first_actions << (file_menu->actions()[index]->objectName().isEmpty()
-                                  ? file_menu->actions()[index]->text()
-                                  : file_menu->actions()[index]->objectName());
-        const auto detail = QStringLiteral("import %1, first %2")
-                                .arg(podcast_import ? podcast_import->objectName() + QStringLiteral("/") +
-                                                          podcast_import->text()
-                                                    : QStringLiteral("<missing>"))
-                                .arg(first_actions.join(QStringLiteral(", ")))
-                                .toStdString();
-        require(podcast_import &&
-                    podcast_import->text().contains(QStringLiteral("Podcast"), Qt::CaseInsensitive) &&
-                    !file_menu->actions().isEmpty() &&
-                    file_menu->actions().first() == podcast_import,
-                detail.c_str());
+        auto* subscribe = window.findChild<QAction*>("podcastSubscribeAction");
+        require(file_menu && subscribe && !file_menu->actions().isEmpty() &&
+                    file_menu->actions().first()->menu() == new_menu &&
+                    file_menu->actions().last() == window.findChild<QAction*>("quit"),
+                "The file menu does not start with New and end with Quit");
+        require(file_menu->actions().contains(subscribe) &&
+                    subscribe->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_U),
+                "Podcast abonnieren… is not a file-menu entry with Strg+U");
+        require(file_menu->findChild<QMenu*>("podcastMenu") == nullptr,
+                "The podcast commands are still nested in the file menu");
+    }
+    // The port's own "Mediathek ▸" holds the maintenance commands and the two open
+    // commands (the reference picks its sources up by itself, DESKTOP-PLAN.md §81);
+    // "Geräte ▸" holds the sync preview and the device backups like iTunes.
+    {
+        auto* file_menu = window.findChild<QMenu*>("fileMenu");
+        auto* library_menu = window.findChild<QMenu*>("libraryMenu");
+        auto* devices_menu = window.findChild<QMenu*>("devicesMenu");
+        require(file_menu && library_menu && library_menu->parentWidget() == file_menu &&
+                    devices_menu && devices_menu->parentWidget() == file_menu,
+                "The file menu lacks its Library or Devices submenu");
+        QStringList entries;
+        for (auto* action : library_menu->actions())
+            if (!action->isSeparator()) entries << action->objectName();
+        require(entries == QStringList{"musicFolders", "libraryMaintenance", "openDatabase", "openHostIndex"},
+                (QStringLiteral("The Library submenu does not list maintenance and open commands: ") +
+                 entries.join(QStringLiteral(", ")))
+                    .toStdString()
+                    .c_str());
+        require(devices_menu->actions().size() == 2 &&
+                    devices_menu->actions()[0] == window.findChild<QAction*>("syncPlan") &&
+                    devices_menu->actions()[1] == window.findChild<QAction*>("deviceBackups"),
+                "The Devices submenu does not list sync and backups");
+        require(library_menu->title() == QStringLiteral("Library"),
+                "The Library submenu does not follow the active language");
+    }
+    // "Podcast" is a menu bar entry of its own (iTunes); its commands come from the
+    // reference's "Datei ▸ Podcasts ▸" (podsyncHeader.py:184-197), and the port's own
+    // "Podcast-Abos anzeigen" dock toggle stays gone.
+    {
+        auto* podcast_menu = window.findChild<QMenu*>("podcastMenu");
+        require(podcast_menu && window.findChild<QAction*>("podcastShow") == nullptr,
+                "The podcast menu is missing (or offers a dead dock toggle)");
+        require(podcast_menu->actions().first() == window.findChild<QAction*>("podcastImport"),
+                "The podcast menu does not start with the subscription import");
+        QStringList order;
+        for (auto* action : podcast_menu->actions())
+            if (action->menu()) order << action->menu()->objectName();
+            else if (!action->isSeparator()) order << action->objectName();
+        require(order == QStringList{"podcastImport", "podcastRefreshAction", "podcastDownloadAction",
+                                     "podcastDownloadsAction", "podcastFolderAction", "podcastSendAction",
+                                     "podcastRemoveAction", "podcastApplyAction", "podcastViewMenu"},
+                (QStringLiteral("The podcast menu order changed: ") + order.join(QStringLiteral(", ")))
+                    .toStdString()
+                    .c_str());
+        require(window.findChild<QMenu*>("podcastViewMenu")->parentWidget() == podcast_menu,
+                "The podcast presentation is not part of the podcast menu");
     }
     auto* device_menu = window.findChild<QMenu*>("deviceMenu");
     auto* tools_menu = window.findChild<QMenu*>("deviceToolsMenu");
     require(device_menu && tools_menu && tools_menu->parentWidget() == device_menu,
             "The iPod menu lacks its Management submenu");
+    // The port has no "close all databases" entry any more (DESKTOP-PLAN.md §81).
+    {
+        auto* file_menu = window.findChild<QMenu*>("fileMenu");
+        for (auto* action : file_menu->actions())
+            require(!action->text().contains(QStringLiteral("schließen"), Qt::CaseInsensitive) &&
+                        !action->text().contains(QStringLiteral("Close"), Qt::CaseInsensitive),
+                    "The file menu still offers a close-all entry");
+    }
     auto* local_views = window.findChild<QMenu*>("viewLocalMenu");
     auto* device_views = window.findChild<QMenu*>("viewDeviceMenu");
     require(local_views && device_views && local_views->actions().size() == 7 &&
@@ -989,10 +1464,11 @@ void checks() {
                 window.findChild<QAction*>("podcastFolderAction") != nullptr,
             "The podcast menu does not offer the downloads list and its folder");
     // The left pane lists the PC side only; the device categories are the right
-    // sidebar's (podsyncShell.add_device_shortcuts). With a device open the local
-    // rows stay locked (podsyncHeader.py:66-71).
+    // sidebar's (podsyncShell.add_device_shortcuts). The local rows stay clickable
+    // without an index: their page explains the missing PC library and offers to add
+    // one (the device library is the right sidebar's business).
     auto* local_row = window.findChild<QPushButton*>("libraryLocal0");
-    require(local_row && !local_row->isEnabled() && local_row->text() == "Music",
+    require(local_row && local_row->isEnabled() && local_row->text() == "Music",
             "The library pane does not follow the open source");
     require(window.findChild<QPushButton*>("libraryDevice0") == nullptr,
             "The left pane still repeats the device categories");
@@ -1010,7 +1486,7 @@ void checks() {
     window.findChild<QPushButton*>("sidebarCategory0")->click(); settle(window);
     const auto* shown = window.trackModel()->track(0);
     require(window.currentPage() == kPageDevice && shown != nullptr && !shown->local_path &&
-                window.findChild<QLabel*>("locationBar")->text() == "Music",
+                window.findChild<QLabel*>("viewTitle")->text() == "Music",
             "The sidebar showed the PC library instead of the iPod's music");
     // The category tree is navigation state, not a column of the view. Showing it put
     // a second column labelled with the database file name next to the list.
@@ -1037,8 +1513,15 @@ void checks() {
         // it is a page. Connecting a device must not stack a second button row and
         // two more tables under the track list.
         require(!dock->isVisible(), "The podcast pane opened without being asked for");
-        require(feed_table->model()->rowCount() == 1, "The stored subscription is missing from the pane");
-        require(episode_table->model()->rowCount() == 3, "The stored episodes are missing from the pane");
+        // The pane lists the device's catalogue: the subscription the fixture wrote and
+        // the show the device carries without one (its podcast track "Track 2", album
+        // "Album"). Nothing was invented - the derived show has no feed address.
+        require(feed_table->model()->rowCount() == 2,
+                qPrintable(QStringLiteral("The device catalogue lists %1 shows instead of the "
+                                          "subscription and the show it carries")
+                               .arg(feed_table->model()->rowCount())));
+        require(episode_table->model()->rowCount() == 3,
+                "The stored episodes are missing from the pane");
         // The reference keeps one action button in its podcast toolbar
         // (localPodcastBrowser.py:59-89); the rest lives in the menu, which the page
         // tree feeds because its selection moves the dock's tables.
@@ -1103,16 +1586,103 @@ void checks() {
                     .value<QIcon>().isNull(),
                 "A feed without artwork invented a picture");
         window.findChild<QPushButton*>("sidebarCategory1")->click(); settle(window);
+        // The device page keeps "Auf diesem PC" as its sidebar; the device's shows and
+        // episodes are the content area's plain list. The feed poll sits under that list.
+        require(window.findChild<QStackedWidget*>("libraryPaneStack")->currentIndex() == 0,
+                "The device podcast page does not keep the category sidebar");
         // The podcast page shows the same catalogue as a grouped tree: one show
         // row whose three episodes appear when it is expanded (podcastTree.py).
         auto* page_tree = window.findChild<QTreeView*>(QStringLiteral("podcastPageTree"));
         require(page_tree != nullptr && page_tree->model() != nullptr,
                 "The podcast page tree is missing");
-        require(page_tree->model()->rowCount() == 1,
-                "The podcast page does not list the stored subscription");
+        require(page_tree->model()->rowCount() == 2,
+                "The podcast page does not list the subscription and the show the device carries");
+        // The device list is plain: a show row carries no preview picture (the PC
+        // catalogue keeps its thumbnails).
+        require(!page_tree->model()->index(0, 0).data(Qt::DecorationRole).isValid(),
+                "The device podcast list draws a thumbnail");
+        // Nothing on the device page is paged or polled: the device holds a finite number
+        // of episodes, so the page lists all of them at once, offers no "Mehr laden"/
+        // "alle Folgen laden" and no feed poll (that one belongs to the PC's list).
+        {
+            auto* model = static_cast<PodcastTreeModel*>(page_tree->model());
+            require(model->episodeLimit() == 0,
+                    qPrintable(QStringLiteral("The device page keeps a %1-episode page")
+                                   .arg(model->episodeLimit())));
+            auto* more = window.findChild<QPushButton*>("podcastMoreEpisodes");
+            auto* all = window.findChild<QPushButton*>("podcastAllEpisodes");
+            auto* poll = window.findChild<QPushButton*>("podcastPageRefresh");
+            require(more && all && poll && !more->isVisible() && !all->isVisible() &&
+                        !poll->isVisible(),
+                    qPrintable(QStringLiteral("The device page still offers paging or the feed "
+                                              "poll (more %1, all %2, poll %3 in %4)")
+                                   .arg(more && more->isVisible() ? 1 : 0)
+                                   .arg(all && all->isVisible() ? 1 : 0)
+                                   .arg(poll && poll->isVisible() ? 1 : 0)
+                                   .arg(poll && poll->parentWidget()
+                                            ? poll->parentWidget()->objectName()
+                                            : QStringLiteral("<none>"))));
+        }
+        // The fourth view ("Geladene Podcasts") sits next to the two the page already has
+        // and lists what is already here - on the device the episodes that sit on the iPod.
+        {
+            auto* loaded_button = window.findChild<QPushButton*>("podcastModeLoaded");
+            auto* shows_button = window.findChild<QPushButton*>("podcastModeShows");
+            require(loaded_button && shows_button && loaded_button->isVisible(),
+                    "The page does not offer the downloaded view");
+            auto* model = static_cast<PodcastTreeModel*>(page_tree->model());
+            loaded_button->click();
+            settle(window);
+            require(model->presentation() == PodcastPresentation::loaded,
+                    "The downloaded view did not switch the list");
+            require(loaded_button->isChecked() && !shows_button->isChecked(),
+                    "The downloaded button does not mark the active view");
+            const auto loaded_row =
+                model->data(model->index(0, 0), PodcastTreeModel::ShowTitleRole).toString();
+            require(model->rowCount() > 0 && !loaded_row.isEmpty(),
+                    "The downloaded view lists no episode of the device");
+            shows_button->click();
+            settle(window);
+            require(model->presentation() == PodcastPresentation::shows,
+                    "The series view did not come back");
+        }
+        // The device list fills the content area as well.
+        {
+            auto* podcast_page = window.findChild<QWidget*>(QStringLiteral("pagePodcasts"));
+            std::cout << "device podcast page " << podcast_page->width() << 'x'
+                      << podcast_page->height() << ", list " << page_tree->width() << 'x'
+                      << page_tree->height() << '\n';
+            require(page_tree->height() >= podcast_page->height() - 220,
+                    qPrintable(QStringLiteral("The device podcast list does not fill the page: "
+                                              "tree %1x%2, page %3x%4")
+                                   .arg(page_tree->width()).arg(page_tree->height())
+                                   .arg(podcast_page->width()).arg(podcast_page->height())));
+        }
+        // The list fills the content area. A trailing stretch used to share the remaining
+        // height with the tree, so the episodes ended in the middle of the page and the
+        // lower half stayed empty.
+        {
+            auto* podcast_page = window.findChild<QWidget*>(QStringLiteral("pagePodcasts"));
+            require(podcast_page && page_tree->isVisible(),
+                    "The podcast list is not shown on the podcast page");
+            const auto tree_width = page_tree->width(), tree_height = page_tree->height();
+            const auto page_width = podcast_page->width(), page_height = podcast_page->height();
+            // Title, hint, toolbar, status row and margins take ~150 px; a list that only
+            // reaches the middle of the page (239 px in 622) fails here.
+            require(tree_width >= page_width - 2 * 12 && tree_height >= page_height - 220,
+                    qPrintable(QStringLiteral("The podcast list does not fill the page: tree "
+                                              "%1x%2, page %3x%4")
+                                   .arg(tree_width).arg(tree_height).arg(page_width)
+                                   .arg(page_height)));
+            // Keeps the measured layout in the test log: the regression above is only
+            // visible as a number, not as a broken invariant.
+            std::cout << "podcast page " << page_width << 'x' << page_height << ", list "
+                      << tree_width << 'x' << tree_height << '\n';
+        }
         const auto show_row = page_tree->model()->index(0, 0);
-        require(page_tree->model()->canFetchMore(show_row),
-                "A show must offer its episodes when expanded");
+        // The pane's pick opens the show with its newest page of episodes, so the three
+        // stored rows are materialised already; a show with more episodes keeps
+        // canFetchMore true and continues with "Mehr laden".
         page_tree->expand(show_row);
         settle(window);
         // The view fetches the children when its deferred layout runs; ask the
@@ -1126,14 +1696,22 @@ void checks() {
         auto* unplayed_view = window.findChild<QAction*>("podcastUnplayed");
         require(unplayed_view && unplayed_view->isEnabled(),
                 "The unplayed view is not offered on the page");
+        // The derived show is the second row: the device's own podcast track, whose
+        // show name is the album field. It carries no artwork and no feed address.
+        {
+            const auto derived_row = page_tree->model()->index(1, 0);
+            require(page_tree->model()->data(derived_row).toString() == QStringLiteral("Album"),
+                    qPrintable(QStringLiteral("The device show is not named: ") +
+                               page_tree->model()->data(derived_row).toString()));
+        }
         unplayed_view->setChecked(true); settle(window);
-        require(page_tree->model()->rowCount() == 2,
+        require(page_tree->model()->rowCount() == 3,
                 "The unplayed view did not switch the page tree to the flat list");
         require(page_tree->isColumnHidden(1) && page_tree->isColumnHidden(2) &&
                     page_tree->isColumnHidden(3),
                 "The unplayed card still shows the table columns");
         unplayed_view->setChecked(false); settle(window);
-        require(page_tree->model()->rowCount() == 1,
+        require(page_tree->model()->rowCount() == 2,
                 "The grouped tree did not return after leaving the unplayed view");
         // The window is in English here, so the stored state is shown as such.
         require(episode_table->model()->index(0, 3).data().toString() == "downloaded",
@@ -1231,10 +1809,19 @@ void checks() {
                     sidebar->selectedCategory() == kSidebarMusicCategory,
                 "The device menu does not follow or mark its category");
         window.findChild<QAction*>("viewDevice1")->trigger(); settle(window);
-        require(window.currentPage() == kPagePodcasts &&
-                    sidebar->selectedCategory() == kSidebarPodcastCategory &&
-                    (podcast_hint().contains("Gerät") || podcast_hint().contains("device")),
-                "The device menu's Podcasts entry does not open the device catalogue");
+        require(window.currentPage() == kPagePodcasts,
+                "The device menu's Podcasts entry did not open the podcast page");
+        require(sidebar->selectedCategory() == kSidebarPodcastCategory,
+                "The device menu's Podcasts entry did not mark the sidebar row");
+        require(podcast_hint().contains("Gerät") || podcast_hint().contains("device"),
+                "The device menu's Podcasts entry opened the PC catalogue");
+        // Page and category survive a rebuild (app.py:1212-1217): with a device the row
+        // was really clicked, so its selection belongs to the state.
+        window.setEnglish(false); settle(window);
+        require(window.currentPage() == kPagePodcasts, "A language switch dropped the page");
+        require(sidebar->selectedCategory() == kSidebarPodcastCategory,
+                "A language switch dropped the category");
+        window.setEnglish(true); settle(window);
         // The card of the reference: cover, both meters, the technical rows and the
         // command group follow the open device (sidebar.py:159-320, :970-1021). The
         // window speaks English here, so the meters use its wording.
@@ -1369,8 +1956,10 @@ void checks() {
         const auto visit = [&](auto&& self, QWidget* widget) -> void {
             const auto* label = qobject_cast<QLabel*>(widget);
             const auto* button = qobject_cast<QPushButton*>(widget);
+            const auto* check = qobject_cast<QCheckBox*>(widget);
             const auto text = label != nullptr ? label->text()
-                            : button != nullptr ? button->text() : QString{};
+                            : button != nullptr ? button->text()
+                            : check != nullptr ? check->text() : QString{};
             if (widget->isVisible() && !text.isEmpty() && widget->width() > 0) {
                 const auto hint = widget->sizeHint();
                 QString problem;
@@ -1405,7 +1994,53 @@ void checks() {
                              squeezed.join(QStringLiteral(", ")).toStdString();
         require(squeezed.isEmpty(), message.c_str());
     }
+    // settings_schema.py:271-272: the size of the window is stored on the way out.
+    window.resize(1024, 704);
+    // §94/§95: the device's podcast page belongs to the iPod even while a PC collection is
+    // on screen. It lists the shows the device carries without a subscription, and with
+    // every episode materialised it offers neither "Mehr laden" nor "Alle Folgen laden".
+    {
+        const auto root = temporary.path() + "/iPod_Control";
+        require(QDir().mkpath(root + "/iTunes") && QDir().mkpath(root + "/iOpenPodPodcasts"),
+                "Cannot create the device tree");
+        const auto device_db = root + "/iTunes/iTunesDB";
+        require(QFile::copy(file, device_db), "Cannot copy the device database");
+        {
+            QFile subscriptions(root + "/iOpenPodPodcasts/subscriptions.json");
+            require(subscriptions.open(QIODevice::WriteOnly), "Cannot write subscriptions.json");
+            subscriptions.write(R"({"version":1,"feeds":[{"feed_url":"https://example.invalid/t.xml","title":"Testshow","episodes":[]}]})");
+        }
+        window.openDatabase(device_db); settle(window);
+        // The PC index takes the shown collection; the podcast page still reads the device.
+        const auto host_index = temporary.path() + "/host-index.sqlite3";
+        host_fixture::write(host_index);
+        window.openHostIndex(host_index); settle(window);
+        // The iPod's "Podcasts" row of the sidebar (the same click the user makes).
+        window.findChild<QPushButton*>("sidebarCategory1")->click(); settle(window);
+        auto* tree_view = window.findChild<QTreeView*>("podcastPageTree");
+        require(tree_view && tree_view->model() != nullptr, "The podcast page tree is missing");
+        QStringList titles;
+        for (int row = 0; row < tree_view->model()->rowCount(); ++row)
+            titles << tree_view->model()->index(row, 0).data().toString();
+        require(titles.contains(QStringLiteral("Testshow")) &&
+                    titles.contains(QStringLiteral("Album")),
+                qPrintable(QStringLiteral("The device page does not list the shows it carries "
+                                          "(%1)")
+                               .arg(titles.join(QStringLiteral(", ")))));
+        auto* more = window.findChild<QPushButton*>("podcastMoreEpisodes");
+        auto* all = window.findChild<QPushButton*>("podcastAllEpisodes");
+        require(more && all && !more->isVisible() && !all->isVisible(),
+                "The device podcast page still offers the paging buttons");
+    }
     window.close();
+    {
+        QFile stored(window.findChild<QLabel*>("settingsPath")->text());
+        require(stored.open(QIODevice::ReadOnly), "The settings file vanished at close");
+        const auto document = QJsonDocument::fromJson(stored.readAll()).object();
+        require(document.value("window_width").toInt() == 1024 &&
+                    document.value("window_height").toInt() == 704,
+                "The window size was not remembered");
+    }
 }
 }
 int main(int argc, char** argv) {

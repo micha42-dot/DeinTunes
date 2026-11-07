@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
-// Podcast feed references from an OPML export or an iTunes library XML.
-// Reference: native/src/iopenpod/podcasts/subscription_import.py — feed_key (:28-36)
-// and _read_xml (:58-108). Only explicit feed fields are accepted, never arbitrary
-// URLs or audio locations.
+// Podcast feed references from a binary iTunes library (.itl), an OPML export or an
+// iTunes library XML.
+// Reference: native/src/iopenpod/podcasts/subscription_import.py — feed_key (:28-36),
+// the format dispatch (:39-55), _read_xml (:58-108) and _read_itl (:111-173).
+// Only explicit feed fields are accepted, never arbitrary URLs or audio locations.
 //
-// Boundary: the reference's binary ITL reader (:111-173) decrypts the library body
-// with AES-ECB. The port's crypto provider only signs device blocks
-// (crypto_provider.hpp:60, at most two 16-byte blocks), so a binary library is
-// rejected with the reference's own guidance instead of guessing.
+// The binary library is read the way the reference reads it: the leading 102,400
+// bytes of the body are AES-128-ECB decrypted with the library's fixed key
+// (aes.hpp), the result is zlib inflated unless it already carries the record
+// container, and the "hohm"/"mhoh" records then name the feeds. The source file is
+// opened read-only and never modified.
 #pragma once
 #include <QString>
 #include <filesystem>
@@ -27,8 +29,9 @@ struct SubscriptionReference {
 std::optional<QString> feed_key(const QString& value, QString* error = nullptr);
 
 // subscription_import.py:39-55 read_subscriptions: one pass over the file, unique by
-// feed_key (the first title wins). A binary library (hdfm/mfdh) and an unsupported
-// XML shape report an error instead of a partial list.
+// feed_key (the first title wins). A binary library (hdfm/mfdh) is decrypted and
+// inflated first; a damaged one and an unsupported XML shape report an error instead
+// of a partial list.
 std::vector<SubscriptionReference> read_subscriptions(const std::filesystem::path& path,
                                                       QString& error);
 

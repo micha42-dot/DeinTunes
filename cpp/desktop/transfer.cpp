@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "transfer.hpp"
+#include "user_error.hpp"
 #include "cover_art.hpp"
 #include "deintunes/ipod/database_compression.hpp"
 #include <algorithm>
@@ -102,7 +103,7 @@ void TransferController::run(std::filesystem::path device_root, std::vector<Tran
         const auto stop = stop_->get_token();
         publish(TransferStage::inspecting);
         const auto device = ipod::inspect_device(device_root);
-        if (!device.has_database) throw std::runtime_error("Auf dem Gerät wurde keine iTunesDB gefunden.");
+        if (!device.has_database) throw UserError("transfer/no-database", "Auf dem Gerät wurde keine iTunesDB gefunden.");
         const auto database = ipod::read_database(load_database(device), stop);
         publish(TransferStage::probing);
         auto plan = ipod::plan_transfer(database, device_root, sources, {}, stop);
@@ -171,11 +172,12 @@ void TransferController::run(std::filesystem::path device_root, std::vector<Tran
         if (artwork_id) {
             // The database already links this ID, so a failure here must abort
             // the commit instead of leaving a dangling artwork reference.
-            if (draft.tracks.empty()) throw std::runtime_error("Artwork ohne zugeordneten Titel");
+            if (draft.tracks.empty()) throw UserError("transfer/artwork-unassigned", "Artwork ohne zugeordneten Titel");
             auto cover = ipod::prepare_cover_art(device, draft.tracks.front().track_persistent_id,
                                                  cover_targets, 64ULL * 1024 * 1024, stop);
             if (cover.image_id != artwork_id)
-                throw std::runtime_error("Die Artwork-Nummer änderte sich während der Übertragung");
+                throw UserError("transfer/artwork-changed",
+                             "Die Artwork-Nummer änderte sich während der Übertragung");
             for (auto& file : cover.files) request.artwork.push_back(std::move(file));
             cover_note = " (mit Cover)";
         }

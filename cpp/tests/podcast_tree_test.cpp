@@ -3,6 +3,7 @@
 // cross-subscription "Neueste Podcasts" list (gui/widgets/podcastTree.py).
 #include "podcast_tree_model.hpp"
 #include "podcast_model.hpp"
+#include <ctime>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -103,6 +104,23 @@ void checks() {
             "the description row names its episode");
     require(!(model.flags(description) & Qt::ItemIsSelectable),
             "the description is not selectable");
+    // The delegate paints that row as wrapped notes and offers "mehr" for the rest; its
+    // "mehr"/"weniger" state is its own, so the card of the same episode in a flat list
+    // keeps its height (podcastTree.py:36-57, 149-167).
+    require(model.data(description, PodcastTreeModel::DetailRole).toBool(),
+            "the description row does not name itself");
+    require(!model.data(first, PodcastTreeModel::DetailRole).toBool() &&
+                !model.data(show, PodcastTreeModel::DetailRole).toBool(),
+            "an episode or show row claims to be a description row");
+    require(!model.data(description, PodcastTreeModel::ExpandedRole).toBool(),
+            "the description row starts expanded");
+    model.toggleCardExpanded(description);
+    require(model.data(description, PodcastTreeModel::ExpandedRole).toBool() &&
+                !model.data(first, PodcastTreeModel::ExpandedRole).toBool(),
+            "expanding the notes changed the episode's card state");
+    model.toggleCardExpanded(description);
+    require(!model.data(description, PodcastTreeModel::ExpandedRole).toBool(),
+            "the description row did not collapse again");
     require((model.flags(first) & Qt::ItemIsSelectable) != 0, "an episode stays selectable");
     require(!model.hasChildren(model.index(1, 0, show)),
             "an episode without a description has none");
@@ -154,10 +172,50 @@ void checks() {
     require(model.data(model.index(1, 0), PodcastTreeModel::ShowTitleRole).toString() == "Show B",
             "the second unplayed row names the wrong show");
     require(!model.hasChildren(model.index(0, 0)), "the unplayed list is flat");
+    // ── The card's "mehr" and play glyph read their state from the model. ──
+    const auto card = model.index(0, 0);
+    require(!model.data(card, PodcastTreeModel::ExpandedRole).toBool(),
+            "a card must start collapsed");
+    model.toggleCardExpanded(card);
+    require(model.data(card, PodcastTreeModel::ExpandedRole).toBool(),
+            "toggleCardExpanded did not expand the row");
+    model.toggleCardExpanded(card);
+    require(!model.data(card, PodcastTreeModel::ExpandedRole).toBool(),
+            "toggleCardExpanded did not collapse the row");
+    // A1 has no download, B0 is on the iPod: the glyph follows the local state.
+    require(!model.data(model.index(0, 0), PodcastTreeModel::PlayableRole).toBool(),
+            "an undownloaded episode must not claim to be playable");
+    require(model.data(model.index(1, 0), PodcastTreeModel::PlayableRole).toBool(),
+            "an on-iPod episode must be playable");
     // The flat "Neueste Podcasts" list keeps its table columns instead of the card.
     model.presentation(PodcastPresentation::latest);
     require(model.data(model.index(0, 0), PodcastTreeModel::ShowTitleRole).toString().isEmpty(),
             "the latest list must not use the card layout");
+
+    // ── "Geladene Podcasts": only the episodes whose file is available. ──
+    model.presentation(PodcastPresentation::loaded);
+    require(model.rowCount() == 2, "the loaded view must hold only the available episodes");
+    require(shown(model, model.index(0, 0)) == "B0",
+            "the loaded view must start with the newest episode");
+    require(shown(model, model.index(1, 0)) == "A0", "the downloaded episode is missing");
+    require(model.data(model.index(0, 0), PodcastTreeModel::ShowTitleRole).toString() == "Show B",
+            "a loaded row must name its show");
+    require(!model.hasChildren(model.index(0, 0)), "the loaded list is flat");
+
+    // ── The download ring: only the running row carries a share. ──
+    require(model.data(model.index(0, 0), PodcastTreeModel::ProgressRole).toInt() == -1,
+            "an idle row must not carry progress");
+    model.setTransferProgress(1, 0, 500);
+    require(model.data(model.index(0, 0), PodcastTreeModel::ProgressRole).toInt() == 500,
+            "the running row must report its share");
+    require(model.data(model.index(1, 0), PodcastTreeModel::ProgressRole).toInt() == -1,
+            "another row must stay idle");
+    model.setTransferProgress(1, 0, -2);
+    require(model.data(model.index(0, 0), PodcastTreeModel::ProgressRole).toInt() == -2,
+            "an unknown size must reach the delegate");
+    model.setTransferProgress(-1, -1, -1);
+    require(model.data(model.index(0, 0), PodcastTreeModel::ProgressRole).toInt() == -1,
+            "clearing the transfer must remove the ring");
     model.presentation(PodcastPresentation::shows);
 
     // ── The active language reaches header and status. ──
@@ -167,6 +225,52 @@ void checks() {
     model.fetchMore(model.index(0, 0));
     require(shown(model, model.index(0, 3, model.index(0, 0))) == "downloaded",
             "the English status label is wrong");
+
+    // ── A picked show is the only root row and opens with its newest page. ──
+    {
+        PodcastTreeModel picked;
+        picked.replace(catalogue());
+        picked.showOnly(1);
+        require(picked.showOnly() == 1 && picked.rowCount() == 1,
+                "the picked show must be the only root row");
+        require(shown(picked, picked.index(0, 0)) == "Show B",
+                "the single root row names the wrong show");
+        picked.episodeLimit(1);
+        picked.fetchMore(picked.index(0, 0));
+        require(picked.rowCount(picked.index(0, 0)) == 1 && picked.fetchedCount(1) == 1 &&
+                    picked.visibleCount(1) == 2,
+                "the first page must stop at the limit");
+        require(picked.canFetchMore(picked.index(0, 0)),
+                "a show with rows left must offer the next page");
+        picked.fetchMore(picked.index(0, 0));
+        require(picked.rowCount(picked.index(0, 0)) == 2 && !picked.canFetchMore(picked.index(0, 0)),
+                "the second page must add the rest");
+        picked.episodeLimit(0);
+        picked.showOnly(0);
+        picked.fetchAll(0);
+        require(picked.rowCount(picked.index(0, 0)) == 2 && picked.fetchedCount(0) == 2,
+                "\"alle Folgen\" must materialise every episode");
+        picked.showOnly(-1);
+        require(picked.rowCount() == 2, "clearing the pick must show every subscription");
+    }
+
+    // ── "Neueste Podcasts" honours its day range. ──
+    {
+        PodcastTreeModel ranged;
+        ranged.replace(catalogue());
+        ranged.presentation(PodcastPresentation::latest);
+        // The fixture's stamps are far in the past: a seven-day window is empty.
+        ranged.latestDays(7);
+        require(ranged.latestDays() == 7 && ranged.rowCount() == 0,
+                "the range must drop old episodes");
+        ranged.latestDays(0);
+        require(ranged.rowCount() == 4, "the range must return every episode");
+        auto fresh = catalogue();
+        fresh.front().episodes.front().pub_date = static_cast<double>(std::time(nullptr));
+        ranged.replace(fresh);
+        ranged.latestDays(7);
+        require(ranged.rowCount() == 1, "an episode from today must stay in the window");
+    }
 
     // ── An empty catalogue keeps the model quiet. ──
     model.replace({});

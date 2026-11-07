@@ -2,6 +2,7 @@
 // Podcast subscriptions of the open device. Every task runs on its own thread
 // and reports through the polled progress, mirroring TransferController.
 #include "podcast_catalog.hpp"
+#include "user_error.hpp"
 #include "podcast_artwork.hpp"
 #include "podcast_download.hpp"
 #include "podcast_fetch.hpp"
@@ -237,6 +238,9 @@ void PodcastCatalog::subscribe(const std::string& url, const std::string& artwor
 void PodcastCatalog::refresh(int index) {
     const auto existing = feed(index);
     if (!existing) return;
+    // A show the device merely carries has no address to fetch; it is not a
+    // subscription (PodcastFeed::device_only).
+    if (existing->feed_url.empty()) return;
     launch(PodcastTask::fetching, index, -1, [this, index, url = existing->feed_url,
                                               wanted = *existing](std::stop_token) {
         auto fetched = fetch_feed(url, wanted);
@@ -246,7 +250,7 @@ void PodcastCatalog::refresh(int index) {
             std::lock_guard lock(mutex_);
             if (index < 0 || index >= static_cast<int>(feeds_.size()) ||
                 feeds_[static_cast<std::size_t>(index)].feed_url != url)
-                throw std::runtime_error("Das Abo existiert nicht mehr.");
+                throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
             feeds_[static_cast<std::size_t>(index)] = fetched;
         }
         publish(PodcastTask::saving);
@@ -270,6 +274,8 @@ void PodcastCatalog::refresh_all() {
         int refreshed = 0;
         for (const auto& wanted : feeds) {
             if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
+            // Shows the device carries have no feed address (device_only).
+            if (wanted.feed_url.empty()) continue;
             try {
                 auto fetched = fetch_feed(wanted.feed_url, wanted);
                 // Same as a single refresh (:2618): the picture is cached per feed, and
@@ -307,7 +313,7 @@ void PodcastCatalog::remove(int index) {
             std::lock_guard lock(mutex_);
             if (index < 0 || index >= static_cast<int>(feeds_.size()) ||
                 feeds_[static_cast<std::size_t>(index)].feed_url != url)
-                throw std::runtime_error("Das Abo existiert nicht mehr.");
+                throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
             remove_feed(feeds_, url);
         }
         store(snapshot_feeds());
@@ -355,10 +361,10 @@ void PodcastCatalog::set_listened(int feed_index, int episode_index, bool listen
                {
                    std::lock_guard lock(mutex_);
                    if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
-                       throw std::runtime_error("Das Abo existiert nicht mehr.");
+                       throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
                    auto& episodes = feeds_[static_cast<std::size_t>(feed_index)].episodes;
                    if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
-                       throw std::runtime_error("Die Folge existiert nicht mehr.");
+                       throw UserError("podcast/episode-missing", "Die Folge existiert nicht mehr.");
                    // The override wins over what the device reports (podcast_sync.cpp:157).
                    episodes[static_cast<std::size_t>(episode_index)].listened_override = listened;
                }
@@ -373,7 +379,7 @@ void PodcastCatalog::set_favorite(int feed_index, bool favorite) {
                {
                    std::lock_guard lock(mutex_);
                    if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
-                       throw std::runtime_error("Das Abo existiert nicht mehr.");
+                       throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
                    feeds_[static_cast<std::size_t>(feed_index)].favorite = favorite;
                }
                store(snapshot_feeds());
@@ -387,10 +393,10 @@ void PodcastCatalog::set_disliked(int feed_index, int episode_index, bool dislik
                {
                    std::lock_guard lock(mutex_);
                    if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
-                       throw std::runtime_error("Das Abo existiert nicht mehr.");
+                       throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
                    auto& episodes = feeds_[static_cast<std::size_t>(feed_index)].episodes;
                    if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
-                       throw std::runtime_error("Die Folge existiert nicht mehr.");
+                       throw UserError("podcast/episode-missing", "Die Folge existiert nicht mehr.");
                    episodes[static_cast<std::size_t>(episode_index)].disliked = disliked;
                }
                store(snapshot_feeds());
@@ -404,10 +410,10 @@ void PodcastCatalog::remove_download(int feed_index, int episode_index) {
                {
                    std::lock_guard lock(mutex_);
                    if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
-                       throw std::runtime_error("Das Abo existiert nicht mehr.");
+                       throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
                    auto& episodes = feeds_[static_cast<std::size_t>(feed_index)].episodes;
                    if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
-                       throw std::runtime_error("Die Folge existiert nicht mehr.");
+                       throw UserError("podcast/episode-missing", "Die Folge existiert nicht mehr.");
                    auto& episode = episodes[static_cast<std::size_t>(episode_index)];
                    if (!episode.downloaded_path.empty()) {
                        std::error_code ignored;
@@ -457,13 +463,44 @@ bool PodcastCatalog::reconcile(const std::vector<DevicePodcastTrack>& tracks) {
         if (!opened_) return false;
         feeds = feeds_;
     }
-    bool changed = false;
+    // The shows the device carries without a subscription are a projection of its
+    // database: drop the previous ones first, so an episode removed on the device does
+    // not leave an empty show behind.
+    std::vector<PodcastFeed> previous_derived;
+    for (const auto& feed : feeds)
+        if (feed.device_only) previous_derived.push_back(feed);
+    const auto removed =
+        std::erase_if(feeds, [](const PodcastFeed& feed) { return feed.device_only; });
+    // One index for the whole catalogue: it was rebuilt inside the per-feed call, which
+    // made a reconciliation O(feeds × tracks) with a full set of case-folded strings for
+    // every subscription.
+    const auto index = build_podcast_track_index(tracks);
+    bool changed = removed > 0;
     for (auto& feed : feeds)
-        if (reconcile_feed(feed, tracks)) changed = true;
+        if (reconcile_feed(feed, index)) changed = true;
+    // The podcast page has to name every show the device holds, not only the
+    // subscriptions this PC knows (podcastTree.py groups the device's tracks by show).
+    // The PC catalogue stays the list of what the user subscribed: its tracks are the
+    // host's own files, not a device it should project.
+    auto derived = local_ ? std::vector<PodcastFeed>{} : device_only_podcast_feeds(tracks, feeds);
+    const auto same = [](const std::vector<PodcastFeed>& a, const std::vector<PodcastFeed>& b) {
+        if (a.size() != b.size()) return false;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            if (a[i].title != b[i].title || a[i].episodes.size() != b[i].episodes.size())
+                return false;
+            for (std::size_t j = 0; j < a[i].episodes.size(); ++j)
+                if (a[i].episodes[j].ipod_db_track_id != b[i].episodes[j].ipod_db_track_id)
+                    return false;
+        }
+        return true;
+    };
+    if (!same(previous_derived, derived)) changed = true;
+    for (auto& show : derived) feeds.push_back(std::move(show));
     if (!changed) return false;
     {
         std::lock_guard lock(mutex_);
-        feeds_ = feeds;
+        // Moving back keeps one copy of the catalogue instead of two.
+        feeds_ = std::move(feeds);
     }
     store(snapshot_feeds());
     return true;

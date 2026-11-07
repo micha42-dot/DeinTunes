@@ -3,6 +3,7 @@
 #include "podcast_model.hpp"
 #include <algorithm>
 #include <cstddef>
+#include <ctime>
 
 namespace deintunes::desktop::qt {
 namespace {
@@ -24,6 +25,14 @@ quintptr description_id(int feed_row, int episode_row) {
     return k_description_marker | child_id(feed_row, episode_row);
 }
 
+// The episode's file is available: downloaded on this PC or already transferred to the
+// device. "Geladene Podcasts" lists exactly these rows, and the play glyph starts them.
+bool loaded_episode(const PodcastEpisode& episode) {
+    return episode.status == std::string(podcast_status_downloaded) ||
+           episode.status == std::string(podcast_status_on_ipod) ||
+           !episode.downloaded_path.empty();
+}
+
 } // namespace
 
 PodcastTreeModel::PodcastTreeModel(QObject* parent) : QAbstractItemModel(parent) {}
@@ -34,11 +43,14 @@ std::vector<int> PodcastTreeModel::visibleEpisodes(int feed_row) const {
     const auto& episodes = feeds_[static_cast<std::size_t>(feed_row)].episodes;
     rows.reserve(episodes.size());
     // The "unplayed" presentation filters by itself; the tree only when the
-    // "Nur ungespielte Folgen" checkbox is on.
+    // "Nur ungespielte Folgen" checkbox is on. "Geladen" keeps the episodes whose file
+    // is available - downloaded on this PC or already on the device.
     const bool only_unplayed =
         unplayed_only_ || presentation_ == PodcastPresentation::unplayed;
+    const bool only_loaded = presentation_ == PodcastPresentation::loaded;
     for (std::size_t index = 0; index < episodes.size(); ++index) {
         if (only_unplayed && podcast_episode_is_listened(episodes[index])) continue;
+        if (only_loaded && !loaded_episode(episodes[index])) continue;
         rows.push_back(static_cast<int>(index));
     }
     return rows;
@@ -46,9 +58,20 @@ std::vector<int> PodcastTreeModel::visibleEpisodes(int feed_row) const {
 
 void PodcastTreeModel::rebuildLatest() {
     latest_.clear();
+    // "Neueste Podcasts" range: the page offers 7/14/90/365 days or every episode.
+    const auto newest = latest_days_ > 0
+                            ? static_cast<double>(std::time(nullptr) - latest_days_ * 86400)
+                            : 0.0;
     for (int feed = 0; feed < static_cast<int>(feeds_.size()); ++feed)
-        for (const auto episode : visibleEpisodes(feed)) latest_.emplace_back(feed, episode);
-    // Newest first â€” the reference's sort(1, DescendingOrder). Equal stamps keep
+        for (const auto episode : visibleEpisodes(feed)) {
+            if (latest_days_ > 0 &&
+                feeds_[static_cast<std::size_t>(feed)]
+                        .episodes[static_cast<std::size_t>(episode)]
+                        .pub_date < newest)
+                continue;
+            latest_.emplace_back(feed, episode);
+        }
+    // Newest first - the reference's sort(1, DescendingOrder). Equal stamps keep
     // the catalogue order, which stable_sort guarantees.
     const auto date_of = [this](const std::pair<int, int>& row) {
         return feeds_[static_cast<std::size_t>(row.first)]
@@ -61,15 +84,22 @@ void PodcastTreeModel::rebuildLatest() {
                      });
 }
 
-QString PodcastTreeModel::description_of(int feed_row, int episode_row) const {
-    if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= feeds_.size()) return {};
-    const auto& episodes = feeds_[static_cast<std::size_t>(feed_row)].episodes;
-    if (episode_row < 0 || static_cast<std::size_t>(episode_row) >= episodes.size()) return {};
-    return podcast_plain_description(episodes[static_cast<std::size_t>(episode_row)].description);
+const QString& PodcastTreeModel::plainDescription(int feed_row, int episode_row) const {
+    static const QString kEmpty;
+    if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= plain_.size()) return kEmpty;
+    auto& row = plain_[static_cast<std::size_t>(feed_row)];
+    if (episode_row < 0 || static_cast<std::size_t>(episode_row) >= row.size()) return kEmpty;
+    auto& entry = row[static_cast<std::size_t>(episode_row)];
+    if (!entry)
+        entry = podcast_plain_description(
+            feeds_[static_cast<std::size_t>(feed_row)]
+                .episodes[static_cast<std::size_t>(episode_row)]
+                .description);
+    return *entry;
 }
 
 bool PodcastTreeModel::has_details(int feed_row, int episode_row) const {
-    const auto text = description_of(feed_row, episode_row);
+    const auto& text = plainDescription(feed_row, episode_row);
     if (text.isEmpty()) return false;
     // Many feeds repeat the episode title in their notes (the user's library has 287 such
     // episodes). The row shows that text already, and the reference's tooltip promises
@@ -88,6 +118,16 @@ void PodcastTreeModel::replace(std::vector<PodcastFeed> feeds) {
     feeds_ = std::move(feeds);
     fetched_.assign(feeds_.size(), 0);
     description_fetched_.clear();
+    clearCardExpansion();
+    // A different catalogue has different rows: the running download belongs to none of
+    // them any more.
+    progress_feed_ = progress_episode_ = -1;
+    progress_value_ = -1;
+    // One row of note slots per feed; the text is converted on first use, so a
+    // catalogue reload does not pay for descriptions nobody looks at.
+    plain_.clear();
+    plain_.reserve(feeds_.size());
+    for (const auto& feed : feeds_) plain_.emplace_back(feed.episodes.size());
     rebuildLatest();
     endResetModel();
 }
@@ -107,6 +147,7 @@ void PodcastTreeModel::presentation(PodcastPresentation mode) {
     // rebuilt; the tree's lazy children are rebuilt on the next expand.
     fetched_.assign(feeds_.size(), 0);
     description_fetched_.clear();
+    expanded_cards_.clear();
     rebuildLatest();
     endResetModel();
 }
@@ -117,22 +158,84 @@ void PodcastTreeModel::unplayedOnly(bool only) {
     unplayed_only_ = only;
     fetched_.assign(feeds_.size(), 0);
     description_fetched_.clear();
+    expanded_cards_.clear();
     rebuildLatest();
     endResetModel();
 }
 
+void PodcastTreeModel::showOnly(int feed_row) {
+    const auto next = feed_row >= 0 && static_cast<std::size_t>(feed_row) < feeds_.size()
+                          ? feed_row
+                          : -1;
+    if (show_only_ == next) return;
+    beginResetModel();
+    show_only_ = next;
+    fetched_.assign(feeds_.size(), 0);
+    description_fetched_.clear();
+    expanded_cards_.clear();
+    endResetModel();
+}
+
+void PodcastTreeModel::episodeLimit(int limit) {
+    const auto next = std::max(0, limit);
+    if (episode_limit_ == next) return;
+    beginResetModel();
+    episode_limit_ = next;
+    // The next expand materialises the new page size.
+    fetched_.assign(feeds_.size(), 0);
+    description_fetched_.clear();
+    endResetModel();
+}
+
+void PodcastTreeModel::latestDays(int days) {
+    const auto next = std::max(0, days);
+    if (latest_days_ == next) return;
+    beginResetModel();
+    latest_days_ = next;
+    fetched_.assign(feeds_.size(), 0);
+    description_fetched_.clear();
+    rebuildLatest();
+    endResetModel();
+}
+
+int PodcastTreeModel::visibleCount(int feed_row) const {
+    return static_cast<int>(visibleEpisodes(feed_row).size());
+}
+
+int PodcastTreeModel::fetchedCount(int feed_row) const {
+    if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= fetched_.size()) return 0;
+    return fetched_[static_cast<std::size_t>(feed_row)];
+}
+
+void PodcastTreeModel::fetchAll(int feed_row) {
+    if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= feeds_.size()) return;
+    const auto total = static_cast<int>(visibleEpisodes(feed_row).size());
+    const auto current = fetched_[static_cast<std::size_t>(feed_row)];
+    if (current >= total) return;
+    const auto parent = showIndex(feed_row);
+    beginInsertRows(parent, current, total - 1);
+    fetched_[static_cast<std::size_t>(feed_row)] = total;
+    endInsertRows();
+}
+
 QModelIndex PodcastTreeModel::showIndex(int feed_row) const {
     if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= feeds_.size()) return {};
-    return createIndex(feed_row, 0, static_cast<quintptr>(feed_row));
+    // With a single show the tree has one root row, but the id still names the feed.
+    return createIndex(show_only_ >= 0 ? 0 : feed_row, 0, static_cast<quintptr>(feed_row));
 }
 
 QModelIndex PodcastTreeModel::index(int row, int column, const QModelIndex& parent) const {
     if (row < 0 || column < 0 || column >= columnCount(parent)) return {};
     if (!parent.isValid()) {
-        const auto limit = presentation_ == PodcastPresentation::shows
-                               ? static_cast<int>(feeds_.size())
-                               : static_cast<int>(latest_.size());
-        if (row >= limit) return {};
+        if (presentation_ == PodcastPresentation::shows) {
+            // A single selected show is the only root row; its id still names the feed.
+            const auto limit = show_only_ >= 0 ? (feeds_.empty() ? 0 : 1)
+                                               : static_cast<int>(feeds_.size());
+            if (row >= limit) return {};
+            return createIndex(row, column,
+                               static_cast<quintptr>(show_only_ >= 0 ? show_only_ : row));
+        }
+        if (row >= static_cast<int>(latest_.size())) return {};
         return createIndex(row, column, static_cast<quintptr>(row));
     }
     if (presentation_ != PodcastPresentation::shows) return {};
@@ -143,12 +246,16 @@ QModelIndex PodcastTreeModel::index(int row, int column, const QModelIndex& pare
         const auto episode_row = static_cast<int>(parent_id & k_row_mask);
         if (row != 0) return {};
         if (description_fetched_.count({feed_row, episode_row}) == 0) return {};
-        if (description_of(feed_row, episode_row).isEmpty()) return {};
+        if (plainDescription(feed_row, episode_row).isEmpty()) return {};
         return createIndex(0, column, description_id(feed_row, episode_row));
     }
     const auto feed_row = static_cast<int>(parent_id);
     const auto episodes = visibleEpisodes(feed_row);
-    if (row >= static_cast<int>(episodes.size())) return {};
+    if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= fetched_.size()) return {};
+    const auto materialised = static_cast<std::size_t>(
+        std::clamp(fetched_[static_cast<std::size_t>(feed_row)], 0,
+                   static_cast<int>(episodes.size())));
+    if (static_cast<std::size_t>(row) >= materialised) return {};
     return createIndex(row, column,
                        child_id(feed_row, episodes[static_cast<std::size_t>(row)]));
 }
@@ -171,8 +278,10 @@ QModelIndex PodcastTreeModel::parent(const QModelIndex& index) const {
 
 int PodcastTreeModel::rowCount(const QModelIndex& parent) const {
     if (!parent.isValid())
-        return presentation_ == PodcastPresentation::shows ? static_cast<int>(feeds_.size())
-                                                          : static_cast<int>(latest_.size());
+        return presentation_ == PodcastPresentation::shows
+                   ? (show_only_ >= 0 ? (feeds_.empty() ? 0 : 1)
+                                      : static_cast<int>(feeds_.size()))
+                   : static_cast<int>(latest_.size());
     if (parent.column() != 0 || presentation_ != PodcastPresentation::shows) return 0;
     const auto parent_id = parent.internalId();
     if ((parent_id & k_child_marker) != 0) {
@@ -183,8 +292,9 @@ int PodcastTreeModel::rowCount(const QModelIndex& parent) const {
     }
     const auto feed_row = static_cast<int>(parent_id);
     if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= fetched_.size()) return 0;
-    if (fetched_[static_cast<std::size_t>(feed_row)] == 0) return 0;
-    return static_cast<int>(visibleEpisodes(feed_row).size());
+    // Only the materialised page is a row: the rest arrives with "mehr"/"alle Folgen".
+    return std::min(fetched_[static_cast<std::size_t>(feed_row)],
+                    static_cast<int>(visibleEpisodes(feed_row).size()));
 }
 
 int PodcastTreeModel::columnCount(const QModelIndex&) const { return 4; }
@@ -213,8 +323,8 @@ bool PodcastTreeModel::canFetchMore(const QModelIndex& parent) const {
     }
     const auto feed_row = static_cast<int>(parent_id);
     if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= fetched_.size()) return false;
-    return fetched_[static_cast<std::size_t>(feed_row)] == 0 &&
-           !visibleEpisodes(feed_row).empty();
+    return fetched_[static_cast<std::size_t>(feed_row)] <
+           static_cast<int>(visibleEpisodes(feed_row).size());
 }
 
 void PodcastTreeModel::fetchMore(const QModelIndex& parent) {
@@ -229,9 +339,14 @@ void PodcastTreeModel::fetchMore(const QModelIndex& parent) {
         return;
     }
     const auto feed_row = static_cast<int>(parent_id);
-    const auto count = static_cast<int>(visibleEpisodes(feed_row).size());
-    beginInsertRows(parent, 0, count - 1);
-    fetched_[static_cast<std::size_t>(feed_row)] = 1;
+    const auto total = static_cast<int>(visibleEpisodes(feed_row).size());
+    if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= fetched_.size()) return;
+    const auto current = fetched_[static_cast<std::size_t>(feed_row)];
+    if (current >= total) return;
+    // "mehr laden" adds the next page; episodeLimit(0) loads everything at once.
+    const auto next = episode_limit_ > 0 ? std::min(total, current + episode_limit_) : total;
+    beginInsertRows(parent, current, next - 1);
+    fetched_[static_cast<std::size_t>(feed_row)] = next;
     endInsertRows();
 }
 
@@ -285,9 +400,11 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     const auto place = location(index);
     if (place.feed < 0 || static_cast<std::size_t>(place.feed) >= feeds_.size()) return {};
     if (place.description) {
+        if (role == DetailRole) return true;
+        if (role == ExpandedRole) return detailExpanded(place.feed, place.episode);
         // The description row spans the whole line and carries no status.
         if (role != Qt::DisplayRole || index.column() != 0) return {};
-        return description_of(place.feed, place.episode);
+        return plainDescription(place.feed, place.episode);
     }
     const auto& feed = feeds_[static_cast<std::size_t>(place.feed)];
     const bool show = place.isShow();
@@ -296,12 +413,13 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     if (!show && role == DescriptionRole) {
         // The notes of an episode row, painted as its second line
         // (podcastShowDelegate.py:52-59).
-        return description_of(place.feed, place.episode).simplified();
+        return plainDescription(place.feed, place.episode);
     }
-    if (!show && role == Qt::ToolTipRole && presentation_ == PodcastPresentation::unplayed) {
-        // The flat unplayed view cannot expand a description row, so its tooltip
-        // carries the complete show notes instead.
-        const auto notes = description_of(place.feed, place.episode);
+    // A flat presentation ("Neueste Podcasts", "Ungespielt", "Geladene Podcasts") has no
+    // show row above the episode, so its tooltip carries the complete notes.
+    const bool flat = presentation_ != PodcastPresentation::shows;
+    if (!show && role == Qt::ToolTipRole && flat) {
+        const auto notes = plainDescription(place.feed, place.episode);
         if (!notes.isEmpty()) return notes;
     }
     if (!show && role == Qt::ToolTipRole && has_details(place.feed, place.episode))
@@ -317,13 +435,27 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     }
 
     if (role == ListenedRole) return !show && podcast_episode_is_listened(*episode);
-    if (!show && presentation_ == PodcastPresentation::unplayed) {
+    if (!show && role == ProgressRole) {
+        // Only the row the catalogue is downloading right now carries a value; every
+        // other row keeps the play glyph.
+        if (place.feed != progress_feed_ || place.episode != progress_episode_)
+            return -1;
+        return progress_value_;
+    }
+    // "Ungespielt" and "Geladene Podcasts" are card lists: the row names its show, its
+    // date and its length. "Neueste Podcasts" keeps the table rows (its columns carry
+    // the date), so it asks for the card data only through the tooltip above.
+    const bool cards = presentation_ == PodcastPresentation::unplayed ||
+                       presentation_ == PodcastPresentation::loaded;
+    if (!show && cards) {
         // The flat list has no show row above the episode, so the row itself names
         // the show, the date and the length for the card delegate.
         if (role == ShowTitleRole) return QString::fromStdString(feed.title);
         if (role == DateTextRole) return podcast_date_label(episode->pub_date);
         if (role == DurationTextRole)
             return podcast_duration_minutes_label(episode->duration_seconds, english_);
+        if (role == ExpandedRole) return cardExpanded(place.feed, place.episode);
+        if (role == PlayableRole) return loaded_episode(*episode);
     }
     if (role != Qt::DisplayRole) return {};
     if (show) return index.column() == 0 ? QString::fromStdString(feed.title) : QString{};
@@ -334,6 +466,69 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     case 3: return podcast_status_label(episode->status, english_);
     default: return {};
     }
+}
+
+bool PodcastTreeModel::cardExpanded(int feed_row, int episode_row) const {
+    return expanded_cards_.count({feed_row, episode_row}) > 0;
+}
+
+bool PodcastTreeModel::detailExpanded(int feed_row, int episode_row) const {
+    return expanded_details_.count({feed_row, episode_row}) > 0;
+}
+
+void PodcastTreeModel::toggleCardExpanded(const QModelIndex& index) {
+    if (!index.isValid()) return;
+    const auto place = location(index);
+    if (place.feed < 0 || place.episode < 0) return;
+    const std::pair<int, int> key{place.feed, place.episode};
+    // A description row keeps its own state; the card of the same episode in a flat list
+    // stays as it was.
+    auto& expanded = place.description ? expanded_details_ : expanded_cards_;
+    if (expanded.erase(key) == 0) expanded.insert(key);
+    // The row's own height changed, so the delegate's sizeHint has to be asked again.
+    const auto changed = index.sibling(index.row(), 0);
+    if (changed.isValid()) emit dataChanged(changed, changed, {ExpandedRole});
+}
+
+void PodcastTreeModel::clearCardExpansion() {
+    expanded_cards_.clear();
+    expanded_details_.clear();
+}
+
+void PodcastTreeModel::setTransferProgress(int feed_row, int episode_row, int per_mille) {
+    const auto next = std::max(-2, std::min(1000, per_mille));
+    const bool cleared = feed_row < 0 || episode_row < 0;
+    if (cleared && progress_feed_ < 0 && progress_episode_ < 0) return;
+    if (!cleared && feed_row == progress_feed_ && episode_row == progress_episode_ &&
+        next == progress_value_)
+        return;
+    // Repaint one row: in the grouped view the episode is a child of its show, in a flat
+    // view it is a top-level row. The row is looked up through the model, not guessed.
+    const auto repaint = [this](int feed, int episode) {
+        if (feed < 0 || episode < 0) return;
+        if (presentation_ == PodcastPresentation::shows) {
+            const auto show = showIndex(feed);
+            for (int row = 0; show.isValid() && row < rowCount(show); ++row) {
+                const auto index_row = index(row, 0, show);
+                if (location(index_row).episode != episode) continue;
+                emit dataChanged(index_row, index_row, {ProgressRole});
+                return;
+            }
+            return;
+        }
+        for (int row = 0; row < static_cast<int>(latest_.size()); ++row) {
+            const auto index_row = index(row, 0, {});
+            const auto place = location(index_row);
+            if (place.feed != feed || place.episode != episode) continue;
+            emit dataChanged(index_row, index_row, {ProgressRole});
+            return;
+        }
+    };
+    repaint(progress_feed_, progress_episode_); // the old row gets its play glyph back
+    progress_feed_ = cleared ? -1 : feed_row;
+    progress_episode_ = cleared ? -1 : episode_row;
+    progress_value_ = cleared ? -1 : next;
+    repaint(progress_feed_, progress_episode_); // the running row starts filling its ring
 }
 
 } // namespace deintunes::desktop::qt

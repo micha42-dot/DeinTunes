@@ -112,8 +112,18 @@ def main():
         assert restored.episodes[1].status == STATUS_ON_IPOD and restored.episodes[1].ipod_db_track_id == 987654
         assert restored.episodes[1].listened_override is True
 
-        # Re-serializing the native document must not change it.
-        assert restored.to_dict() == written["feeds"][0], (restored.to_dict(), written["feeds"][0])
+        # Re-serializing the native document must not change it. The port keeps two marks
+        # the reference model does not know ("Zu Favoriten", "Gefällt mir nicht"), so the
+        # comparison runs over the keys both sides share and the extra marks are checked
+        # explicitly - a document the reference could not read would still fail above.
+        shared = {key: value for key, value in written["feeds"][0].items() if key != "favorite"}
+        shared["episodes"] = [
+            {key: value for key, value in episode.items() if key != "disliked"}
+            for episode in shared["episodes"]
+        ]
+        assert restored.to_dict() == shared, (restored.to_dict(), shared)
+        assert isinstance(written["feeds"][0]["favorite"], bool), written["feeds"][0]
+        assert all("disliked" in episode for episode in written["feeds"][0]["episodes"])
 
     print(json.dumps({"ok": True, "documents": 2, "reference": "SubscriptionStore/PodcastFeed",
                       "directions": ["python->native", "native->python"], "device_writes": False}))

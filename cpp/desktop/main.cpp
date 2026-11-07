@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "data_directory.hpp"
 #include "library_backup.hpp"
 #include "podcast_fetch.hpp"
 #include "window.hpp"
@@ -57,6 +58,14 @@ int main(int argc, char** argv) {
             return 2;
         }
         qputenv("PODSYNC_NATIVE_DATA_DIR", QDir(directory).absolutePath().toUtf8());
+    } else if (qEnvironmentVariable("PODSYNC_NATIVE_DATA_DIR").isEmpty()) {
+        // No launcher set the portable directory: find the template's one so the
+        // subscriptions and their cached artwork are the same in every start.
+        auto portable = deintunes::desktop::qt::portable_data_directory(
+            QCoreApplication::applicationDirPath());
+        if (portable.isEmpty())
+            portable = deintunes::desktop::qt::legacy_portable_data_directory();
+        if (!portable.isEmpty()) qputenv("PODSYNC_NATIVE_DATA_DIR", portable.toUtf8());
     }
     // The settings file supplies the language and the appearance when the
     // command line does not (settings_persistence.py:80-146).

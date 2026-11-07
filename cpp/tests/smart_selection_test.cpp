@@ -137,15 +137,66 @@ void refusals() {
     std::cout << "refusals ok\n";
 }
 
+void limit_sorts() {
+    // spl_evaluator.py:369-370: the stored limit sort keeps the reference's reverse
+    // flag in bit 31. Passing the value through unchanged dropped the flag, so
+    // "least recently added" took the newest rows like "most recently added".
+    const auto forward = smart_preferences_of(QJsonObject{
+        {QStringLiteral("check_limits"), true},
+        {QStringLiteral("limit_type"), 3},
+        {QStringLiteral("limit_value"), 2},
+        {QStringLiteral("limit_sort"), static_cast<qint64>(0x10)}});
+    require(forward.limit_sort == 0x10 && forward.reverse_sort == 0,
+            "the forward limit sort was changed");
+    const auto reversed = smart_preferences_of(QJsonObject{
+        {QStringLiteral("check_limits"), true},
+        {QStringLiteral("limit_type"), 3},
+        {QStringLiteral("limit_value"), 2},
+        {QStringLiteral("limit_sort"), static_cast<qint64>(0x80000010)}});
+    require(reversed.limit_sort == 0x10 && reversed.reverse_sort == 1,
+            "the reverse limit sort lost its flag");
+
+    // …and the selection really takes the other end: three playable rows with
+    // different "Date Added", limited to one item.
+    auto tracks = library();
+    tracks[1].date_added_mac = tracks[1].date_added_mac.value() + 86400;   // Wonderwall
+    tracks[2].date_added_mac = tracks[2].date_added_mac.value() + 172800;  // Song 2
+    const auto limited = [&tracks](qint64 sort) {
+        return select_smart_playlist(
+            QJsonObject{{QStringLiteral("Title"), QStringLiteral("Limits")},
+                        {QStringLiteral("smart_playlist_rules"),
+                         QJsonObject{{QStringLiteral("conjunction"), QStringLiteral("AND")},
+                                     {QStringLiteral("rules"), QJsonArray{}}}},
+                        {QStringLiteral("smart_playlist_data"),
+                         QJsonObject{{QStringLiteral("check_rules"), true},
+                                     {QStringLiteral("check_limits"), true},
+                                     {QStringLiteral("limit_type"), 3},
+                                     {QStringLiteral("limit_value"), 1},
+                                     {QStringLiteral("limit_sort"), sort}}}},
+            tracks, 1700000000);
+    };
+    const auto newest = limited(0x10);
+    require(newest.error.isEmpty() && newest.paths.size() == 1 &&
+                newest.paths[0].find("Song 2") != std::string::npos,
+            "the newest row was not taken");
+    const auto oldest = limited(0x80000010);
+    require(oldest.error.isEmpty() && oldest.paths.size() == 1 &&
+                oldest.paths[0].find("Live Forever") != std::string::npos,
+            "the oldest row was not taken");
+    std::cout << "limit sorts ok\n";
+}
+
 } // namespace
 
 int main() {
     try {
         selections();
         refusals();
+        limit_sorts();
         std::cout << "Validated the smart playlist evaluation: the JSON to native rules, the "
-                     "host rows of the PC index, string and integer rules, a nested OR group "
-                     "and the refusal of an unsupported field or a missing membership\n";
+                     "host rows of the PC index, string and integer rules, a nested OR group, "
+                     "the limit sorts in both directions and the refusal of an unsupported "
+                     "field or a missing membership\n";
         return 0;
     } catch (const std::exception& failure) {
         std::cerr << "smart-selection: " << failure.what() << "\n";

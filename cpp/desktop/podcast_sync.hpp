@@ -9,7 +9,9 @@
 #include "deintunes/ipod/playcounts.hpp"
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace deintunes::desktop::qt {
@@ -37,14 +39,36 @@ std::vector<DevicePodcastTrack> read_device_podcast_tracks(
     const ipod::DatabaseContent& database,
     const ipod::DeviceTimeContext& time = ipod::DeviceTimeContext::utc());
 
+// The device tracks a catalogue is matched against, indexed once. Rebuilding the two
+// maps inside reconcile_feed() for every feed made a full reconciliation
+// O(feeds × tracks) with a complete set of case-folded strings per feed.
+struct PodcastTrackIndex {
+    // Enclosure URL -> track and (lowered title, lowered album) -> track.
+    std::map<std::string, const DevicePodcastTrack*> by_enclosure;
+    std::map<std::pair<std::string, std::string>, const DevicePodcastTrack*> by_title_album;
+};
+
+// Builds the index over every podcast-flagged track, last definition winning.
+PodcastTrackIndex build_podcast_track_index(const std::vector<DevicePodcastTrack>& tracks);
+
 // Links every podcast episode to a track: by enclosure URL first, otherwise by
 // title+album (case-insensitive), both matched against the last definition.
 // Episodes without a track lose a stale link and fall back to `downloaded` or
 // `not_downloaded`; a download path whose file disappeared is cleared. Playback
 // observed on the device is taken over when it is ahead of the stored history.
 // Returns true when anything changed, so the caller can decide to save.
+bool reconcile_feed(PodcastFeed& feed, const PodcastTrackIndex& index,
+                    const std::function<bool(const std::string&)>& file_exists = {});
+// The same for one feed: the index is built here, which is only worth it for a
+// single call (a catalogue builds it once and reuses it).
 bool reconcile_feed(PodcastFeed& feed, const std::vector<DevicePodcastTrack>& tracks,
                     const std::function<bool(const std::string&)>& file_exists = {});
+// Shows the device carries without a subscription: the podcast tracks no feed claims,
+// grouped by show name (album) and ordered like the page shows a subscribed show.
+// The page lists them next to the subscriptions, so an episode that was synced by
+// iTunes is not invisible; they are derived, never stored (see PodcastFeed::device_only).
+std::vector<PodcastFeed> device_only_podcast_feeds(const std::vector<DevicePodcastTrack>& tracks,
+                                                   const std::vector<PodcastFeed>& feeds);
 // True when an episode counts as listened: an explicit override wins, otherwise
 // a play count on either side does.
 bool episode_was_listened(const PodcastEpisode& episode, const DevicePodcastTrack* track = nullptr);

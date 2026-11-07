@@ -43,6 +43,11 @@ public:
     // "not_transferred", stored as the reference's podsync_podcast_badge.
     QString podcastBadge() const;
     void setPodcastBadge(const QString& value);
+    // The PC index keeps one snapshot per folder configuration. Remember the one the
+    // window opened last so the next start opens it instead of asking
+    // (infrastructure/local_index.py restores the matching snapshot).
+    QString hostCollection() const;
+    void setHostCollection(const QString& value);
     // The reference's scanned folders (settings_schema.py:214-215,
     // infrastructure/media_folders.py): one {directory, recurse, media_types}
     // entry per folder. Entries the port does not interpret stay untouched.
@@ -54,6 +59,24 @@ public:
     QMap<QString, int> columnWidths(const QString& content) const;
     // settings.json `show_art_in_tracklist`: the reference's artwork column.
     bool showArtworkInTracklist() const;
+    void setShowArtworkInTracklist(bool value);
+    // gui/widgets/podcastBrowser.py:1363 reads `podsync_quick_actions`: the compact
+    // episode row shows its play/download button only while this is on. The port's
+    // card carried the glyph from the start, so an absent key reads as "on" (the
+    // reference's schema defaults it to off).
+    bool quickActions() const;
+    void setQuickActions(bool value);
+    // backupBrowser.py keeps full snapshots below <data>/backups; settings_schema.py:216
+    // lets the file name a custom root. Empty means the default.
+    QString backupDirectory() const;
+    void setBackupDirectory(const QString& value);
+    // settings_schema.py:282: snapshots kept per device (1-10, the schema's default is 5).
+    int maxBackups() const;
+    void setMaxBackups(int value);
+    // settings_schema.py:271-272: the window opens with the last size (default 1280x720).
+    int windowWidth() const;
+    int windowHeight() const;
+    void setWindowSize(int width, int height);
 
 private:
     // Resolves the directory and the redirect without touching the document.

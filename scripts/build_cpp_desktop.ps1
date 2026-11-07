@@ -1,7 +1,17 @@
-param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Release', [switch]$Deploy)
+param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Release', [switch]$Deploy,
+      [string]$BuildPath = '')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$pythonPath = Join-Path $projectRoot '.venv\Scripts\python.exe'
+# The private development environment carries python, cmake, ctest and ninja; a CI runner
+# has them on PATH instead. Both routes run the same steps.
+function Resolve-Tool([string]$Name) {
+    $private = Join-Path $projectRoot ".venv\Scripts\$Name.exe"
+    if (Test-Path -LiteralPath $private) { return $private }
+    $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    throw "$Name is missing (neither .venv nor PATH provides it)"
+}
+$pythonPath = Resolve-Tool 'python'
 & $pythonPath (Join-Path $PSScriptRoot 'setup_cpp_qt.py')
 if ($LASTEXITCODE -ne 0) { throw 'Private Qt SDK is missing or incomplete' }
 & $pythonPath (Join-Path $PSScriptRoot 'generate_cpp_authoring.py') --check
@@ -9,10 +19,11 @@ if ($LASTEXITCODE -ne 0) { throw 'C++ authoring defaults differ from the Python 
 $sdkRoot = Join-Path $projectRoot 'cpp\.cache\qt-sdk\sdk'
 $qtRoot = Join-Path $sdkRoot '6.11.3\mingw_64'
 $compilerRoot = Join-Path $sdkRoot 'Tools\mingw1310_64\bin'
-$cmakePath = Join-Path $projectRoot '.venv\Scripts\cmake.exe'
-$ctestPath = Join-Path $projectRoot '.venv\Scripts\ctest.exe'
-$ninjaPath = Join-Path $projectRoot '.venv\Scripts\ninja.exe'
-$buildPath = Join-Path $projectRoot "cpp\build-Qt-$Configuration"
+$cmakePath = Resolve-Tool 'cmake'
+$ctestPath = Resolve-Tool 'ctest'
+$ninjaPath = Resolve-Tool 'ninja'
+if ($BuildPath) { $buildPath = [IO.Path]::GetFullPath((Join-Path $projectRoot $BuildPath)) }
+else { $buildPath = Join-Path $projectRoot "cpp\build-Qt-$Configuration" }
 $originalPath = $env:PATH
 try {
     $env:PATH = "$compilerRoot;$qtRoot\bin;$originalPath"
@@ -39,14 +50,22 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ PC-index import compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_feed_parity.py') --executable (Join-Path $buildPath 'podcast-feed-tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast feed compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\subscription_import_parity.py') --executable (Join-Path $buildPath 'subscription-import-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ subscription import compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_store_parity.py') --executable (Join-Path $buildPath 'podcast-store-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast subscription store compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\playlist_file_parity.py') --executable (Join-Path $buildPath 'playlist-file-tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ playlist file compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\playback_store_parity.py') --executable (Join-Path $buildPath 'playback-store-tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ playback journal compatibility failed' }
-
-
-    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast subscription compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\playcounts_parity.py') --executable (Join-Path $buildPath 'playcounts-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ play count compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\device_models_parity.py') --executable (Join-Path $buildPath 'device-models-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ device model compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\device_integrity_parity.py') --executable (Join-Path $buildPath 'device-integrity-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ device integrity compatibility failed' }
+    & $pythonPath (Join-Path $projectRoot 'cpp\tests\artwork_shard_parity.py') --executable (Join-Path $buildPath 'artwork-addition-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Python/C++ artwork shard compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_fetch_parity.py') --executable (Join-Path $buildPath 'podcast-fetch-tests.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Python/C++ podcast feed retrieval compatibility failed' }
     & $pythonPath (Join-Path $projectRoot 'cpp\tests\podcast_download_parity.py') --executable (Join-Path $buildPath 'podcast-download-tests.exe')

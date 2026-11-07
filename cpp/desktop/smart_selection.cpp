@@ -67,10 +67,15 @@ ipod::SmartPreferences smart_preferences_of(const QJsonObject& data) {
     native.check_rules = prefs.check_rules ? 1 : 0;
     native.check_limits = prefs.check_limits ? 1 : 0;
     native.limit_type = static_cast<std::uint8_t>(prefs.limit_type);
-    native.limit_sort = prefs.limit_sort;
+    // The stored limit sort carries the reference's reverse flag in bit 31
+    // (spl_evaluator.py:369-370: base = limit_sort & 0x7FFFFFFF, reverse = bit 31).
+    // Passing the value through unchanged lost the flag, so "least recently added"
+    // picked the newest rows like "most recently added" did.
+    const auto stored_sort = static_cast<std::uint32_t>(prefs.limit_sort);
+    native.limit_sort = static_cast<std::uint8_t>(stored_sort & 0x7fffffffu);
     native.limit_value = static_cast<std::uint32_t>(std::max<std::int64_t>(0, prefs.limit_value));
     native.match_checked_only = prefs.match_checked_only ? 1 : 0;
-    native.reverse_sort = 0;
+    native.reverse_sort = (stored_sort & 0x80000000u) != 0 ? 1 : 0;
     return native;
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "window.hpp"
+#include "user_error.hpp"
 #include "deintunes/ipod/device_integrity.hpp"
 #include "deintunes/ipod/device_prefs.hpp"
 #include "deintunes/ipod/photo_database.hpp"
@@ -13,7 +14,9 @@
 #include "track_field_help.hpp"
 #include "design.hpp"
 #include "device_scan.hpp"
+#include "flow_layout.hpp"
 #include "host_index.hpp"
+#include "item_delegate.hpp"
 #include "library_sync.hpp"
 #include "library_sync_exec.hpp"
 #include "local_player.hpp"
@@ -135,11 +138,18 @@ const char* categories_en[]{"Music", "Podcasts", "Audiobooks", "TV Shows", "Movi
 // Position of "Podcasts" in those two lists; the PC's podcast row is the one row of
 // "Auf diesem PC" that does not navigate a library index.
 constexpr int kPodcastCategoryRow = 1;
+// "Playlists" of that list: its content is the stored playlists, not a media scan.
+constexpr int kPlaylistCategoryRow = 6;
+// Audiobooks: the empty state files ".m4b" there instead of the video wording.
+constexpr int kAudiobookCategoryRow = 2;
 // The media-category rows the right sidebar's device categories map to: its "Musik"
 // is the iPod's music and its "Videos" the iPod's videos (add_device_shortcuts lists
 // them in the same order as the library pane).
 constexpr int kMusicCategoryRow = 0;
 constexpr int kVideoCategoryRow = 5;
+// Episodes a PC show lists per page (localPodcastBrowser.py: the newest 50 with
+// "Mehr laden"/"alle Folgen laden"). The device page lists every episode it holds.
+constexpr int kPodcastPageEpisodes = 50;
 }
 namespace {
 // The template's column sets (gui/widgets/MBListView.py:563-587), including the
@@ -282,6 +292,110 @@ protected:
 private:
     QString search_;
     std::set<std::string> paths_;
+};
+
+// Subscription list of the library pane: cover, show title, author and the number of
+// episodes per row (localPodcastBrowser.py lists the shows beside the episode list).
+class LibraryPodcastDelegate final : public QStyledItemDelegate {
+public:
+    static constexpr int AuthorRole = Qt::UserRole + 60;
+    static constexpr int CountRole = Qt::UserRole + 61;
+    // Upper bound of a row's width hint; the list stretches the row to its viewport width.
+    static constexpr int kFitWidth = 180;
+    explicit LibraryPodcastDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {}
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override {
+        // The row draws title, author and count itself and elides every text to the space
+        // it has, so the base class would only measure strings nobody shows. The width is
+        // capped at the pane's share for the same reason: a long show name must not widen
+        // the item past the 248 px pane, where it would push the count out of view (§89).
+        return QSize(kFitWidth, style::design::PODCAST_FEED_ROW_HEIGHT);
+    }
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        QStyleOptionViewItem background(option);
+        initStyleOption(&background, index);
+        // The cover is painted below at the row's own size; the style must not paint it as
+        // well, a few pixels off (podcastShowDelegate.py:34-38, item_delegate.hpp).
+        const auto icon = take_item_decoration(background);
+        auto* style = background.widget ? background.widget->style() : QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem, &background, painter, background.widget);
+
+        const auto area = option.rect.adjusted(6, 3, -6, -3);
+        const bool selected = (option.state & QStyle::State_Selected) != 0;
+        const bool hovered = (option.state & QStyle::State_MouseOver) != 0;
+        // The sheet's selection colour is one step away from the list background, so the
+        // picked subscription was hard to spot. The row gets an accent tint and, while it
+        // is the current one, an accent bar at its left edge. The text keeps the normal
+        // colour because the tint stays light; the sheet's white selection text would be
+        // unreadable on it in the light palette.
+        if (selected || hovered) {
+            const QColor accent(QLatin1String(style::accent));
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing, true);
+            painter->setPen(Qt::NoPen);
+            auto fill = accent;
+            fill.setAlphaF(selected ? 0.30f : 0.12f);
+            painter->setBrush(fill);
+            painter->drawRoundedRect(option.rect.adjusted(2, 1, -3, -1), 5, 5);
+            if (selected) {
+                painter->setBrush(accent);
+                painter->drawRoundedRect(
+                    QRectF(option.rect.left() + 2.0, option.rect.top() + 6.0, 3.0,
+                           std::max(0, option.rect.height() - 12)),
+                    1.5, 1.5);
+            }
+            painter->restore();
+        }
+        const auto primary = option.palette.color(QPalette::Text);
+        auto muted = primary;
+        muted.setAlphaF(0.68f);
+
+        int left = area.left();
+        if (!icon.isNull()) {
+            constexpr int kIconSize = style::design::PODCAST_FEED_ICON;
+            const auto icon_rect =
+                QRect(left, area.center().y() - kIconSize / 2, kIconSize, kIconSize);
+            icon.paint(painter, icon_rect, Qt::AlignCenter);
+            left = icon_rect.right() + 8;
+        }
+        auto small = option.font;
+        small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
+        const QFontMetrics small_metrics(small);
+        const auto count = index.data(CountRole).toString();
+        // The count keeps a small share of the row: in the narrow pane the title has to stay
+        // readable, so an unusually long count is elided instead of crowding it out.
+        const int count_limit = std::max(28, area.width() / 2);
+        const int count_width =
+            count.isEmpty() ? 0
+                            : std::min(small_metrics.horizontalAdvance(count) + 4, count_limit);
+        const int text_width = std::max(0, area.right() - left + 1 - count_width);
+        constexpr int kTitleHeight = 20;
+
+        painter->save();
+        auto title_font = option.font;
+        title_font.setWeight(QFont::DemiBold);
+        painter->setFont(title_font);
+        painter->setPen(primary);
+        painter->drawText(QRect(left, area.top(), text_width, kTitleHeight),
+                          Qt::AlignLeft | Qt::AlignVCenter,
+                          QFontMetrics(title_font).elidedText(
+                              index.data(Qt::DisplayRole).toString(), Qt::ElideRight, text_width));
+        painter->setFont(small);
+        painter->setPen(muted);
+        painter->drawText(QRect(left, area.top() + kTitleHeight, text_width,
+                                std::max(0, area.height() - kTitleHeight)),
+                          Qt::AlignLeft | Qt::AlignTop,
+                          small_metrics.elidedText(index.data(AuthorRole).toString(),
+                                                   Qt::ElideRight, text_width));
+        if (!count.isEmpty()) {
+            painter->drawText(QRect(area.right() - count_width + 1, area.top(), count_width,
+                                    kTitleHeight),
+                              Qt::AlignRight | Qt::AlignVCenter,
+                              small_metrics.elidedText(count, Qt::ElideRight,
+                                                       std::max(0, count_width - 2)));
+        }
+        painter->restore();
+    }
 };
 
 // podcastTree.py:210 tests `_can_download` on the row under the cursor: the enclosure
@@ -474,7 +588,11 @@ Window::Window(bool english) : english_(english) {
     // all come from it. Without this load a change made before the first load
     // (the chosen music folder) never reached the file.
     settings_store_.load();
-    setObjectName("deintunesWindow"); resize(1120, 720); setMinimumSize(720, 420);
+    setObjectName("deintunesWindow");
+    // settings_schema.py:271-272: the window opens with the last size, the schema's
+    // 1280x720 when the file has none.
+    resize(settings_store_.windowWidth(), settings_store_.windowHeight());
+    setMinimumSize(720, 420);
     // ── menus (native/src/iopenpod/gui/widgets/podsyncHeader.py:36-133) ─────
     // Order, nesting and titles follow the reference; the labels themselves are
     // assigned in retranslate(). Entries whose feature is not ported stay
@@ -486,16 +604,10 @@ Window::Window(bool english) : english_(english) {
     header_menus_->setObjectName("headerMenus");
     header_menus_->setNativeMenuBar(false);
     auto file = header_menus_->addMenu(QString{}); file->setObjectName("fileMenu"); file_menu_ = file;
-    // podsyncHeader.py:188-189: "Podcast-Abos importieren…" is inserted at the top of
-    // the file menu. The port keeps that position; the entry reads an OPML/iTunes XML.
-    podcast_import_ = file->addAction(QString{}); podcast_import_->setObjectName("podcastImport");
-    connect(podcast_import_, &QAction::triggered, this, &Window::importPodcastSubscriptions);
-    file->addSeparator();
-    // Port-only: the reference manages a library, this port opens a database
-    // file or the saved PC index.
-    open_ = file->addAction(QString{}); open_->setShortcut(QKeySequence::Open); connect(open_, &QAction::triggered, this, &Window::chooseFile);
-    open_pc_ = file->addAction(QString{}); open_pc_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O)); connect(open_pc_, &QAction::triggered, this, &Window::chooseHostIndex);
-    file->addSeparator();
+    // The bar follows iTunes (the reference's shell is an iTunes clone): Datei,
+    // Bearbeiten, Podcast, Anzeige, Steuerung, then the port's device menu and Hilfe.
+    // "Datei" keeps only commands this port has — burning a disc, Home sharing,
+    // streaming, converting and printing have no counterpart and are not built.
     new_menu_ = file->addMenu(QString{}); new_menu_->setObjectName("newMenu");              // podsyncHeader.py:38
     new_playlist_ = new_menu_->addAction(QString{}); new_playlist_->setObjectName("newPlaylist");
     connect(new_playlist_, &QAction::triggered, this, &Window::createPlaylist);            // podsyncHeader.py:39
@@ -509,35 +621,6 @@ Window::Window(bool english) : english_(english) {
         connect(action, &QAction::triggered, this,
                 [this, preset] { createSmartPlaylistFromPreset(preset); });
     }
-    auto podcasts = file->addMenu(QString{}); podcasts->setObjectName("podcastMenu"); podcast_menu_ = podcasts;       // podsyncHeader.py:41
-    podcast_show_ = podcasts->addAction(QString{}); podcast_show_->setObjectName("podcastShow"); podcast_show_->setCheckable(true);
-    connect(podcast_show_, &QAction::toggled, this, [this](bool shown) {
-        if (shown) podcast_dock_->show(); else podcast_dock_->hide();
-    });
-    podcasts->addSeparator();
-    podcast_subscribe_ = podcasts->addAction(QString{}); podcast_subscribe_->setObjectName("podcastSubscribeAction");
-    connect(podcast_subscribe_, &QAction::triggered, this, &Window::subscribePodcast);
-    podcast_refresh_ = podcasts->addAction(QString{}); podcast_refresh_->setObjectName("podcastRefreshAction");
-    podcast_refresh_->setShortcut(QKeySequence(Qt::Key_F5));   // podsyncHeader.py:178
-    connect(podcast_refresh_, &QAction::triggered, this, &Window::refreshAllPodcasts);
-    podcast_download_ = podcasts->addAction(QString{}); podcast_download_->setObjectName("podcastDownloadAction");
-    connect(podcast_download_, &QAction::triggered, this, &Window::downloadPodcast);
-    // podsyncHeader.py:196-197: the downloads list and its folder follow "Ausgewählte
-    // Folgen laden".
-    podcast_downloads_ = podcasts->addAction(QString{}); podcast_downloads_->setObjectName("podcastDownloadsAction");
-    connect(podcast_downloads_, &QAction::triggered, this, &Window::showPodcastDownloads);
-    podcast_folder_ = podcasts->addAction(QString{}); podcast_folder_->setObjectName("podcastFolderAction");
-    connect(podcast_folder_, &QAction::triggered, this, &Window::openPodcastDownloadFolder);
-    podcast_send_ = podcasts->addAction(QString{}); podcast_send_->setObjectName("podcastSendAction");
-    connect(podcast_send_, &QAction::triggered, this, &Window::sendPodcastToDevice);
-    podcast_remove_ = podcasts->addAction(QString{}); podcast_remove_->setObjectName("podcastRemoveAction");
-    connect(podcast_remove_, &QAction::triggered, this, &Window::removePodcast);
-    podcasts->addSeparator();
-    // The reference has no storage entry in the Podcasts menu: its only entry is
-    // "Podcast-Reiheneinstellungen" in the edit menu (podsyncHeader.py:54, :198-200),
-    // which toggles the strip on the browser. The dock's button does the same there.
-    podcast_apply_ = podcasts->addAction(QString{}); podcast_apply_->setObjectName("podcastApplyAction");
-    connect(podcast_apply_, &QAction::triggered, this, &Window::applyPodcastSlots);
     file->addSeparator();
     add_files_ = file->addAction(QString{}); add_files_->setObjectName("addLibraryFiles");
     connect(add_files_, &QAction::triggered, this, [this] {                                // podsyncHeader.py:43
@@ -560,30 +643,40 @@ Window::Window(bool english) : english_(english) {
         const auto selected = QFileDialog::getExistingDirectory(this,
             text("Ordner importieren", "Import Folder"), start,
             QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
-        if (!selected.isEmpty()) importFolder(selected);
+        if (!selected.isEmpty()) {
+            // A folder the user adds is also a media folder: otherwise the import is
+            // visible once and the next start has nothing to reopen.
+            rememberMusicFolder(selected);
+            importFolder(selected);
+        }
     });
-    music_folders_ = file->addAction(QString{}); music_folders_->setObjectName("musicFolders");
+    file->addSeparator();
+    // iTunes' "Mediathek ▸": the maintenance commands, plus the port's two open commands
+    // (the reference picks its sources up by itself, DESKTOP-PLAN.md §81).
+    library_menu_ = file->addMenu(QString{}); library_menu_->setObjectName("libraryMenu");
+    music_folders_ = library_menu_->addAction(QString{}); music_folders_->setObjectName("musicFolders");
     connect(music_folders_, &QAction::triggered, this, &Window::chooseMusicFolders);        // podsyncHeader.py:45
-    library_maintenance_ = file->addAction(QString{}); library_maintenance_->setObjectName("libraryMaintenance");
+    library_maintenance_ = library_menu_->addAction(QString{}); library_maintenance_->setObjectName("libraryMaintenance");
     connect(library_maintenance_, &QAction::triggered, this, &Window::showLibraryMaintenance);
+    library_menu_->addSeparator();
+    open_ = library_menu_->addAction(QString{}); open_->setObjectName("openDatabase");
+    open_->setShortcut(QKeySequence::Open);
+    connect(open_, &QAction::triggered, this, &Window::chooseFile);
+    open_pc_ = library_menu_->addAction(QString{}); open_pc_->setObjectName("openHostIndex");
+    open_pc_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
+    connect(open_pc_, &QAction::triggered, this, &Window::chooseHostIndex);
+    // iTunes' "Geräte ▸": the two device commands that are library-wide rather than
+    // category-level. They are created further down with the other device operations
+    // (their enabled state is the device state).
+    devices_menu_ = file->addMenu(QString{}); devices_menu_->setObjectName("devicesMenu");
     file->addSeparator();
-    close_ = file->addAction(QString{}); close_->setShortcut(QKeySequence::Close); connect(close_, &QAction::triggered, this, [this] {
-        reader_.cancel(); poll_.stop(); debounce_.stop(); snapshot_.reset(); candidate_.reset(); host_snapshot_.reset(); device_snapshot_.reset(); host_filter_ = {}; device_filter_ = {};
-        tracks_->replace({}, {}); sources_->replace({}); pc_sources_->replace({}); pc_tree_->hide(); tree_->hide();
-        podcast_poll_.stop(); podcast_progress_->hide(); podcasts_->close(); podcast_root_.clear();
-        // A closed catalogue has no show, episode or task left: refreshPodcastViews()
-        // empties the lists and greys the podcast buttons and menu entries instead of
-        // leaving them clickable.
-        refreshPodcastViews();
-        podcast_refresh_running_ = false;
-        podcast_feeds_->replace({}); podcast_episodes_->replace({}); setPodcastStatus(QString{}); podcast_dock_->hide();
-        opening_ = false; committed_ = {}; requested_ = {}; setBusy(false); heading_->clear(); search_->clear(); close_->setEnabled(false); retranslate(); statusBar()->clearMessage();
-        // Closing a database shows no device: the card returns to its empty state
-        // (app.py:1346 self.sidebar.clearDeviceInfo()).
-        sidebar_snapshot_ = nullptr; sidebar_->clearDeviceInfo();
-    });
+    // iTunes keeps "Podcast abonnieren…" in the file menu (Strg+U); the episode-level
+    // commands live in the top-level "Podcast" menu.
+    podcast_subscribe_ = file->addAction(QString{}); podcast_subscribe_->setObjectName("podcastSubscribeAction");
+    podcast_subscribe_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_U));
+    connect(podcast_subscribe_, &QAction::triggered, this, &Window::subscribePodcast);
     file->addSeparator();
-    exit_ = file->addAction(QString{}); exit_->setShortcut(QKeySequence::Quit); connect(exit_, &QAction::triggered, this, &QWidget::close);  // podsyncHeader.py:48
+    exit_ = file->addAction(QString{}); exit_->setObjectName("quit"); exit_->setShortcut(QKeySequence::Quit); connect(exit_, &QAction::triggered, this, &QWidget::close);  // podsyncHeader.py:48
     auto edit = header_menus_->addMenu(QString{}); edit->setObjectName("editMenu"); edit_menu_ = edit;
     copy_ = edit->addAction(QString{}); copy_->setObjectName("copySelection"); copy_->setShortcut(QKeySequence::Copy); connect(copy_, &QAction::triggered, this, &Window::copySelection);
     delete_selection_ = edit->addAction(QString{}); delete_selection_->setObjectName("deleteSelection");
@@ -628,6 +721,47 @@ Window::Window(bool english) : english_(english) {
     edit->addSeparator();
     settings_ = edit->addAction(QString{}); settings_->setObjectName("openSettings");      // :61
     connect(settings_, &QAction::triggered, this, [this] { setPage(kPageSettings); });
+    // ── "Podcast": iTunes has its own menu bar entry for the podcast commands, and the
+    // port follows iTunes here (the reference nests them below "Datei ▸ Podcasts ▸",
+    // podsyncHeader.py:41/184-197). "Podcast abonnieren…" stays in "Datei" like iTunes.
+    auto podcast = header_menus_->addMenu(QString{}); podcast->setObjectName("podcastMenu"); podcast_menu_ = podcast;
+    // podsyncHeader.py:188-189 reads an OPML/iTunes XML; the entry now lives with the
+    // podcast commands instead of the top of the file menu.
+    podcast_import_ = podcast->addAction(QString{}); podcast_import_->setObjectName("podcastImport");
+    connect(podcast_import_, &QAction::triggered, this, &Window::importPodcastSubscriptions);
+    podcast_refresh_ = podcast->addAction(QString{}); podcast_refresh_->setObjectName("podcastRefreshAction");
+    podcast_refresh_->setShortcut(QKeySequence(Qt::Key_F5));   // podsyncHeader.py:178
+    connect(podcast_refresh_, &QAction::triggered, this, &Window::refreshAllPodcasts);
+    podcast->addSeparator();
+    podcast_download_ = podcast->addAction(QString{}); podcast_download_->setObjectName("podcastDownloadAction");
+    connect(podcast_download_, &QAction::triggered, this, &Window::downloadPodcast);
+    // podsyncHeader.py:196-197: the downloads list and its folder follow "Ausgewählte
+    // Folgen laden".
+    podcast_downloads_ = podcast->addAction(QString{}); podcast_downloads_->setObjectName("podcastDownloadsAction");
+    connect(podcast_downloads_, &QAction::triggered, this, &Window::showPodcastDownloads);
+    podcast_folder_ = podcast->addAction(QString{}); podcast_folder_->setObjectName("podcastFolderAction");
+    connect(podcast_folder_, &QAction::triggered, this, &Window::openPodcastDownloadFolder);
+    podcast->addSeparator();
+    podcast_send_ = podcast->addAction(QString{}); podcast_send_->setObjectName("podcastSendAction");
+    connect(podcast_send_, &QAction::triggered, this, &Window::sendPodcastToDevice);
+    podcast_remove_ = podcast->addAction(QString{}); podcast_remove_->setObjectName("podcastRemoveAction");
+    connect(podcast_remove_, &QAction::triggered, this, &Window::removePodcast);
+    // The device path's counterpart: podcastTree.py:216-218 offers "Vom iPod entfernen…"
+    // only in the tree's own context menu, so this action is parented to the window
+    // instead of the Podcast menu — the reference's menu has no such entry.
+    podcast_device_remove_ = new QAction(this);
+    podcast_device_remove_->setObjectName(QStringLiteral("podcastDeviceRemoveAction"));
+    connect(podcast_device_remove_, &QAction::triggered, this,
+            &Window::removeSelectedPodcastEpisodes);
+    // The reference has no storage entry in its podcast menu: its only entry is
+    // "Podcast-Reiheneinstellungen" in the edit menu (podsyncHeader.py:54, :198-200),
+    // which toggles the strip on the browser. The dock's button does the same there.
+    podcast_apply_ = podcast->addAction(QString{}); podcast_apply_->setObjectName("podcastApplyAction");
+    connect(podcast_apply_, &QAction::triggered, this, &Window::applyPodcastSlots);
+    podcast->addSeparator();
+    // "Podcastdarstellung ▸" (podsyncHeader.py:74) sits with the podcast commands; its
+    // entries are added below, where they share the state with the page's buttons.
+    podcast_view_menu_ = podcast->addMenu(QString{}); podcast_view_menu_->setObjectName("podcastViewMenu");
     auto view = header_menus_->addMenu(QString{}); view->setObjectName("viewMenu"); view_menu_ = view;
     overview_ = view->addAction(QString{}); overview_->setObjectName("viewOverview");        // podsyncHeader.py:63
     connect(overview_, &QAction::triggered, this, [this] {
@@ -652,7 +786,8 @@ Window::Window(bool english) : english_(english) {
         connect(device, &QAction::triggered, this, [this, index] { openDeviceCategory(index); });
         view_device_actions_[index] = device;
     }
-    podcast_view_menu_ = view->addMenu(QString{}); podcast_view_menu_->setObjectName("podcastViewMenu"); // :74
+    // "Podcastdarstellung ▸" lives in the "Podcast" menu (created above); its entries are
+    // filled here because they share the presentation state with the page's buttons.
     // One presentation at a time: the reference swaps its episode view
     // (podsyncHeader.py:201-202), so the two entries are exclusive and
     // "Podcastreihen" is the default.
@@ -666,29 +801,21 @@ Window::Window(bool english) : english_(english) {
     podcast_latest_->setCheckable(true);
     podcast_latest_->setEnabled(false);
     podcast_presentation_group_->addAction(podcast_latest_);
+    // "Geladene Podcasts": the flat list of the episodes whose file is available - the
+    // ones already loaded onto this PC or onto the device.
+    podcast_loaded_ = podcast_view_menu_->addAction(QString{}); podcast_loaded_->setObjectName("podcastLoaded");
+    podcast_loaded_->setCheckable(true);
+    podcast_loaded_->setEnabled(false);
+    podcast_presentation_group_->addAction(podcast_loaded_);
     // "Podcastreihen" keeps the feed's own order, "Neueste Podcasts" sorts the
     // episode list by date; the page's tree follows the same switch
     // (podsyncHeader.py:201-202, podcastTree.py:91). Choosing a presentation also
     // leaves the flat "Ungespielt" view, because they are three views of the same
-    // catalogue rather than a filter on top of one of them.
-    const auto leaveUnplayedView = [this] {
-        if (!podcast_unplayed_ || !podcast_unplayed_->isChecked()) return;
-        QSignalBlocker block(podcast_unplayed_);
-        podcast_unplayed_->setChecked(false);
-        if (podcast_episode_filter_) podcast_episode_filter_->unplayedOnly(false);
-        if (podcast_tree_) podcast_tree_->unplayedOnly(false);
-    };
-    connect(podcast_series_, &QAction::triggered, this, [this, leaveUnplayedView] {
-        leaveUnplayedView();
-        if (podcast_episode_filter_) podcast_episode_filter_->sort(-1);
-        setPodcastPresentation(PodcastPresentation::shows);
-    });
-    connect(podcast_latest_, &QAction::triggered, this, [this, leaveUnplayedView] {
-        leaveUnplayedView();
-        // Column 1 carries the ISO date, so a text sort is a date sort.
-        if (podcast_episode_filter_) podcast_episode_filter_->sort(1, Qt::DescendingOrder);
-        setPodcastPresentation(PodcastPresentation::latest);
-    });
+    // catalogue rather than a filter on top of one of them. The page's two buttons and
+    // the menu entries share these entry points.
+    connect(podcast_series_, &QAction::triggered, this, &Window::showPodcastSeries);
+    connect(podcast_latest_, &QAction::triggered, this, &Window::showPodcastLatest);
+    connect(podcast_loaded_, &QAction::triggered, this, &Window::showPodcastLoaded);
     podcast_view_menu_->addSeparator();
     podcast_unplayed_ = podcast_view_menu_->addAction(QString{}); podcast_unplayed_->setObjectName("podcastUnplayed");
     podcast_unplayed_->setCheckable(true); podcast_unplayed_->setEnabled(false);
@@ -732,10 +859,23 @@ Window::Window(bool english) : english_(english) {
         commitSettings();
     });
     view->addSeparator();
-    // "Schnell-Buttons in Zeilen" (podsyncHeader.py:78-82) is not ported: the
-    // port's track list has a context menu, not inline row buttons, so a checkable
-    // entry here would toggle nothing. The entry is gone instead of dead
-    // (DESKTOP-PLAN.md §47).
+    // "Schnell-Buttons in Zeilen" (podsyncHeader.py:78-82): the compact episode card
+    // shows its play/download button only while this is on; the row keeps "mehr"/
+    // "weniger" either way (podcastBrowser.py:676-678). The choice lives in
+    // settings.json (`podsync_quick_actions`).
+    view_quick_actions_ = view->addAction(QString{});
+    view_quick_actions_->setObjectName(QStringLiteral("viewQuickActions"));
+    view_quick_actions_->setCheckable(true);
+    view_quick_actions_->setChecked(settings_store_.quickActions());
+    connect(view_quick_actions_, &QAction::toggled, this, [this](bool on) {
+        settings_store_.setQuickActions(on);
+        commitSettings();
+        if (settings_quick_actions_) {
+            QSignalBlocker block(settings_quick_actions_);
+            settings_quick_actions_->setChecked(on);
+        }
+        applyQuickActionsSetting();
+    });
     // "Erscheinungsbild": the reference offers Light and Dark. The port adds
     // "System" because Qt reports the OS colour scheme to the dark palette.
     auto scheme = view->addMenu(QString{}); scheme->setObjectName("themeMenu"); theme_menu_ = scheme; auto themeGroup = new QActionGroup(this); // :84
@@ -787,18 +927,20 @@ Window::Window(bool english) : english_(english) {
     // dialog the sidebar button opens.
     connect(playlist_transfer_, &QAction::triggered, this, &Window::showPlaylistSyncReview);
     playlist_transfer_->setEnabled(false);
-    sync_plan_ = device->addAction(QString{}); sync_plan_->setObjectName("syncPlan");                    // :103
+    // Datei ▸ Geräte ▸ (iTunes): the sync preview and the device backups are the two
+    // device commands that are about the library as a whole.
+    sync_plan_ = devices_menu_->addAction(QString{}); sync_plan_->setObjectName("syncPlan");                // :103
     sync_plan_->setEnabled(false);
     connect(sync_plan_, &QAction::triggered, this, [this] {
         setPage(kPageSync);
         refreshSyncPlan();
     });
-    device->addSeparator();
-    backups_ = device->addAction(QString{}); backups_->setObjectName("deviceBackups");                   // :105
+    backups_ = devices_menu_->addAction(QString{}); backups_->setObjectName("deviceBackups");               // :105
     // Plain file snapshots of the database files (backup_store.hpp); the
     // reference's content-addressable repository is not ported.
     backups_->setEnabled(false);
     connect(backups_, &QAction::triggered, this, &Window::showDeviceBackups);
+    device->addSeparator();
     device_tools_menu_ = device->addMenu(QString{}); device_tools_menu_->setObjectName("deviceToolsMenu"); // :106
     storage_manage_ = device_tools_menu_->addAction(QString{}); storage_manage_->setObjectName("storageManagement"); // :107
     // Read-only report of the device's database files (databaseStorageBrowser.py).
@@ -827,7 +969,7 @@ Window::Window(bool english) : english_(english) {
     connect(commit_counts_, &QAction::triggered, this, &Window::commitPlayCounts);
     remove_track_ = device_tools_menu_->addAction(QString{}); remove_track_->setObjectName("removeTrack");
     remove_track_->setEnabled(false);
-    connect(remove_track_, &QAction::triggered, this, &Window::removeSelectedTrack);
+    connect(remove_track_, &QAction::triggered, this, &Window::removeSelectedTracks);
     track_edit_ = device_tools_menu_->addAction(QString{}); track_edit_->setObjectName("editTrackInfo");
     track_edit_->setEnabled(false);
     connect(track_edit_, &QAction::triggered, this, &Window::editSelectedTrack);
@@ -848,9 +990,9 @@ Window::Window(bool english) : english_(english) {
         "DeinTunes\nAuthor: Michael Förtsch\nProject code: MIT License\n\nBased on iOpenPod by John Gibbons (MIT).\nQt 6: LGPL v3 / GPL v3.\n\nThis C++ database viewer is read-only. PC data comes from the saved library index.")); });
     // Every menu re-derives its states when it opens (podsyncHeader.py:125-126
     // aboutToShow -> refresh_menu_actions).
-    for (QMenu* menu : {file, new_menu_, podcasts, edit, playlist_menu_, marked_menu_, view,
-                        view_local_menu_, view_device_menu_, podcast_view_menu_, playback, device,
-                        device_tools_menu_, help})
+    for (QMenu* menu : {file, new_menu_, library_menu_, devices_menu_, edit, playlist_menu_,
+                        marked_menu_, podcast, podcast_view_menu_, view, view_local_menu_,
+                        view_device_menu_, playback, device, device_tools_menu_, help})
         connect(menu, &QMenu::aboutToShow, this, &Window::refreshMenuActions);
     // ── shell (window_layout.py:20-84, podsyncHeader.py:18-30) ─────────────
     // Reference order: a 48 px header with brand and menus, then the library
@@ -895,8 +1037,17 @@ Window::Window(bool english) : english_(english) {
     library_layout->setContentsMargins(style::design::SIDEBAR_OUTER_MARGIN, style::design::SIDEBAR_OUTER_MARGIN,
                                        style::design::SIDEBAR_OUTER_MARGIN, style::design::SIDEBAR_OUTER_MARGIN); // podsyncShell.py:17
     library_layout->setSpacing(style::design::CONTROL_GAP);                  // podsyncShell.py:19
+    // The pane has two faces: the seven PC categories and, after a click on "Podcasts",
+    // the list of the subscribed shows with "↩ Bibliotheksübersicht" on top
+    // (localPodcastBrowser.py keeps the show list beside the episode list).
+    library_pane_stack_ = new QStackedWidget(library_pane);
+    library_pane_stack_->setObjectName(QStringLiteral("libraryPaneStack"));
+    auto* categories = new QWidget;
+    auto* categories_layout = new QVBoxLayout(categories);
+    categories_layout->setContentsMargins(0, 0, 0, 0);
+    categories_layout->setSpacing(style::design::CONTROL_GAP);
     auto* local_header = new QLabel; local_header->setObjectName(QStringLiteral("librarySectionLocal"));
-    local_header->setTextFormat(Qt::PlainText); library_layout->addWidget(local_header);
+    local_header->setTextFormat(Qt::PlainText); categories_layout->addWidget(local_header);
     // "On this PC" lists the seven media categories of the local library
     // (podsyncHeader.py:70, sidebar.py:1062); clicking one navigates the open PC index.
     // The device categories live in the right sidebar only
@@ -906,21 +1057,98 @@ Window::Window(bool english) : english_(english) {
         row->setObjectName(QStringLiteral("libraryLocal%1").arg(index));
         row->setFlat(true); row->setCursor(Qt::PointingHandCursor); row->setEnabled(false);
         connect(row, &QPushButton::clicked, this, [this, index] { openLibraryCategory(index); });
-        library_layout->addWidget(row);
+        categories_layout->addWidget(row);
     }
-    library_layout->addStretch(1);
+    categories_layout->addStretch(1);
+    library_pane_stack_->addWidget(categories);                               // 0: categories
+    auto* shows = new QWidget;
+    auto* shows_layout = new QVBoxLayout(shows);
+    shows_layout->setContentsMargins(0, 0, 0, 0);
+    shows_layout->setSpacing(style::design::CONTROL_GAP);
+    library_podcast_back_ = new QPushButton(shows);
+    library_podcast_back_->setObjectName(QStringLiteral("libraryPodcastBack"));
+    library_podcast_back_->setFlat(true);
+    library_podcast_back_->setCursor(Qt::PointingHandCursor);
+    connect(library_podcast_back_, &QPushButton::clicked, this, [this] {
+        showLibraryCategoriesPane();
+        openLibraryCategory(kMusicCategoryRow);
+    });
+    shows_layout->addWidget(library_podcast_back_);
+    auto* shows_header = new QLabel(shows);
+    shows_header->setObjectName(QStringLiteral("libraryPodcastSection"));
+    shows_header->setTextFormat(Qt::PlainText);
+    shows_layout->addWidget(shows_header);
+    library_podcast_shows_ = new QListWidget(shows);
+    library_podcast_shows_->setObjectName(QStringLiteral("libraryPodcastShows"));
+    library_podcast_shows_->setIconSize(QSize(style::design::PODCAST_FEED_ICON, style::design::PODCAST_FEED_ICON));
+    library_podcast_shows_->setItemDelegate(new LibraryPodcastDelegate(library_podcast_shows_));
+    library_podcast_shows_->setSelectionMode(QAbstractItemView::SingleSelection);
+    // Every row is the same 48 px high (LibraryPodcastDelegate::sizeHint), so the list
+    // can lay them out once instead of asking the delegate per item.
+    library_podcast_shows_->setUniformItemSizes(true);
+    // The rows fit the 248 px pane: they follow the viewport width and never scroll
+    // sideways, because the delegate elides title, author and the episode count.
+    library_podcast_shows_->setResizeMode(QListView::Adjust);
+    library_podcast_shows_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    library_podcast_shows_->setTextElideMode(Qt::ElideRight);
+    // The row under the cursor is drawn as well, so the list reacts before a click
+    // (the delegate paints State_MouseOver as a light accent tint).
+    library_podcast_shows_->setMouseTracking(true);
+    library_podcast_shows_->setWordWrap(false);
+    connect(library_podcast_shows_, &QListWidget::currentRowChanged, this,
+            [this](int row) { selectPodcastShow(row); });
+    shows_layout->addWidget(library_podcast_shows_, 1);
+    // The feed poll of the PC catalogue goes below this list; placeFeedPoll() decides
+    // where it sits (the device page carries it under its own list).
+    podcast_pane_layout_ = shows_layout;
+    library_pane_stack_->addWidget(shows);                                    // 1: subscriptions
+    library_layout->addWidget(library_pane_stack_, 1);
     layout->addWidget(library_pane);
     // ── content pane (window_layout.py:56-62): location bar + page stack ────
     auto* content_pane = new QWidget; content_pane->setObjectName(QStringLiteral("contentPane"));
     auto* content_layout = new QVBoxLayout(content_pane);
     content_layout->setContentsMargins(0, 0, 0, 0); content_layout->setSpacing(0);
-    auto* location = new QLabel; location->setObjectName(QStringLiteral("locationBar"));
-    location->setTextFormat(Qt::PlainText);
-    // libraryChrome.py:16 margins and :27 row height of the reference bar.
-    location->setContentsMargins(style::design::PAGE_MARGIN, style::design::LOCATION_BAR_MARGIN_V,
-                                 style::design::PAGE_MARGIN, style::design::LOCATION_BAR_MARGIN_V);
-    location->setMinimumHeight(style::design::LOCATION_BAR_HEIGHT);
-    content_layout->addWidget(location);
+    // The thin breadcrumb bar above the pages ("Auf diesem PC › Podcasts") is gone: it
+    // only repeated what the sidebar selection and the page title already name.
+    // A running transfer gets a visible strip above the pages (transferStatus.py:10-45:
+    // heading, message, bar, "Abbrechen"). The 12 px bar in the status bar was easy to
+    // overlook - this one sits where the user starts the transfer and keeps its size
+    // until the run is over.
+    transfer_panel_ = new QFrame;
+    transfer_panel_->setObjectName(QStringLiteral("transferPanel"));
+    {
+        auto* panel = new QVBoxLayout(transfer_panel_);
+        panel->setContentsMargins(style::design::PAGE_MARGIN, 6, style::design::PAGE_MARGIN, 6);
+        panel->setSpacing(4);
+        auto* head = new QHBoxLayout;
+        head->setContentsMargins(0, 0, 0, 0);
+        head->setSpacing(8);
+        transfer_heading_ = new QLabel;
+        transfer_heading_->setObjectName(QStringLiteral("transferHeading"));
+        transfer_heading_->setTextFormat(Qt::PlainText);
+        head->addWidget(transfer_heading_);
+        head->addStretch(1);
+        transfer_cancel_ = new QPushButton;
+        transfer_cancel_->setObjectName(QStringLiteral("transferCancel"));
+        connect(transfer_cancel_, &QPushButton::clicked, this, [this] {
+            if (transfer_ && transfer_->progress().active()) transfer_->cancel();
+        });
+        head->addWidget(transfer_cancel_);
+        panel->addLayout(head);
+        transfer_detail_ = new QLabel;
+        transfer_detail_->setObjectName(QStringLiteral("transferDetail"));
+        transfer_detail_->setTextFormat(Qt::PlainText);
+        transfer_detail_->setWordWrap(true);
+        panel->addWidget(transfer_detail_);
+        transfer_bar_ = new QProgressBar;
+        transfer_bar_->setObjectName(QStringLiteral("transferBar"));
+        transfer_bar_->setTextVisible(true);
+        transfer_bar_->setFormat(QStringLiteral("%p%"));
+        transfer_bar_->setMinimumHeight(18);
+        panel->addWidget(transfer_bar_);
+    }
+    transfer_panel_->hide();
+    content_layout->addWidget(transfer_panel_);
     // Reference: self.sidebar (window_layout.py:43/84) sits right of the content
     // inside the scrollable device pane.
     sidebar_ = new Sidebar(english_);
@@ -957,18 +1185,34 @@ Window::Window(bool english) : english_(english) {
     search_ = new QLineEdit; search_->setObjectName("librarySearch"); search_->setClearButtonEnabled(true); search_->setMinimumWidth(220); top->addWidget(search_); device_layout->addWidget(toolbar);
     table_ = new QTableView; table_->setObjectName("trackTable"); tracks_ = new TrackModel(this); table_->setModel(tracks_);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows); table_->setSelectionMode(QAbstractItemView::ExtendedSelection); table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table_->setAlternatingRowColors(true); table_->setShowGrid(false); table_->setWordWrap(false); table_->verticalHeader()->hide(); table_->verticalHeader()->setDefaultSectionSize(28);
+    table_->setAlternatingRowColors(true); table_->setShowGrid(false); table_->setWordWrap(false); table_->verticalHeader()->hide(); table_->verticalHeader()->setDefaultSectionSize(style::design::TEXT_ROW_HEIGHT);
     // The thumbnail size of the artwork column (MBListView.py:634-636: 32 px in a 44 px
     // column; the reference has no cover pane beside the list).
-    table_->setIconSize(QSize(32, 32));
+    table_->setIconSize(QSize(style::design::ART_THUMB_SIZE, style::design::ART_THUMB_SIZE));
     // Qt clamps every section to the header's minimum; the artwork column is 44 px
     // (MBListView.py:647-649), so the floor is 44 instead of the template's 48.
     table_->horizontalHeader()->setMinimumSectionSize(44); table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive); table_->horizontalHeader()->setStretchLastSection(false);
     // The column widths come from the settings file per content type (applyColumnLayout).
     table_->setContextMenuPolicy(Qt::CustomContextMenu); connect(table_, &QWidget::customContextMenuRequested, this, [this](const QPoint& point) {
-        if (table_->selectionModel()->selectedRows().isEmpty()) return;
-        QMenu menu(this); menu.addAction(copy_); menu.exec(table_->viewport()->mapToGlobal(point));
+        const auto index = table_->indexAt(point);
+        if (!index.isValid()) return;
+        // The row under the cursor becomes the selection, unless it is part of it
+        // already (trackContextMenu.py selects the row and keeps a multi-selection).
+        if (!table_->selectionModel()->isSelected(index)) {
+            table_->selectionModel()->select(index, QItemSelectionModel::ClearAndSelect |
+                                                        QItemSelectionModel::Rows);
+            table_->setCurrentIndex(index);
+        }
+        QMenu menu(this); menu.addAction(copy_);
+        // The device's own content can leave the device from here: the reference ends
+        // its track menu with "Remove N Track(s) from iPod" (trackContextMenu.py:261-272).
+        if (snapshot_ && snapshot_->database && !snapshot_->host_index) {
+            menu.addSeparator();
+            menu.addAction(remove_track_);
+        }
+        menu.exec(table_->viewport()->mapToGlobal(point));
     });
+
     // The category trees are the port's navigation state, not a column of the device
     // view: the reference's browser shows the track list and its artwork, while the
     // categories come from the sidebar and the View menu. They are created with the
@@ -1005,6 +1249,11 @@ Window::Window(bool english) : english_(english) {
     library_table->setEditTriggers(QAbstractItemView::NoEditTriggers); library_table->setAlternatingRowColors(true);
     library_table->setShowGrid(false); library_table->setWordWrap(false); library_table->verticalHeader()->hide();
     library_table->verticalHeader()->setDefaultSectionSize(24);
+    // One model serves both lists, so the PC list carries the same artwork column - and
+    // the same thumbnail size; the default would be the icon's own pixmap, taller than
+    // the row (window.cpp §99 for the device list).
+    library_table->setIconSize(
+        QSize(style::design::ART_THUMB_SIZE, style::design::ART_THUMB_SIZE));
     // The artwork column is 44 px (MBListView.py:647-649); Qt clamps every section to the
     // header's minimum, so the floor is 44 instead of the template's 48.
     library_table->horizontalHeader()->setMinimumSectionSize(44);
@@ -1118,7 +1367,15 @@ Window::Window(bool english) : english_(english) {
     library_split->addWidget(library_table);
     library_split->setStretchFactor(0, 0); library_split->setStretchFactor(1, 1);
     library_split->setSizes({200, 760});
+    library_split->setObjectName(QStringLiteral("librarySplit"));
+    library_list_ = library_split;
     page_layout->addWidget(library_split, 1);
+    // A category without titles must not read as a broken list: the empty state names
+    // the missing content and offers the action that fills it. It replaces the list
+    // while it is shown, so a dead category never stays a blank box.
+    library_empty_ = createLibraryEmptyState(library_page);
+    page_layout->addWidget(library_empty_, 1);
+    library_empty_->hide();
     // Status line under the list (localMusicBrowser.py:164, :341, :361): the count of
     // the visible titles, with the picked album or artist in front of it.
     auto* library_status = new QLabel; library_status->setObjectName(QStringLiteral("libraryStatus"));
@@ -1163,9 +1420,13 @@ Window::Window(bool english) : english_(english) {
     podcast_hint->setTextFormat(Qt::PlainText); podcast_hint->setWordWrap(true); podcast_layout->addWidget(podcast_hint);
     // Manual feed poll (podcastBrowser toolbar): the automatic timer must not be
     // the only way to query an RSS feed. Same slot as the dock button, so both
-    // entries behave identically.
-    auto* podcast_page_refresh = new QPushButton; podcast_page_refresh->setObjectName(QStringLiteral("podcastPageRefresh"));
-    connect(podcast_page_refresh, &QPushButton::clicked, this, &Window::refreshAllPodcasts);
+    // entries behave identically. It sits directly under the subscription list of the
+    // left pane, where the feeds it refreshes are (the toolbar row above the page was
+    // far away from them).
+    podcast_pane_refresh_ = new QPushButton; podcast_pane_refresh_->setObjectName(QStringLiteral("podcastPageRefresh"));
+    connect(podcast_pane_refresh_, &QPushButton::clicked, this, &Window::refreshAllPodcasts);
+    // placeFeedPoll() puts it under the list of the catalogue that is open (the pane's
+    // subscription list on the PC side, the show list of the device page otherwise).
     // "Abo hinzufügen…" belongs on the page: without a device the dock is hidden,
     // and the reference keeps exactly one action button in its podcast toolbar
     // (localPodcastBrowser.py:85-89). Every other action lives in the Podcasts menu,
@@ -1178,11 +1439,52 @@ Window::Window(bool english) : english_(english) {
     // that, which cut the label (its hint is wider with the sheet's padding). The
     // stretch keeps the reference's left-aligned buttons at their natural width.
     auto* podcast_toolbar = new QWidget;
-    auto* podcast_toolbar_layout = new QHBoxLayout(podcast_toolbar);
-    podcast_toolbar_layout->setContentsMargins(0, 0, 0, 0); podcast_toolbar_layout->setSpacing(8);
-    podcast_toolbar_layout->addWidget(podcast_page_refresh);
-    podcast_toolbar_layout->addStretch(1);
-    podcast_toolbar_layout->addWidget(podcast_page_subscribe);
+    auto* podcast_toolbar_layout = new QVBoxLayout(podcast_toolbar);
+    podcast_toolbar_layout->setContentsMargins(0, 0, 0, 0); podcast_toolbar_layout->setSpacing(6);
+    // Row 1: the one action button of the reference's toolbar
+    // (localPodcastBrowser.py:85-89). The feed poll lives in the left pane under the
+    // subscription list it refreshes.
+    auto* podcast_tools = new QHBoxLayout;
+    podcast_tools->setContentsMargins(0, 0, 0, 0); podcast_tools->setSpacing(8);
+    podcast_tools->addStretch(1);
+    podcast_tools->addWidget(podcast_page_subscribe);
+    podcast_toolbar_layout->addLayout(podcast_tools);
+    // Row 2: "Podcastreihen" / "Neueste Podcasts" / "Geladene Podcasts" of the browser
+    // toolbar, plus the range box of the latest list. A flow layout wraps the buttons
+    // onto a second line on a narrow page instead of squeezing a label below its hint
+    // (the reference uses the same layout for its feed settings strip).
+    auto* podcast_modes = new FlowLayout(nullptr, 8);
+    podcast_mode_shows_ = new QPushButton;
+    podcast_mode_shows_->setObjectName(QStringLiteral("podcastModeShows"));
+    podcast_mode_shows_->setCheckable(true);
+    podcast_mode_shows_->setChecked(true);
+    connect(podcast_mode_shows_, &QPushButton::clicked, this, &Window::showPodcastSeries);
+    podcast_modes->addWidget(podcast_mode_shows_);
+    podcast_mode_latest_ = new QPushButton;
+    podcast_mode_latest_->setObjectName(QStringLiteral("podcastModeLatest"));
+    podcast_mode_latest_->setCheckable(true);
+    connect(podcast_mode_latest_, &QPushButton::clicked, this, &Window::showPodcastLatest);
+    podcast_modes->addWidget(podcast_mode_latest_);
+    // "Geladene Podcasts": what is already here - downloaded on this PC or on the device.
+    podcast_mode_loaded_ = new QPushButton;
+    podcast_mode_loaded_->setObjectName(QStringLiteral("podcastModeLoaded"));
+    podcast_mode_loaded_->setCheckable(true);
+    connect(podcast_mode_loaded_, &QPushButton::clicked, this, &Window::showPodcastLoaded);
+    podcast_modes->addWidget(podcast_mode_loaded_);
+    podcast_latest_range_ = new QComboBox;
+    podcast_latest_range_->setObjectName(QStringLiteral("podcastLatestRange"));
+    // The values are days; 0 = every episode, -1 = ask for a number.
+    podcast_latest_range_->addItem(QString{}, 7);
+    podcast_latest_range_->addItem(QString{}, 14);
+    podcast_latest_range_->addItem(QString{}, 90);
+    podcast_latest_range_->addItem(QString{}, 365);
+    podcast_latest_range_->addItem(QString{}, 0);
+    podcast_latest_range_->addItem(QString{}, -1);
+    podcast_latest_range_->hide();
+    connect(podcast_latest_range_, &QComboBox::currentIndexChanged, this,
+            [this](int) { applyPodcastLatestRange(); });
+    podcast_modes->addWidget(podcast_latest_range_);
+    podcast_toolbar_layout->addLayout(podcast_modes);
     podcast_layout->addWidget(podcast_toolbar);
     // -- "Podcast-Reiheneinstellungen": the settings strip of the selected show
     // podcastBrowser.py:1984-2021 keeps it in the feed header, hidden by default, and
@@ -1219,10 +1521,36 @@ Window::Window(bool english) : english_(english) {
     podcast_tree_view_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     podcast_tree_view_->setAlternatingRowColors(true);
     podcast_tree_view_->setWordWrap(false);
+    // podcastTree.py:81: the tree's artwork is 32 px. Left at its default the style drew
+    // the icon's own 64 px, and the 40 px show row cut it at its top and bottom edge.
+    podcast_tree_view_->setIconSize(QSize(style::design::PODCAST_TREE_ICON, style::design::PODCAST_TREE_ICON));
     // The episode row is two lines: title and a muted description
     // (podcastShowDelegate.py:52-59); each row brings its own height, so uniform row
     // heights are off (podcastTree.py:179).
-    podcast_tree_view_->setItemDelegate(new PodcastRowDelegate(podcast_tree_view_));
+    auto* podcast_delegate = new PodcastRowDelegate(podcast_tree_view_);
+    podcast_tree_view_->setItemDelegate(podcast_delegate);
+    // The card owns two small controls: the play/download glyph and the
+    // "mehr"/"weniger" link. Both report to the window, which runs the existing
+    // play/download path or relays the row's new height.
+    podcast_delegate->play_requested = [this](const QModelIndex& index) {
+        if (!podcast_tree_ || !podcast_feeds_) return;
+        const auto place = podcast_tree_->location(index);
+        if (place.feed < 0 || place.episode < 0) return;
+        const auto* feed = podcast_feeds_->feed(place.feed);
+        if (!feed || place.episode >= static_cast<int>(feed->episodes.size())) return;
+        const auto& episode = feed->episodes[static_cast<std::size_t>(place.episode)];
+        const PodcastRow row{place.feed, place.episode};
+        if (episode.downloaded_path.empty() ||
+            episode.status == std::string(podcast_status_not_downloaded))
+            downloadPodcastRows(std::vector<PodcastRow>{row});
+        else
+            playPodcastEpisode(row);
+    };
+    podcast_delegate->toggle_notes = [this](const QModelIndex& index) {
+        if (!podcast_tree_ || !podcast_tree_view_) return;
+        podcast_tree_->toggleCardExpanded(index);
+        podcast_tree_view_->doItemsLayout();
+    };
     podcast_tree_view_->setUniformRowHeights(false);
     // podcastTree.py:206-219: the PC catalogue's rows offer the episode commands, the
     // device rows the removal. The menu acts on the row under the cursor - an episode row
@@ -1249,6 +1577,16 @@ Window::Window(bool english) : english_(english) {
                     // download (that entry belongs to the shared actions above).
                     if (place.episode < 0) menu.addAction(podcast_remove_);
                 } else if (podcasts_ && podcasts_->opened()) {
+                    // The device's own rows: "Vom iPod entfernen…" (podcastTree.py:216-218)
+                    // removes an episode, or every episode of a chosen show, from the iPod.
+                    if (podcast_device_remove_) {
+                        podcast_device_remove_->setText(
+                            place.episode >= 0
+                                ? text("Vom iPod entfernen…", "Remove from iPod…")
+                                : text("Sendung vom iPod entfernen…", "Remove show from iPod…"));
+                        menu.addAction(podcast_device_remove_);
+                        menu.addSeparator();
+                    }
                     menu.addAction(podcast_remove_);
                 }
                 menu.exec(podcast_tree_view_->viewport()->mapToGlobal(point));
@@ -1259,6 +1597,41 @@ Window::Window(bool english) : english_(english) {
     podcast_tree_view_->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     podcast_tree_view_->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     podcast_layout->addWidget(podcast_tree_view_, 1);
+    // "mehr"/"alle Folgen" under the list: the reference's show list starts with the
+    // newest 50 episodes and offers both steps (localPodcastBrowser.py). A layout, not a
+    // container widget: with both entries hidden it would be a zero-sized widget.
+    auto* episode_actions = new QHBoxLayout;
+    episode_actions->setContentsMargins(0, 0, 0, 0);
+    episode_actions->setSpacing(8);
+    podcast_more_ = new QPushButton;
+    podcast_more_->setObjectName(QStringLiteral("podcastMoreEpisodes"));
+    connect(podcast_more_, &QPushButton::clicked, this, [this] {
+        if (!podcast_tree_) return;
+        // expand() on an already open show does nothing, so the next page is asked for
+        // directly (the model inserts it below the materialised rows).
+        const auto index = podcast_tree_->index(0, 0);
+        if (index.isValid()) podcast_tree_->fetchMore(index);
+        updatePodcastEpisodeButtons();
+    });
+    episode_actions->addWidget(podcast_more_);
+    podcast_all_ = new QPushButton;
+    podcast_all_->setObjectName(QStringLiteral("podcastAllEpisodes"));
+    connect(podcast_all_, &QPushButton::clicked, this, [this] {
+        if (!podcast_tree_ || podcast_show_row_ < 0) return;
+        podcast_tree_->fetchAll(podcast_show_row_);
+        updatePodcastEpisodeButtons();
+    });
+    episode_actions->addWidget(podcast_all_);
+    episode_actions->addStretch(1);
+    podcast_layout->addLayout(episode_actions);
+    podcast_episode_actions_ = episode_actions;
+    podcast_more_->hide();
+    podcast_all_->hide();
+    // No stored subscription: the page offers to add one instead of showing an empty
+    // tree, including the file import (OPML or the XML export of an iTunes library).
+    podcast_empty_ = createPodcastEmptyState(podcast_page);
+    podcast_layout->addWidget(podcast_empty_, 1);
+    podcast_empty_->hide();
     // Status line of the podcast browser (podcastBrowser._set_status): the dock
     // carries the same text, but it is hidden unless the user opens it, so the page
     // needs its own copy - otherwise a refresh would run silently.
@@ -1280,7 +1653,13 @@ Window::Window(bool english) : english_(english) {
         if (podcast_tree_->rowCount(index) > 0)
             podcast_tree_view_->setFirstColumnSpanned(0, index, true);
     });
-    podcast_layout->addStretch(1);
+    // No trailing stretch: the tree carries the page's stretch, so it takes the whole
+    // remaining height. A second stretch handed half of it to empty space and the list
+    // ended in the middle of the page (measured 702x239 in a 726x622 page). Without a
+    // catalogue the empty state carries that stretch instead.
+    // A switch of the source needs an initial placement; updatePodcastMode() keeps it in
+    // step afterwards.
+    placeFeedPoll();
     central_->addWidget(podcast_page); // kPagePodcasts
 
     // ── page 3: the read-only sync preview ─────────────────────────────────
@@ -1488,6 +1867,29 @@ Window::Window(bool english) : english_(english) {
     settings_theme_ = new QComboBox; settings_theme_->setObjectName(QStringLiteral("settingsTheme"));
     for (int index = 0; index < 3; ++index) settings_theme_->addItem(QString{});
     settings_form->addRow(form_label("settingsThemeLabel"), settings_theme_);
+    // Ported options of the reference's settings page: the artwork column, the compact
+    // row's quick button (both of the View menu), the backup root and the snapshots
+    // kept per device (settingsPage.py:1254-1260, :1408-1422).
+    settings_show_art_ = new QCheckBox; settings_show_art_->setObjectName(QStringLiteral("settingsShowArt"));
+    settings_form->addRow(settings_show_art_);
+    settings_quick_actions_ = new QCheckBox;
+    settings_quick_actions_->setObjectName(QStringLiteral("settingsQuickActions"));
+    settings_form->addRow(settings_quick_actions_);
+    settings_backup_dir_ = new QLineEdit;
+    settings_backup_dir_->setObjectName(QStringLiteral("settingsBackupDir"));
+    settings_backup_dir_->setClearButtonEnabled(true);
+    auto* backup_row = new QWidget; auto* backup_layout = new QHBoxLayout(backup_row);
+    backup_layout->setContentsMargins(0, 0, 0, 0); backup_layout->setSpacing(8);
+    backup_layout->addWidget(settings_backup_dir_, 1);
+    auto* backup_browse = new QPushButton;
+    backup_browse->setObjectName(QStringLiteral("settingsBackupBrowse"));
+    backup_layout->addWidget(backup_browse);
+    settings_form->addRow(form_label("settingsBackupLabel"), backup_row);
+    settings_max_backups_ = new QSpinBox;
+    settings_max_backups_->setObjectName(QStringLiteral("settingsMaxBackups"));
+    settings_max_backups_->setRange(1, 10);
+    settings_max_backups_->setValue(5);
+    settings_form->addRow(form_label("settingsMaxBackupsLabel"), settings_max_backups_);
     settings_log_ = new QLineEdit; settings_log_->setObjectName(QStringLiteral("settingsLogDir"));
     settings_log_->setClearButtonEnabled(true);
     auto* log_row = new QWidget; auto* log_layout = new QHBoxLayout(log_row);
@@ -1519,6 +1921,14 @@ Window::Window(bool english) : english_(english) {
         settings_theme_->setCurrentIndex(mode == QLatin1String("light") ? 1 : mode == QLatin1String("dark") ? 2 : 0);
     }
     settings_log_->setText(settings_store_.logDirectory());
+    settings_backup_dir_->setText(settings_store_.backupDirectory());
+    {
+        QSignalBlocker art(settings_show_art_), quick(settings_quick_actions_),
+            backups(settings_max_backups_);
+        settings_show_art_->setChecked(settings_store_.showArtworkInTracklist());
+        settings_quick_actions_->setChecked(settings_store_.quickActions());
+        settings_max_backups_->setValue(settings_store_.maxBackups());
+    }
     // Every change is stored immediately, like the reference's settings service.
     connect(settings_language_, &QComboBox::currentIndexChanged, this, [this](int index) {
         settings_store_.setLanguage(index == 1 ? QStringLiteral("en") : QStringLiteral("de"));
@@ -1545,6 +1955,36 @@ Window::Window(bool english) : english_(english) {
         if (folder.isEmpty()) return;
         settings_log_->setText(folder);
         settings_store_.setLogDirectory(folder);
+        commitSettings();
+    });
+    connect(settings_show_art_, &QCheckBox::toggled, this, [this](bool on) {
+        settings_store_.setShowArtworkInTracklist(on);
+        commitSettings();
+        applyShowArtworkSetting();
+    });
+    connect(settings_quick_actions_, &QCheckBox::toggled, this, [this](bool on) {
+        settings_store_.setQuickActions(on);
+        commitSettings();
+        if (view_quick_actions_) {
+            QSignalBlocker block(view_quick_actions_);
+            view_quick_actions_->setChecked(on);
+        }
+        applyQuickActionsSetting();
+    });
+    connect(settings_backup_dir_, &QLineEdit::editingFinished, this, [this] {
+        settings_store_.setBackupDirectory(settings_backup_dir_->text().trimmed());
+        commitSettings();
+    });
+    connect(backup_browse, &QPushButton::clicked, this, [this] {
+        const auto folder = QFileDialog::getExistingDirectory(
+            this, text("Backup-Ordner", "Backup folder"), settings_backup_dir_->text());
+        if (folder.isEmpty()) return;
+        settings_backup_dir_->setText(folder);
+        settings_store_.setBackupDirectory(folder);
+        commitSettings();
+    });
+    connect(settings_max_backups_, &QSpinBox::valueChanged, this, [this](int value) {
+        settings_store_.setMaxBackups(value);
         commitSettings();
     });
     setCentralWidget(body);
@@ -1647,9 +2087,9 @@ Window::Window(bool english) : english_(english) {
     podcast_status_->setTextFormat(Qt::PlainText); pane_layout->addWidget(podcast_status_);
     podcast_dock_->setWidget(pane); addDockWidget(Qt::BottomDockWidgetArea, podcast_dock_);
     podcast_dock_->resize(podcast_dock_->width(), 260); podcast_dock_->hide();
-    connect(podcast_dock_, &QDockWidget::visibilityChanged, this, [this](bool visible) {
-        if (podcast_show_ && podcast_show_->isChecked() != visible) podcast_show_->setChecked(visible);
-    });
+    // The dock is the port's data host for the feed/episode models and their commands;
+    // the reference shows podcasts as a page (musicBrowser.stack index 2) and the port
+    // has that page. Nothing raises this pane, so it never appears below the list.
     connect(podcast_feed_table_->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
             [this](const QModelIndex& current) {
                 if (current.isValid()) podcast_selected_row_ = current.row();
@@ -1696,6 +2136,7 @@ Window::Window(bool english) : english_(english) {
     transfer_poll_.setInterval(120); connect(&transfer_poll_, &QTimer::timeout, this, &Window::pollTransfer);
     import_poll_.setInterval(120); connect(&import_poll_, &QTimer::timeout, this, &Window::pollImport);
     integrity_poll_.setInterval(120); connect(&integrity_poll_, &QTimer::timeout, this, &Window::pollIntegrity);
+    artwork_poll_.setInterval(60); connect(&artwork_poll_, &QTimer::timeout, this, &Window::pollArtworkPrefetch);
     debounce_.setSingleShot(true); debounce_.setInterval(180); connect(&debounce_, &QTimer::timeout, this, [this] {
         if (!snapshot_ || opening_) return;
         auto filter = requested_; filter.search = search_->text().toUtf8().toStdString(); submit(std::move(filter));
@@ -1725,7 +2166,7 @@ Window::Window(bool english) : english_(english) {
     });
     connect(pc_tree_->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex& current) { activateSource(true, current); });
     poll_.setInterval(20); connect(&poll_, &QTimer::timeout, this, &Window::poll);
-    close_->setEnabled(false); search_->setEnabled(false);
+    search_->setEnabled(false);
     // Nothing is open yet: the podcast actions start disabled instead of
     // offering a subscription that has nowhere to be stored.
     refreshPodcastViews();
@@ -1744,9 +2185,13 @@ Window::Window(bool english) : english_(english) {
     // The stored column layout of the template applies to the empty list as well, so the
     // first opened library does not jump from default widths to the stored ones.
     tracks_->artwork_for = [this](const LibraryTrack& track) { return artworkIcon(track); };
-    tracks_->setArtwork(settings_store_.showArtworkInTracklist());
     tracks_->content(TrackModel::Content::music);
-    applyColumnLayout();
+    // Column set, widths and the taller row of the artwork column all follow the stored
+    // settings, so the empty list already looks like the loaded one. The content is set
+    // first: it rebuilds the columns, which the layout then measures once.
+    applyShowArtworkSetting();
+    // "Schnell-Buttons in Zeilen" (settings.json) is a property of the card delegate.
+    applyQuickActionsSetting();
     // The stored counter mode of the podcast rows (settings.json).
     applyPodcastBadge(settings_store_.podcastBadge());
     // infrastructure/local_index.py:69-74 restores the last snapshot of the
@@ -1756,8 +2201,27 @@ Window::Window(bool english) : english_(english) {
     if (!settings_store_.mediaFolders().isEmpty()) {
         const auto index = localLibraryDirectory() / "media-index.sqlite3";
         std::error_code error;
-        if (std::filesystem::is_regular_file(index, error) && !error)
-            openHostIndex(QString::fromStdString(index.generic_string()));
+        if (std::filesystem::is_regular_file(index, error) && !error) {
+            // Open the collection the last start used. Otherwise an index with two
+            // scans asks "choose collection" on every start, and cancelling leaves the
+            // remembered music folder invisible. A stored key that no longer exists is
+            // dropped and the read is repeated without one (poll()).
+            auto configuration = settings_store_.hostCollection().toStdString();
+            if (configuration.empty()) {
+                const auto entries = settings_store_.mediaFolders();
+                const auto entry = entries.isEmpty() ? QJsonObject{} : entries.first().toObject();
+                const auto directory = entry.value(QStringLiteral("directory")).toString();
+                std::vector<std::string> types;
+                for (const auto& type : entry.value(QStringLiteral("media_types")).toArray())
+                    types.push_back(type.toString().toStdString());
+                if (types.empty()) types = {"music", "video", "photo", "playlists"};
+                if (!directory.isEmpty())
+                    configuration = configuration_key(
+                        fs_path(directory),
+                        entry.value(QStringLiteral("recurse")).toBool(true), types);
+            }
+            openHostIndex(QString::fromStdString(index.generic_string()), std::move(configuration));
+        }
     }
 }
 QString Window::text(const char* german, const char* english) const { return QString::fromUtf8(english_ ? english : german); }
@@ -1777,7 +2241,7 @@ void Window::retranslate() {
     // German sources of assets/translations.json with their English entries) ──
     file_menu_->setTitle(text("&Datei", "&File"));
     edit_menu_->setTitle(text("&Bearbeiten", "&Edit"));
-    view_menu_->setTitle(text("&Ansicht", "&View"));
+    view_menu_->setTitle(text("&Anzeige", "&View"));
     playback_menu_->setTitle(text("&Steuerung", "&Playback"));
     device_menu_->setTitle(text("&iPod", "&iPod"));
     help_menu_->setTitle(text("&Hilfe", "&Help"));
@@ -1813,6 +2277,7 @@ void Window::retranslate() {
     podcast_view_menu_->setTitle(text("Podcastdarstellung", "Podcast view"));
     podcast_series_->setText(text("Podcastreihen", "Podcast shows"));
     podcast_latest_->setText(text("Neueste Podcasts", "Latest podcasts"));
+    podcast_loaded_->setText(text("Geladene Podcasts", "Downloaded podcasts"));
     podcast_unplayed_->setText(text("Nur ungespielte Folgen", "Only unplayed episodes"));
     if (podcast_badge_menu_) podcast_badge_menu_->setTitle(text("Zähler bei Podcastreihen", "Podcast show badges"));
     if (podcast_badge_unplayed_) podcast_badge_unplayed_->setText(text("Ungehört", "Unplayed"));
@@ -1823,13 +2288,16 @@ void Window::retranslate() {
     for (int i = 0; i < 3; ++i) findChild<QAction*>(QStringLiteral("theme%1").arg(i))->setText(QString::fromUtf8(english_ ? en[i] : de[i]));
     language_menu_->setTitle(text("Sprache / Language", "Sprache / Language"));
     findChild<QAction*>(QStringLiteral("language%1").arg(english_ ? 1 : 0))->setChecked(true);
-    podcast_menu_->setTitle(text("Podcasts", "Podcasts"));
-    podcast_show_->setText(text("Podcast-Abos anzeigen", "Show podcast subscriptions"));
+    podcast_menu_->setTitle(text("&Podcast", "&Podcast"));
+    devices_menu_->setTitle(text("Geräte", "Devices"));
     podcast_subscribe_->setText(text("Podcast abonnieren…", "Subscribe to podcast…"));
     podcast_refresh_->setText(text("Alle Feeds aktualisieren", "Refresh All Feeds"));
     podcast_download_->setText(text("Ausgewählte Folgen laden", "Download selected episodes"));
     podcast_send_->setText(text("Folge auf den iPod übertragen…", "Send episode to the iPod…"));
     podcast_remove_->setText(text("Ausgewählte Abonnements beenden…", "Unsubscribe selected podcasts…"));
+    if (podcast_device_remove_)
+        podcast_device_remove_->setText(text("Vom iPod entfernen…", "Remove from iPod…"));
+
     podcast_apply_->setText(text("Ablage anwenden…", "Apply storage rules…"));
     podcast_subscribe_button_->setText(text("Abo hinzufügen…", "Add…"));
     podcast_refresh_button_->setText(text("Aktualisieren", "Refresh"));
@@ -1842,8 +2310,12 @@ void Window::retranslate() {
     podcast_apply_button_->setText(text("Ablage anwenden…", "Apply…"));
     if (auto* button = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
         button->setText(text("Podcast abonnieren…", "Subscribe to a podcast…"));
-    if (auto* button = findChild<QPushButton*>(QStringLiteral("podcastPageRefresh")))
-        button->setText(text("Feeds aktualisieren", "Refresh feeds"));
+    if (podcast_pane_refresh_) {
+        // The button sits in a narrow column, so it carries the short label and the full
+        // wording as its tooltip.
+        podcast_pane_refresh_->setText(text("Aktualisieren", "Refresh"));
+        podcast_pane_refresh_->setToolTip(text("Alle Feeds aktualisieren", "Refresh all feeds"));
+    }
     podcast_dock_->setWindowTitle(text("Podcast-Abos", "Podcast subscriptions"));
     // The page's tree shows Status in the active language as well.
     if (podcast_tree_) podcast_tree_->language(english_);
@@ -1851,7 +2323,7 @@ void Window::retranslate() {
     podcast_feeds_->language(english_); podcast_episodes_->language(english_);
     open_->setText(text("Datenbank öffnen…", "Open Database…"));
     open_pc_->setText(text("PC-Mediathekindex öffnen…", "Open PC Library Index…"));
-    close_->setText(text("Alle Datenbanken schließen", "Close All Databases"));
+    library_menu_->setTitle(text("Mediathek", "Library"));
     exit_->setText(text("Beenden", "Quit"));
     playback_play_->setText(text("Wiedergabe / Pause", "Play / Pause"));
     previous_track_->setText(text("Voriger Titel", "Previous track"));
@@ -1880,6 +2352,7 @@ void Window::retranslate() {
     playlist_remove_->setText(text("Aus Playlist entfernen…", "Remove from playlist…"));
     index_remove_->setText(text("Aus dem PC-Index entfernen…", "Remove from PC index…"));
     copy_->setText(text("Kopieren", "Copy")); cancel_->setText(text("Abbrechen", "Cancel"));
+    if (transfer_cancel_) transfer_cancel_->setText(text("Abbrechen", "Cancel"));
     about_->setText(text("Über DeinTunes…", "About DeinTunes…"));
     // Header connection indicator (podsyncHeader.py:129, :313-317).
     updateConnectionLabel();
@@ -1890,6 +2363,30 @@ void Window::retranslate() {
         if (auto* label = findChild<QLabel*>(QString::fromLatin1(name))) label->setText(text(german, english));
     };
     page_label("libraryPageTitle", "Bibliothek", "Library");
+    // The empty state of the page names the actions that fill a category; the title
+    // and hint follow the category and are written by updateLibraryEmptyState().
+    if (library_empty_music_folder_)
+        library_empty_music_folder_->setText(text("Musikordner hinzufügen…", "Add music folder…"));
+    if (library_empty_files_)
+        library_empty_files_->setText(text("Dateien hinzufügen…", "Add files…"));
+    if (library_empty_folder_)
+        library_empty_folder_->setText(text("Ordner hinzufügen…", "Add folder…"));
+    if (library_empty_subscribe_)
+        library_empty_subscribe_->setText(text("Podcast abonnieren…", "Subscribe to podcast…"));
+    if (library_empty_restore_) {
+        library_empty_restore_->setText(
+            text("Podcast-Abos aus Datei wiederherstellen…", "Restore podcast subscriptions…"));
+        library_empty_restore_->setToolTip(
+            text("Liest OPML oder die XML-Version einer iTunes-Mediathek.",
+                 "Reads OPML or the XML export of an iTunes library."));
+    }
+    if (library_empty_new_playlist_)
+        library_empty_new_playlist_->setText(text("Playlist erstellen…", "Create playlist…"));
+    if (library_empty_new_smart_)
+        library_empty_new_smart_->setText(text("Intelligente Playlist erstellen…",
+                                               "Create smart playlist…"));
+    if (library_empty_reset_)
+        library_empty_reset_->setText(text("Alle Titel anzeigen", "Show all titles"));
     // Shell labels of the reference (podsyncShell.py:20/69) and the category rows
     // of "Auf diesem PC" beside the location bar.
     page_label("librarySectionLocal", "AUF DIESEM PC", "ON THIS PC");
@@ -1921,9 +2418,52 @@ void Window::retranslate() {
             library_group_->setItemText(index, text(view_de[index], view_en[index]));
     }
     page_label("podcastPageTitle", "Podcast-Abos", "Podcast subscriptions");
+    // The page's empty state offers the two ways to add a subscription; the title and
+    // hint follow the catalogue state (updatePodcastEmptyState).
+    if (podcast_empty_subscribe_)
+        podcast_empty_subscribe_->setText(text("Podcast abonnieren…", "Subscribe to podcast…"));
+    if (podcast_empty_restore_) {
+        podcast_empty_restore_->setText(
+            text("Podcast-Abos aus Datei wiederherstellen…", "Restore podcast subscriptions…"));
+        podcast_empty_restore_->setToolTip(
+            text("Liest OPML oder die XML-Version einer iTunes-Mediathek.",
+                 "Reads OPML or the XML export of an iTunes library."));
+    }
     // Which catalogue the page shows follows the open source; updatePodcastMode()
     // writes the hint (device or this PC).
     updatePodcastMode();
+    // The library pane's second face and the page's podcast controls. The pane is
+    // 248 px wide, so the back entry keeps a short label and the full word in its
+    // tooltip (a clipped button fails the layout walk).
+    if (library_podcast_back_) {
+        library_podcast_back_->setText(text("↩ Übersicht", "↩ Overview"));
+        library_podcast_back_->setToolTip(text("Bibliotheksübersicht", "Library overview"));
+    }
+    page_label("libraryPodcastSection", "PODCAST-REIHEN", "PODCAST SHOWS");
+    if (podcast_mode_shows_)
+        podcast_mode_shows_->setText(text("Podcastreihen", "Podcast shows"));
+    if (podcast_mode_latest_)
+        podcast_mode_latest_->setText(text("Neueste Podcasts", "Latest podcasts"));
+    if (podcast_mode_loaded_)
+        podcast_mode_loaded_->setText(text("Geladene Podcasts", "Downloaded podcasts"));
+    if (podcast_more_) podcast_more_->setText(text("Mehr laden", "Load more"));
+    if (podcast_all_) podcast_all_->setText(text("Alle Folgen laden", "Load all episodes"));
+    if (podcast_latest_range_) {
+        const char* range_de[] = {"Letzte 7 Tage", "Letzte 14 Tage", "Letzte 90 Tage",
+                                  "Letztes Jahr", "Alle Folgen"};
+        const char* range_en[] = {"Last 7 days", "Last 14 days", "Last 90 days",
+                                  "Last year", "All episodes"};
+        for (int index = 0; index < 5 && index < podcast_latest_range_->count(); ++index)
+            podcast_latest_range_->setItemText(index, text(range_de[index], range_en[index]));
+        if (podcast_latest_range_->count() > 5)
+            podcast_latest_range_->setItemText(
+                podcast_latest_range_->count() - 1,
+                podcast_latest_custom_days_ > 0
+                    ? text("%1 Tage", "%1 days").arg(QString::number(podcast_latest_custom_days_))
+                    : QStringLiteral("…"));
+    }
+    // The pane list names the shows in the active language (the counts as well).
+    refreshPodcastShowList();
     page_label("syncPageTitle", "Sync", "Sync");
     // The page renders the real plan (Window::refreshSyncPlan); "Ablage
     // anwenden…" already performs it (per-feed slot rules: removals first, then
@@ -1978,12 +2518,28 @@ void Window::retranslate() {
                "membership, export and deletion work on the selected photo.");
     page_label("settingsPageTitle", "Einstellungen", "Settings");
     page_label("settingsPageNote",
-               "Sprache, Erscheinungsbild und Protokollordner stehen in settings.json im Datenordner; "
+               "Sprache, Erscheinungsbild, Artwork-Spalte, Schnell-Buttons, Backup-Ordner "
+               "und Snapshots je Gerät stehen in settings.json im Datenordner; "
                "Felder, die der Port nicht auswertet, bleiben in der Datei erhalten.",
-               "Language, appearance and the log folder live in settings.json in the data directory; "
+               "Language, appearance, the artwork column, quick buttons, the backup folder "
+               "and the snapshots per device live in settings.json in the data directory; "
                "keys the port does not interpret stay in the file.");
     page_label("settingsLanguageLabel", "Sprache", "Language");
     page_label("settingsThemeLabel", "Erscheinungsbild", "Appearance");
+    // The ported options of the reference's settings page.
+    if (settings_show_art_)
+        settings_show_art_->setText(text("Artwork in der Titelliste anzeigen",
+                                         "Show artwork in the track list"));
+    if (settings_quick_actions_)
+        settings_quick_actions_->setText(text("Schnell-Buttons in Zeilen",
+                                              "Quick buttons in rows"));
+    page_label("settingsBackupLabel", "Backup-Ordner", "Backup folder");
+    page_label("settingsMaxBackupsLabel", "Snapshots je Gerät", "Snapshots per device");
+    if (auto* button = findChild<QPushButton*>(QStringLiteral("settingsBackupBrowse")))
+        button->setText(text("Wählen…", "Choose…"));
+    if (view_quick_actions_)
+        view_quick_actions_->setText(text("Schnell-Buttons in Zeilen",
+                                          "Quick buttons in rows"));
     page_label("settingsLogLabel", "Protokollordner", "Log folder");
     page_label("settingsPathLabel", "Einstellungsdatei", "Settings file");
     if (auto* button = findChild<QPushButton*>(QStringLiteral("settingsLogBrowse")))
@@ -2037,33 +2593,6 @@ void Window::retranslate() {
     updateHeading();
     if (snapshot_ && !busy_) statusBar()->showMessage(QString::number(tracks_->rowCount()) + text(" Titel", " tracks"));
 }
-QIcon Window::artworkIcon(const LibraryTrack& track) {
-    // MBListView.py:634-649: the list paints a small thumbnail per row. The port decodes
-    // the ArtworkDB preview once per (device, image) and keeps a failed lookup empty -
-    // a PC row without artwork simply has no icon.
-    const auto root = deviceRoot();
-    if (!root || !track.artwork_id) return {};
-    const std::pair<std::string, std::uint32_t> key{root->string(), *track.artwork_id};
-    if (const auto cached = artwork_cache_.find(key); cached != artwork_cache_.end())
-        return cached->second;
-    QIcon icon;
-    try {
-        if (const auto preview = ipod::read_artwork_preview(*root, *track.artwork_id)) {
-            const auto stride = static_cast<std::size_t>(preview->width) * 3;
-            if (preview->width && preview->height && preview->rgb.size() == stride * preview->height) {
-                const QImage image(preview->rgb.data(), static_cast<int>(preview->width),
-                                   static_cast<int>(preview->height), static_cast<int>(stride),
-                                   QImage::Format_RGB888);
-                icon = QIcon(QPixmap::fromImage(image));
-            }
-        }
-    } catch (const std::exception&) {
-        // A broken ArtworkDB only leaves the cell empty.
-    }
-    artwork_cache_.insert({key, icon});
-    return icon;
-}
-
 int Window::libraryGroupColumn(int mode) const {
     if (!tracks_) return -1;
     switch (mode) {
@@ -2072,6 +2601,179 @@ int Window::libraryGroupColumn(int mode) const {
     case 3: return tracks_->columnOf(TrackModel::Column::genre);
     default: return -1;
     }
+}
+
+QWidget* Window::createLibraryEmptyState(QWidget* parent) {
+    // One panel for every empty category: a title, an explanation and the actions
+    // that fill the category. Only the buttons the category needs are shown, so
+    // "Musik" offers a music folder while "Playlists" offers a new playlist.
+    auto* panel = new QWidget(parent);
+    panel->setObjectName(QStringLiteral("libraryEmpty"));
+    auto* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->setSpacing(8);
+    layout->addStretch(1);
+    library_empty_title_ = new QLabel(panel);
+    library_empty_title_->setObjectName(QStringLiteral("libraryEmptyTitle"));
+    library_empty_title_->setTextFormat(Qt::PlainText);
+    library_empty_title_->setAlignment(Qt::AlignHCenter);
+    layout->addWidget(library_empty_title_);
+    library_empty_hint_ = new QLabel(panel);
+    library_empty_hint_->setObjectName(QStringLiteral("libraryEmptyHint"));
+    library_empty_hint_->setTextFormat(Qt::PlainText);
+    library_empty_hint_->setWordWrap(true);
+    library_empty_hint_->setAlignment(Qt::AlignHCenter);
+    layout->addWidget(library_empty_hint_);
+    auto* actions = new QVBoxLayout;
+    actions->setSpacing(6);
+    const auto add_button = [this, panel, actions](const char* name) {
+        auto* button = new QPushButton(panel);
+        button->setObjectName(QString::fromLatin1(name));
+        // One action per line, centred: a horizontal row of long labels is squeezed
+        // below its hint on a narrow page and cuts the text (the layout walk of
+        // qt-window-tests fails on exactly that).
+        actions->addWidget(button, 0, Qt::AlignHCenter);
+        return button;
+    };
+    library_empty_music_folder_ = add_button("libraryEmptyMusicFolder");
+    connect(library_empty_music_folder_, &QPushButton::clicked, this,
+            &Window::chooseMusicFolders);
+    library_empty_files_ = add_button("libraryEmptyAddFiles");
+    connect(library_empty_files_, &QPushButton::clicked, this, [this] {
+        if (add_files_) add_files_->trigger();
+    });
+    library_empty_folder_ = add_button("libraryEmptyAddFolder");
+    connect(library_empty_folder_, &QPushButton::clicked, this, [this] {
+        if (import_) import_->trigger();
+    });
+    library_empty_subscribe_ = add_button("libraryEmptySubscribe");
+    connect(library_empty_subscribe_, &QPushButton::clicked, this, &Window::subscribePodcast);
+    library_empty_restore_ = add_button("libraryEmptyRestore");
+    connect(library_empty_restore_, &QPushButton::clicked, this,
+            &Window::importPodcastSubscriptions);
+    library_empty_new_playlist_ = add_button("libraryEmptyNewPlaylist");
+    connect(library_empty_new_playlist_, &QPushButton::clicked, this, &Window::createPlaylist);
+    library_empty_new_smart_ = add_button("libraryEmptyNewSmart");
+    connect(library_empty_new_smart_, &QPushButton::clicked, this, &Window::createSmartPlaylist);
+    library_empty_reset_ = add_button("libraryEmptyReset");
+    connect(library_empty_reset_, &QPushButton::clicked, this, &Window::resetLibraryFilter);
+    layout->addLayout(actions);
+    layout->addStretch(1);
+    return panel;
+}
+
+void Window::updateLibraryEmptyState() {
+    // A list that shows no title gets an explanation and the actions that fill it.
+    // The category decides both: the PC's music wants a music folder, its podcasts a
+    // feed or a subscription file, its playlists a new playlist. A filter that hides
+    // the titles of a filled category only offers to reset the filter.
+    if (!library_empty_ || !library_empty_title_ || !library_empty_hint_ || !library_list_)
+        return;
+    const bool host = snapshot_ && snapshot_->host_index;
+    const int visible = library_proxy_ ? library_proxy_->rowCount() : 0;
+    const bool playlist_pick =
+        library_playlists_ != nullptr && library_playlists_->currentItem() != nullptr;
+    const bool playlists_known = library_playlists_ && library_playlists_->count() > 0;
+    const int category = std::clamp(library_category_, 0, kMediaCategoryCount - 1);
+    // The playlists category has no media scan behind it: without a stored playlist and
+    // with an open PC index it explains itself even while an older list is still loaded
+    // in the model.
+    const bool empty =
+        visible == 0 || (host && category == kPlaylistCategoryRow && !playlists_known);
+    library_list_->setVisible(!empty);
+    library_empty_->setVisible(empty);
+    if (!empty) return;
+
+    const auto button = [this](const char* name) {
+        return findChild<QPushButton*>(QString::fromLatin1(name));
+    };
+    for (const char* name : {"libraryEmptyMusicFolder", "libraryEmptyAddFiles",
+                             "libraryEmptyAddFolder", "libraryEmptySubscribe",
+                             "libraryEmptyRestore", "libraryEmptyNewPlaylist",
+                             "libraryEmptyNewSmart", "libraryEmptyReset"})
+        if (auto* value = button(name)) value->hide();
+    const auto show = [&button](const char* name) {
+        if (auto* value = button(name)) value->show();
+    };
+
+    QString title, hint;
+    if (playlist_pick) {
+        title = text("Diese Playlist ist leer", "This playlist is empty");
+        hint = text("Kein Titel der Mediathek gehört zu ihr. Wähle Titel aus und nutze "
+                    "„Zu Playlist hinzufügen…“; „Alle Titel anzeigen“ führt die vollständige "
+                    "Liste vor.",
+                    "No title of the library belongs to it. Select titles and use "
+                    "\"Add to playlist…\"; \"Show all titles\" shows the full list.");
+        show("libraryEmptyReset");
+    } else if (category == kPlaylistCategoryRow) {
+        title = text("Noch keine Playlists", "No playlists yet");
+        hint = text("Erstelle eine Playlist und fülle sie aus der Mediathek, oder lege eine "
+                    "intelligente Playlist mit Regeln an.",
+                    "Create a playlist and fill it from the library, or author a smart "
+                    "playlist with rules.");
+        show("libraryEmptyNewPlaylist");
+        show("libraryEmptyNewSmart");
+    } else if (category == kPodcastCategoryRow) {
+        title = text("Noch keine Podcast-Abos", "No podcast subscriptions yet");
+        hint = text("Abonniere einen Feed oder stelle Abos aus einer Datei wieder her – "
+                    "OPML oder die XML-Version einer iTunes-Mediathek.",
+                    "Subscribe to a feed or restore subscriptions from a file - OPML or the "
+                    "XML export of an iTunes library.");
+        show("libraryEmptySubscribe");
+        show("libraryEmptyRestore");
+    } else if (host && tracks_ && tracks_->rowCount() > 0) {
+        // The category has titles, the filter hides them: adding files is the wrong
+        // advice, resetting the filter is the right one.
+        title = text("Keine Treffer", "No matches");
+        hint = text("Der Filter blendet alle Titel dieser Liste aus. Setze ihn zurück, um "
+                    "die vollständige Liste zu sehen.",
+                    "The filter hides every title of this list. Reset it to see the full list.");
+        show("libraryEmptyReset");
+    } else if (category == kMusicCategoryRow) {
+        title = text("Keine Musik auf diesem PC", "No music on this PC");
+        hint = text("Lege einen Musikordner fest oder füge einzelne Dateien hinzu; danach "
+                    "wird der PC-Index neu eingelesen.",
+                    "Choose a music folder or add single files; the PC index is rebuilt "
+                    "afterwards.");
+        show("libraryEmptyMusicFolder");
+        show("libraryEmptyAddFiles");
+        show("libraryEmptyAddFolder");
+    } else if (category == kAudiobookCategoryRow) {
+        title = text("Keine Hörbücher auf diesem PC", "No audiobooks on this PC");
+        hint = text("Füge Hörbuchdateien (etwa .m4b) oder einen Ordner hinzu; der PC-Index "
+                    "ordnet sie den Hörbüchern zu.",
+                    "Add audiobook files (for example .m4b) or a folder; the PC index files "
+                    "them under Audiobooks.");
+        show("libraryEmptyAddFiles");
+        show("libraryEmptyAddFolder");
+    } else {
+        const QString name = text(categories_de[category], categories_en[category]);
+        title = text("Keine ", "No ") + name + text(" auf diesem PC", " on this PC");
+        hint = text("Füge Video-Dateien oder einen Ordner hinzu; der PC-Index ordnet sie "
+                    "dieser Kategorie zu.",
+                    "Add video files or a folder; the PC index files them under this "
+                    "category.");
+        show("libraryEmptyAddFiles");
+        show("libraryEmptyAddFolder");
+    }
+    // Without an index the actions are the only way to create one; say so, so the
+    // empty list does not read as a broken library.
+    if (!host && category != kPodcastCategoryRow && category != kPlaylistCategoryRow)
+        hint = text("Es ist noch kein PC-Index geöffnet. ", "No PC index is open yet. ") + hint;
+    library_empty_title_->setText(title);
+    library_empty_hint_->setText(hint);
+}
+
+void Window::resetLibraryFilter() {
+    // "Alle Titel anzeigen" drops every filter the page can hold: the playlist pick
+    // (its path filter), the album/artist pick and the search text.
+    if (library_playlists_) library_playlists_->setCurrentRow(-1);
+    if (library_groups_) library_groups_->setCurrentRow(-1);
+    if (auto* search = findChild<QLineEdit*>(QStringLiteral("libraryFilter"))) search->clear();
+    if (auto* paths = static_cast<LibraryProxy*>(library_proxy_);
+        paths && paths->hasLocalPaths())
+        paths->setLocalPaths({});
+    updateLibraryStatus();
 }
 
 void Window::updateLibraryStatus() {
@@ -2084,6 +2786,7 @@ void Window::updateLibraryStatus() {
     if (!snapshot_) {
         label->setText(text("Keine PC-Mediathek geöffnet.", "No PC library is open."));
         label->setToolTip(QString{});
+        updateLibraryEmptyState();
         return;
     }
     QString prefix;
@@ -2100,6 +2803,7 @@ void Window::updateLibraryStatus() {
     label->setToolTip(snapshot_->host_index ? text("Dateien auf den iPod rechts ziehen",
                                                    "Drag files onto the iPod on the right")
                                             : QString{});
+    updateLibraryEmptyState();
 }
 
 
@@ -2296,6 +3000,9 @@ void Window::refreshLocalPlaylists() {
     }
     if (library_playlists_new_) library_playlists_new_->setText(text("Neu…", "New…"));
     updateLibraryNavigation();
+    // A rebuilt list changes the empty state of the playlists category ("Noch keine
+    // Playlists" vs. the stored ones).
+    updateLibraryStatus();
 }
 
 void Window::applyLocalPlaylist() {
@@ -2317,7 +3024,7 @@ void Window::applyLocalPlaylist() {
     library_proxy_->setFilterFixedString(QString{});
     std::set<std::string> paths;
     for (const auto& path : item->data(Qt::UserRole + 1).toStringList())
-        paths.insert(std::filesystem::path(path.toStdString()).lexically_normal().generic_string());
+        paths.insert(fs_path(path).lexically_normal().generic_string());
     filter->setLocalPaths(std::move(paths));
     updateLibraryStatus();
 }
@@ -2349,6 +3056,16 @@ void Window::chooseFile() {
     const auto selected = QFileDialog::getOpenFileName(this, text("iPod-Datenbank öffnen", "Open iPod Database"), directory, text("iPod-Datenbanken (iTunesDB iTunesCDB *.db);;Alle Dateien (*)", "iPod databases (iTunesDB iTunesCDB *.db);;All files (*)"));
     if (!selected.isEmpty()) openDatabase(selected);
 }
+void Window::closeEvent(QCloseEvent* event) {
+    // settings_schema.py:271-272: the next start opens the window like this one. A
+    // maximised or minimised window stores its normal size instead of the screen's.
+    const auto normal = isMaximized() || isMinimized() ? normalGeometry() : geometry();
+    if (normal.width() > 0 && normal.height() > 0)
+        settings_store_.setWindowSize(normal.width(), normal.height());
+    commitSettings();
+    QMainWindow::closeEvent(event);
+}
+
 Window::~Window() {
     // The worker only references members of this window, so it must finish
     // before the window goes away.
@@ -2360,6 +3077,9 @@ Window::~Window() {
         if (integrity_stop_) integrity_stop_->request_stop();
         integrity_thread_.join();
     }
+    // The artwork worker only reads files, but it still has to be gone before the
+    // window (and its mutex) go away.
+    if (artwork_thread_.joinable()) artwork_thread_.join();
 }
 
 void Window::importFolder(const QString& folder) { importSources({}, folder); }
@@ -2416,7 +3136,7 @@ void Window::importSources(const QStringList& files, const QString& folder) {
                     QStringLiteral("%1 / %2").arg(imported.tracks_written).arg(imported.candidates);
             } catch (const std::exception& error) {
                 result.ok = false;
-                result.message = QString::fromUtf8(error.what());
+                result.message = user_error_text(error, english_);
             }
             {
                 std::lock_guard lock(import_mutex_);
@@ -2483,6 +3203,14 @@ void Window::activateSource(bool host, const QModelIndex& index) {
     auto filter = model->filter(index);
     filter.search = snapshot_ == source ? search_->text().toUtf8().toStdString() : (host ? host_filter_.search : device_filter_.search);
     filter.sort = filter.playlist_id ? TrackSort::source_order : TrackSort::title;
+    // The empty state of the library page follows the clicked row; a playlist row
+    // keeps the category it opened under.
+    if (host) {
+        if (filter.category && *filter.category < MediaCategory::unknown)
+            library_category_ = static_cast<int>(*filter.category);
+        else if (filter.playlist_id)
+            library_category_ = kPlaylistCategoryRow;
+    }
     opening_ = source != snapshot_;
     requested_ = std::move(filter); last_error_.clear(); ticket_ = reader_.select(source, requested_); setBusy(true); poll_.start();
 }
@@ -2500,8 +3228,15 @@ void Window::updateDeviceActions() {
     const bool device = deviceRoot().has_value() && !busy_;
     // Only a database that sits in an iPod_Control tree can lose a track or be
     // ejected. A PC index or a loose copy stays untouched.
-    if (remove_track_ && table_ && table_->selectionModel())
-        remove_track_->setEnabled(device && table_->selectionModel()->hasSelection());
+    if (remove_track_ && table_ && table_->selectionModel()) {
+        const auto rows = static_cast<int>(table_->selectionModel()->selectedRows(0).size());
+        // The label names the size of the batch, like the reference's
+        // "Remove N Track(s) from iPod" (trackContextMenu.py:262-265).
+        remove_track_->setText(rows > 1
+            ? QString(text("%1 Titel vom iPod entfernen…", "Remove %1 tracks from iPod…")).arg(rows)
+            : text("Titel vom iPod entfernen…", "Remove track from iPod…"));
+        remove_track_->setEnabled(device && rows > 0);
+    }
     // The track editor needs a selected device row, like the removal does.
     if (track_edit_ && table_ && table_->selectionModel())
         track_edit_->setEnabled(device && snapshot_ && snapshot_->database &&
@@ -2552,8 +3287,10 @@ void Window::updateDeviceActions() {
     // clicking one switches the view to it.
     if (sidebar_) {
         // The seven rows of sidebar.py:1062 belong to the iPod; without a loaded
-        // device they stay visible but unclickable ("Podcasts" keeps working because
-        // the PC subscriptions are a file of their own).
+        // device they stay visible but unclickable. "Podcasts" is no exception: its
+        // subscriptions are a device file, and the PC's own list is the left pane's
+        // row (podsyncHeader.py:70). With a device the row works even while the
+        // catalogue holds no subscription, because the page offers subscribing.
         const bool device_loaded = device_present;
         // A row the open sources do not carry at all stays visible but greyed, so an
         // empty iPod or PC does not offer "Videos", "Filme" or "Serien" as dead ends.
@@ -2561,7 +3298,7 @@ void Window::updateDeviceActions() {
         for (int index = 0; index < kSidebarCategoryCount; ++index) {
             const bool has_content = (content & (1 << index)) != 0;
             sidebar_->setCategoryEnabled(
-                index, (device_loaded || index == kSidebarPodcastCategory) && has_content);
+                index, device_loaded && (has_content || index == kSidebarPodcastCategory));
         }
         // "Backups" needs a device directory (sidebar.py:1029-1031).
         sidebar_->setBackupsAvailable(device_loaded);
@@ -2621,10 +3358,9 @@ int Window::sidebarCategoryMask() const {
     };
     scan(device_snapshot_);
     scan(host_snapshot_);
-    // The PC's subscriptions are a file of their own: they count without a device and
-    // without an index (localCategoryReady), so "Podcasts" follows the catalogue.
-    if (podcast_feeds_ && podcast_feeds_->rowCount() > 0)
-        mask |= 1 << kSidebarPodcastCategory;
+    // The PC's subscriptions are not a device category: their row is the left pane's
+    // "Podcasts" (localCategoryReady) and the right sidebar belongs to the iPod. The
+    // mask therefore never lights the iPod's podcast row from the PC file.
     return mask;
 }
 
@@ -2666,10 +3402,6 @@ void Window::openDeviceCategory(int category) {
     // library_navigation.py:75-76 marks the matching sidebar row as selected.
     if (sidebar_) sidebar_->markCategory(category);
     setPage(kPageDevice);
-    // The location bar names the category, like the local variant does.
-    if (category >= 0 && category < kMediaCategoryCount)
-        if (auto* location = findChild<QLabel*>(QStringLiteral("locationBar")))
-            location->setText(text(categories_de[category], categories_en[category]));
     const auto root = sources_->index(0, 0);
     if (!root.isValid()) return;
     tree_->expand(root);
@@ -2691,32 +3423,65 @@ void Window::openDeviceCategory(int category) {
 }
 bool Window::localCategoryReady(int category) const {
     // "Podcasts" of the PC is the host catalogue (podcasts/local_store.py) and needs
-    // neither a device nor an open index; every other row navigates the scans of an
-    // open PC index (podsyncHeader.py:70).
+    // neither a device nor an open index. Every other row opens the library page even
+    // without an index: its empty state names the category and offers the action that
+    // fills it ("Musikordner hinzufügen", files, a playlist), so a fresh start is not
+    // a row of greyed-out dead ends (podsyncHeader.py:70 still navigates the scans).
     if (category == kPodcastCategoryRow) return podcasts_ && podcasts_->opened();
-    return snapshot_ && snapshot_->host_index && !busy_;
+    return !busy_;
 }
 void Window::openLibraryCategory(int category) {
     // podsyncHeader.py:70 navigate(value) shows that category of the local library.
     // "Podcasts" switches the page instead of selecting a scan row: the PC's
     // subscriptions exist without any index.
     if (category == kPodcastCategoryRow) {
+        library_category_ = category;
         if (!localCategoryReady(category)) return;
         // The PC's own catalogue, never the iPod's (podsyncHeader.py:70).
         openPodcasts(false);
         setPage(kPagePodcasts);
+        // The reference swaps the library pane for the show list; its first show opens
+        // with the newest page of episodes.
+        showPodcastPane();
+        refreshPodcastShowList();
+        selectPodcastShow(podcast_show_row_);
         return;
     }
-    // The port selects the matching row of its PC source tree.
-    if (!snapshot_ || !snapshot_->host_index) return;
+    library_category_ = std::clamp(category, 0, kMediaCategoryCount - 1);
     setPage(kPageLibrary);
-    if (category >= 0 && category < kMediaCategoryCount)
-        if (auto* location = findChild<QLabel*>(QStringLiteral("locationBar")))
-            location->setText(text(categories_de[category], categories_en[category]));
+    // Any other category browses "Auf diesem PC", so the pane returns to its category
+    // list; the subscription list belongs to the podcasts row alone.
+    showLibraryCategoriesPane();
+    // A category pick drops the page's playlist navigation: its path filter would
+    // otherwise keep hiding the new category's titles.
+    if (library_playlists_) {
+        QSignalBlocker block(library_playlists_);
+        library_playlists_->setCurrentRow(-1);
+    }
+    if (auto* paths = static_cast<LibraryProxy*>(library_proxy_);
+        paths && paths->hasLocalPaths())
+        paths->setLocalPaths({});
+    // Without an index the page explains what is missing and offers to add it.
+    if (!snapshot_ || !snapshot_->host_index) {
+        updateLibraryStatus();
+        return;
+    }
+    // "Playlists" is the stored-playlist list, not a media scan: its first entry opens
+    // the way a click on the navigation row does (localPlaylists.py:165-191).
+    if (library_category_ == kPlaylistCategoryRow) {
+        if (library_playlists_ && library_playlists_->count() > 0)
+            library_playlists_->setCurrentRow(0);
+        updateLibraryStatus();
+        return;
+    }
     const auto root = pc_sources_->index(0, 0);
-    if (!root.isValid()) return;
+    if (!root.isValid()) {
+        updateLibraryStatus();
+        return;
+    }
     pc_tree_->expand(root);
-    pc_tree_->setCurrentIndex(pc_sources_->index(category, 0, root));
+    pc_tree_->setCurrentIndex(pc_sources_->index(library_category_, 0, root));
+    updateLibraryStatus();
 }
 void Window::openLogFolder() {
     // podsyncHeader.py:205-213 with infrastructure/settings_paths.py: the
@@ -2744,6 +3509,59 @@ void Window::commitSettings() {
     if (auto* status = findChild<QLabel*>(QStringLiteral("settingsStatus")))
         status->setText(text("Gespeichert: ", "Saved: ") + settings_store_.path());
 }
+
+void Window::applyShowArtworkSetting() {
+    // The artwork column shifts every field of the list, so the stored widths have to
+    // be re-applied after the model rebuilt its columns (MBListView.py:663-676).
+    if (!tracks_) return;
+    const bool artwork = settings_store_.showArtworkInTracklist();
+    tracks_->setArtwork(artwork);
+    // The thumbnail is 32 px and the reference gives its rows 4 px more
+    // (MBListView.py:2025); a 28 px row cut the cover at its top and bottom edge.
+    if (table_)
+        table_->verticalHeader()->setDefaultSectionSize(artwork ? style::design::ART_ROW_HEIGHT
+                                                               : style::design::TEXT_ROW_HEIGHT);
+    applyColumnLayout();
+}
+
+void Window::applyQuickActionsSetting() {
+    // One delegate paints the page tree; the switch is a property of it, so the rows
+    // relayout without touching the model (podcastBrowser.py:676-678).
+    if (!podcast_tree_view_) return;
+    if (auto* delegate = static_cast<PodcastRowDelegate*>(podcast_tree_view_->itemDelegate())) {
+        delegate->quick_actions = settings_store_.quickActions();
+        // The card draws "mehr"/"weniger" itself, so it follows the window's language.
+        delegate->english = english_;
+    }
+    podcast_tree_view_->doItemsLayout();
+    podcast_tree_view_->viewport()->update();
+}
+
+std::filesystem::path Window::backupDirectory() const {
+    // settings.json `backup_dir` wins; the default is the port's <data>/backups
+    // (backup_manager.py:72-83 resolves the same fallback on the PC).
+    const auto configured = settings_store_.backupDirectory();
+    if (!configured.isEmpty()) return fs_path(configured);
+    const auto data = settings_store_.directory().isEmpty() ? default_settings_directory()
+                                                            : settings_store_.directory();
+    return fs_path(device_backup_directory(data));
+}
+
+void Window::pruneDeviceBackups(const std::filesystem::path& device_folder) {
+    // "Snapshots je Gerät" (settingsPage.py:1419-1421, settings_schema.py:282): the
+    // list is newest first, so everything past the limit of this device goes.
+    if (device_folder.empty()) return;
+    const auto limit = settings_store_.maxBackups();
+    const auto directory = backupDirectory();
+    int kept = 0;
+    for (const auto& snapshot : list_device_backups(directory)) {
+        if (fs_path(snapshot.directory).parent_path() != device_folder) continue;
+        if (++kept <= limit) continue;
+        QString error;
+        delete_device_backup(directory, snapshot.id, &error);
+    }
+}
+
 void Window::createPlaylist() {
     // localPlaylists.py:372-377 create_regular(): a regular playlist is a title
     // and an empty path list; the store assigns the reference's id.
@@ -2772,6 +3590,12 @@ void Window::createPlaylist() {
     // The new playlist appears in the page's navigation list (localPlaylists.py:372-377
     // ends with refresh(); without it the command left no trace in the window).
     refreshLocalPlaylists();
+    // While the page shows the playlists category the new row opens right away: the
+    // "Noch keine Playlists" state disappears and the (still empty) playlist names
+    // itself.
+    if (library_category_ == kPlaylistCategoryRow && library_playlists_)
+        if (const auto row = library_playlists_->count() - 1; row >= 0)
+            library_playlists_->setCurrentRow(row);
     updatePlaylistActions();
 }
 void Window::createSmartPlaylist() {
@@ -2844,9 +3668,33 @@ void Window::openSmartPlaylistEditor(const QJsonObject& payload) {
             }
         }
     }
+    // The live preview of the editor: the same evaluator the save path uses, so the
+    // count under the rules is the membership the playlist would get.
+    auto preview = [this](const QJsonObject& current) {
+        SmartPreview result;
+        if (!snapshot_ || !snapshot_->host_index) return result;
+        result.available = true;
+        result.total = static_cast<int>(snapshot_->tracks.size());
+        const auto selection = select_smart_playlist(current, snapshot_->tracks, std::time(nullptr));
+        if (!selection.error.isEmpty()) {
+            result.error = selection.error;
+            return result;
+        }
+        result.matches = static_cast<int>(selection.paths.size());
+        for (const auto& path : selection.paths) {
+            if (result.titles.size() >= 3) break;
+            for (const auto& track : snapshot_->tracks) {
+                if (!track.local_path || track.local_path->string() != path) continue;
+                result.titles << (track.title ? QString::fromStdString(*track.title)
+                                              : QString::fromStdString(path));
+                break;
+            }
+        }
+        return result;
+    };
     SmartPlaylistDialog dialog(options, [this](const char* german, const char* english) {
         return text(german, english);
-    }, this);
+    }, preview, this);
     dialog.set_payload(payload);
     if (payload.isEmpty()) {
         // The reference starts a new playlist with one rule row.
@@ -3370,14 +4218,10 @@ void Window::showLibraryMaintenance() {
 }
 
 void Window::showDeviceBackups() {
-
-
-
     // gui/widgets/backupBrowser.py:670: a snapshot list with "Backup Now" and
-    // "Open". The port keeps plain file snapshots (backup_store.hpp).
-    const auto directory = fs_path(device_backup_directory(settings_store_.directory().isEmpty()
-                                                               ? default_settings_directory()
-                                                               : settings_store_.directory()));
+    // "Open". The port keeps plain file snapshots (backup_store.hpp); the root is
+    // settings.json `backup_dir` or <data>/backups.
+    const auto directory = backupDirectory();
     QDialog dialog(this);
     dialog.setObjectName("backupDialog");
     dialog.setWindowTitle(text("Geräte-Backups", "Device backups"));
@@ -3394,6 +4238,14 @@ void Window::showDeviceBackups() {
     tree->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     tree->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    // The root the dialog uses: settings.json `backup_dir` or <data>/backups. Naming it
+    // makes a custom folder visible without opening the settings file.
+    auto* folder_label = new QLabel(&dialog);
+    folder_label->setObjectName("backupFolder");
+    folder_label->setWordWrap(true);
+    folder_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    folder_label->setText(text("Ordner: ", "Folder: ") + path(directory));
+    layout->addWidget(folder_label);
     layout->addWidget(tree, 1);
     auto* footer = new QLabel(&dialog);
     footer->setObjectName("backupSummary");
@@ -3447,6 +4299,9 @@ void Window::showDeviceBackups() {
             QMessageBox::warning(&dialog, dialog.windowTitle(), outcome.error);
             return;
         }
+        // "Snapshots je Gerät": the new backup pushes the older ones past the limit out
+        // (settingsPage.py:1419-1421).
+        pruneDeviceBackups(fs_path(outcome.snapshot.directory).parent_path());
         fill();
         statusBar()->showMessage(QString(text("Sicherung angelegt: %1", "Backup created: %1"))
                                      .arg(outcome.snapshot.size),
@@ -3531,36 +4386,45 @@ int Window::localPlaylistCount() {
     return static_cast<int>(store.all().size());
 }
 
+void Window::rememberMusicFolder(const QString& folder) {
+    auto entries = settings_store_.mediaFolders();
+    for (const auto& value : entries) {
+        const auto directory = value.toObject().value(QStringLiteral("directory")).toString();
+        if (QString::compare(QDir::cleanPath(directory), QDir::cleanPath(folder),
+                             Qt::CaseInsensitive) == 0)
+            return;
+    }
+    QJsonObject entry;
+    entry.insert(QStringLiteral("directory"), QDir::toNativeSeparators(QDir::cleanPath(folder)));
+    entry.insert(QStringLiteral("recurse"), true);
+    entry.insert(QStringLiteral("media_types"),
+                 QJsonArray{QStringLiteral("music"), QStringLiteral("video"),
+                            QStringLiteral("photo"), QStringLiteral("playlists")});
+    entries.append(entry);
+    settings_store_.setMediaFolders(entries);
+    commitSettings();
+}
+
 void Window::chooseMusicFolders() {
     // settings_schema.py:214-215 and infrastructure/media_folders.py: the list
     // holds one {directory, recurse, media_types} entry per folder. The port then
     // runs its normal folder import, so the index gets the collection key the
     // reference would write for the same folder.
-    const auto folder = QFileDialog::getExistingDirectory(
-        this, text("Musikordner festlegen", "Choose music folders"), QDir::homePath(),
-        QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
-    if (folder.isEmpty()) return;
-    auto entries = settings_store_.mediaFolders();
-    bool known = false;
-    for (const auto& value : entries) {
+    // Start at the stored folder: choosing a new one must not look like the old one
+    // was forgotten.
+    QString start = QDir::homePath();
+    for (const auto& value : settings_store_.mediaFolders()) {
         const auto directory = value.toObject().value(QStringLiteral("directory")).toString();
-        if (QString::compare(QDir::cleanPath(directory), QDir::cleanPath(folder),
-                             Qt::CaseInsensitive) == 0) {
-            known = true;
+        if (!directory.isEmpty() && QDir(directory).exists()) {
+            start = directory;
             break;
         }
     }
-    if (!known) {
-        QJsonObject entry;
-        entry.insert(QStringLiteral("directory"), QDir::toNativeSeparators(QDir::cleanPath(folder)));
-        entry.insert(QStringLiteral("recurse"), true);
-        entry.insert(QStringLiteral("media_types"),
-                     QJsonArray{QStringLiteral("music"), QStringLiteral("video"),
-                                QStringLiteral("photo"), QStringLiteral("playlists")});
-        entries.append(entry);
-        settings_store_.setMediaFolders(entries);
-        commitSettings();
-    }
+    const auto folder = QFileDialog::getExistingDirectory(
+        this, text("Musikordner festlegen", "Choose music folders"), start,
+        QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+    if (folder.isEmpty()) return;
+    rememberMusicFolder(folder);
     statusBar()->showMessage(text("Musikordner: ", "Music folder: ") + folder, 8000);
     importFolder(folder);
 }
@@ -3578,6 +4442,17 @@ void Window::poll() {
           tree_->setCurrentIndex(snapshot_ && !snapshot_->host_index ? sources_->indexForFilter(committed_) : QModelIndex{});
           pc_tree_->setCurrentIndex(snapshot_ && snapshot_->host_index ? pc_sources_->indexForFilter(committed_) : QModelIndex{}); }
         statusBar()->showMessage(last_error_.isEmpty() ? text("Abgebrochen", "Cancelled") : last_error_);
+        // A remembered collection can vanish when the index was rebuilt for another
+        // folder set. Forget the key and read again without one instead of leaving the
+        // remembered music folder empty.
+        if (notice->stage == LibraryLoadStage::failed &&
+            last_error_.contains(QStringLiteral("no longer exists")) &&
+            !settings_store_.hostCollection().isEmpty() && !notice->path.empty()) {
+            settings_store_.setHostCollection(QString());
+            commitSettings();
+            openHostIndex(path(notice->path), {});
+            return;
+        }
         if (!notice->choices.empty()) {
             QStringList titles; for (const auto& choice : notice->choices) titles.push_back(string(choice.title));
             bool accepted = false;
@@ -3596,6 +4471,14 @@ void Window::poll() {
     }
     const bool new_source = snapshot_ != notice->snapshot;
     snapshot_ = notice->snapshot; tracks_->replace(snapshot_, notice->selection); committed_ = requested_; opening_ = false;
+    // The library page's empty state follows the published category, so a rebuilt
+    // page never explains the previous one.
+    if (snapshot_->host_index) {
+        if (committed_.category && *committed_.category < MediaCategory::unknown)
+            library_category_ = static_cast<int>(*committed_.category);
+        else if (committed_.playlist_id)
+            library_category_ = kPlaylistCategoryRow;
+    }
     // The template switches the column set with the content on screen, and its widths
     // come from the settings file (MBListView.py:563-587, :663-676).
     tracks_->content(trackContent(committed_));
@@ -3622,11 +4505,23 @@ void Window::poll() {
       auto model = snapshot_->host_index ? pc_sources_ : sources_;
       inactive_tree->clearSelection(); inactive_tree->setCurrentIndex({});
       const auto selected = model->indexForFilter(committed_); active_tree->setCurrentIndex(selected); active_tree->expand(selected.parent()); }
-    setBusy(false); poll_.stop(); close_->setEnabled(true);
+    setBusy(false); poll_.stop();
     if (new_source) {
+        // Remember the PC collection so the next start reopens it directly instead of
+        // asking for one.
+        if (snapshot_->host_index && !snapshot_->configuration.empty()) {
+            const auto key = QString::fromStdString(snapshot_->configuration);
+            if (settings_store_.hostCollection() != key) {
+                settings_store_.setHostCollection(key);
+                commitSettings();
+            }
+        }
         // A published source changes the texts around the list (window title, device
         // card, pages) and the podcast catalogue; retranslate() is that whole update.
         retranslate();
+        // Cover thumbnails of a device library are decoded once per image on a worker;
+        // the first paint of a row no longer reads and parses the whole ArtworkDB.
+        requestArtworkPrefetch();
     } else {
         // Only the filter changed (search text, sort, category of the same library).
         // The publish path must not repeat the whole text update: it re-selected the
@@ -3647,25 +4542,33 @@ void Window::setPage(int page) {
     // app.py:1216 clamps a restored page instead of trusting the old index.
     restore_page_ = std::clamp(page, 0, central_->count() - 1);
     central_->setCurrentIndex(restore_page_);
+    // The podcast page names its catalogue on the left: the PC catalogue shows its
+    // subscription list there, while the device page keeps "Auf diesem PC" as its sidebar
+    // and lists the device's shows plainly in the content area.
+    if (restore_page_ == kPagePodcasts) {
+        if (podcast_local_) showPodcastPane();
+        else showLibraryCategoriesPane();
+    } else if (restore_page_ == kPageDevice) {
+        showLibraryCategoriesPane();
+    }
 }
 void Window::showCategory(int category) {
     // app.py:1126-1134: a category opens its page; the reference then displays
-    // the matching library category (library_navigation.py:33-46). The location
-    // bar names what is shown (window_layout.py:60).
+    // the matching library category (library_navigation.py:33-46).
     restore_category_ = category;
-    // The location bar names what is shown (window_layout.py:60); the label comes
-    // from the sidebar row of that category.
-    if (auto* location = findChild<QLabel*>(QStringLiteral("locationBar")))
-        if (auto* row = sidebar_ ? sidebar_->categoryButton(category) : nullptr)
-            location->setText(row->text());
     switch (category) {
     // The sidebar's categories belong to the device browser (sidebar.py:1062 and
     // add_device_shortcuts in podsyncShell.py:63-82). Its rows therefore open the
     // iPod's own categories, never the PC titles of an open index.
     case kSidebarMusicCategory: openDeviceCategory(0); break;      // Tracks
     // The row belongs to the iPod, so it opens the device's subscriptions; the PC
-    // catalogue is the left pane's row (podsyncHeader.py:70).
-    case kSidebarPodcastCategory: openPodcasts(true); setPage(kPagePodcasts); break;
+    // catalogue is the left pane's row (podsyncHeader.py:70). Without a loaded device
+    // the row is greyed (updateDeviceActions) and this does nothing.
+    case kSidebarPodcastCategory:
+        if (!deviceRootOf(device_snapshot_)) return;
+        openPodcasts(true);
+        setPage(kPagePodcasts);
+        break;
     case kSidebarAudiobookCategory: openDeviceCategory(2); break;
     case kSidebarSeriesCategory: openDeviceCategory(3); break;
     case kSidebarMovieCategory: openDeviceCategory(4); break;
@@ -3734,7 +4637,7 @@ void Window::updateSidebarInfo() {
             if (!size_error) database_bytes = database_size;
             sidebar_->setDatabaseStorage(database_bytes,
                                          snapshot_ && snapshot_->database ? limit : 0,
-                                         QString::fromStdString(info.database_path.string()));
+                                         path(info.database_path));
             sidebar_->clearTechnicalDetails();
             const auto or_dash = [](const std::string& value) {
                 return value.empty() ? QStringLiteral("—") : QString::fromStdString(value);
@@ -4004,7 +4907,7 @@ void Window::startTransfer(const QStringList& files, ipod::MediaKind kind) {
     try {
         transfer_->start(*root, std::move(paths), kind);
     } catch (const std::exception& error) {
-        statusBar()->showMessage(QString::fromUtf8(error.what()));
+        statusBar()->showMessage(user_error_text(error, english_));
         return;
     }
     progress_->setRange(0, static_cast<int>(files.size()));
@@ -4012,6 +4915,12 @@ void Window::startTransfer(const QStringList& files, ipod::MediaKind kind) {
     progress_->show();
     transfer_poll_.start();
     statusBar()->showMessage(text("Übertragung läuft…", "Transferring…"));
+    // The strip appears right away, so the run is visible before the first poll tick.
+    showTransferPanel(text("iPod-Übertragung — Vorbereitung", "iPod transfer — preparing"),
+                      text("%1 von %2 Dateien", "%1 of %2 files")
+                          .arg(0)
+                          .arg(static_cast<qulonglong>(files.size())),
+                      0, static_cast<int>(files.size()));
 }
 void Window::pollTransfer() {
     if (!transfer_) return;
@@ -4019,6 +4928,18 @@ void Window::pollTransfer() {
         transfer_poll_.stop();
         progress_->hide();
         progress_->setRange(0, 0);
+        if (finished->stage == TransferStage::cancelled)
+            showTransferPanel(text("Übertragung abgebrochen", "Transfer cancelled"),
+                              string(finished->message), 0, 0);
+        else if (finished->stage == TransferStage::failed)
+            showTransferPanel(text("Übertragung fehlgeschlagen", "Transfer failed"),
+                              string(finished->error), 0, 0);
+        else
+            showTransferPanel(text("Übertragung abgeschlossen", "Transfer finished"),
+                              string(finished->message), 1, 1);
+        // The finished strip names the outcome for a moment, then the pages take the
+        // space back (the reference's TransferStatus hides itself after its message).
+        QTimer::singleShot(6000, this, [this] { hideTransferPanel(); });
         statusBar()->showMessage(string(finished->message));
         if (finished->stage == TransferStage::done) {
             if (!transfer_database_path_.isEmpty()) openDatabase(transfer_database_path_);
@@ -4034,6 +4955,49 @@ void Window::pollTransfer() {
     progress_->setRange(0, static_cast<int>(progress.files));
     progress_->setValue(static_cast<int>(progress.files_done));
     statusBar()->showMessage(string(progress.message));
+    // The heading names the step, the detail the message and the count; the bar follows
+    // the files (or the bytes while a single file is being written).
+    const auto heading = progress.stage == TransferStage::inspecting
+                             ? text("iPod-Übertragung — Gerät wird gelesen",
+                                    "iPod transfer — reading the device")
+                         : progress.stage == TransferStage::probing
+                             ? text("iPod-Übertragung — Dateien werden geprüft",
+                                    "iPod transfer — probing the files")
+                         : progress.stage == TransferStage::staging
+                             ? text("iPod-Übertragung — Dateien werden kopiert",
+                                    "iPod transfer — copying the files")
+                         : progress.stage == TransferStage::authoring
+                             ? text("iPod-Übertragung — Datenbank wird geschrieben",
+                                    "iPod transfer — writing the database")
+                             : text("iPod-Übertragung — wird abgeschlossen",
+                                    "iPod transfer — finishing");
+    QString detail = string(progress.message);
+    if (progress.files > 0)
+        detail += (detail.isEmpty() ? QString{} : QStringLiteral(" · ")) +
+                  text("%1 von %2 Dateien", "%1 of %2 files")
+                      .arg(static_cast<qulonglong>(progress.files_done))
+                      .arg(static_cast<qulonglong>(progress.files));
+    const int maximum = static_cast<int>(progress.files);
+    showTransferPanel(heading, detail, static_cast<int>(progress.files_done), maximum);
+}
+
+void Window::showTransferPanel(const QString& heading, const QString& detail, int value,
+                               int maximum) {
+    if (!transfer_panel_) return;
+    if (transfer_heading_) transfer_heading_->setText(heading);
+    if (transfer_detail_) {
+        transfer_detail_->setText(detail);
+        transfer_detail_->setToolTip(detail);
+    }
+    if (transfer_bar_) {
+        transfer_bar_->setRange(0, maximum > 0 ? maximum : 0);
+        if (maximum > 0) transfer_bar_->setValue(std::clamp(value, 0, maximum));
+    }
+    transfer_panel_->show();
+}
+
+void Window::hideTransferPanel() {
+    if (transfer_panel_) transfer_panel_->hide();
 }
 
 // ── podcast catalogue ────────────────────────────────────────────────────
@@ -4080,7 +5044,8 @@ QIcon Window::podcastIcon(const PodcastFeed& feed) {
     const QPixmap pixmap(file ? QString::fromStdString(file->generic_string()) : QString{});
     if (!pixmap.isNull())
         icon = QIcon(pixmap.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    podcast_icon_cache_.insert({feed.artwork_path, icon});
+    // A missing file must not poison the cache: the next refresh may have cached it.
+    if (!icon.isNull()) podcast_icon_cache_.insert({feed.artwork_path, icon});
     return icon;
 }
 
@@ -4120,6 +5085,9 @@ void Window::openPodcasts(bool device_source) {
         podcast_progress_->hide();
         podcast_root_.clear();
         std::string error;
+        // The cache key is the relative artwork path, which means a file of another
+        // catalogue: switching source re-reads the pictures.
+        podcast_icon_cache_.clear();
         if (!podcasts_->open_local(library, error)) {
             // A failed switch leaves the previous catalogue in charge: an empty page
             // would read as "the PC's subscriptions are gone".
@@ -4144,12 +5112,20 @@ void Window::openPodcasts(bool device_source) {
         podcast_dock_->hide(); // the dock is the device pane
         return;
     }
-    if (device && podcast_root_ == *device && podcasts_->opened() && !podcast_local_) return;
+    if (device && podcast_root_ == *device && podcasts_->opened() && !podcast_local_) {
+        // Already the device's catalogue: refill it from the database that belongs to it,
+        // so the shows the device carries without a subscription still appear (§94).
+        reconcilePodcasts();
+        refreshPodcastViews();
+        updatePodcastMode();
+        return;
+    }
     podcast_poll_.stop();
     podcast_progress_->hide();
     podcast_root_ = *device;
     podcast_local_ = false;
     std::string error;
+    podcast_icon_cache_.clear();
     if (!podcasts_->open(*device, error)) {
         // A malformed subscription file is reported, never replaced.
         setPodcastStatus(text("Die Abo-Datei konnte nicht gelesen werden: ",
@@ -4163,11 +5139,13 @@ void Window::openPodcasts(bool device_source) {
     }
     refreshPodcastViews();
     updatePodcastMode();
-    // The dock is the device pane's extra view (View -> "Podcast-Abos anzeigen"). It
-    // never opens by itself: connecting an iPod must not stack a second button row
-    // and two more tables under the track list - the reference has one podcast
-    // browser and it is a page (musicBrowser.stack index 2).
-    if (!podcast_show_->isChecked()) podcast_dock_->hide();
+    // The catalogue is open now, so the device's own shows can be folded in: the reconcile
+    // needs the open catalogue, and without this call the page listed only the
+    // subscription file until the next heading refresh (§94).
+    reconcilePodcasts();
+    // The dock is the data host, not a surface: it stays hidden. The reference has one
+    // podcast browser and it is the page.
+    podcast_dock_->hide();
 }
 
 void Window::setPodcastStatus(const QString& message) {
@@ -4176,6 +5154,39 @@ void Window::setPodcastStatus(const QString& message) {
     if (podcast_status_) podcast_status_->setText(message);
     if (auto* label = findChild<QLabel*>(QStringLiteral("podcastPageStatus")))
         label->setText(message);
+}
+
+void Window::placeFeedPoll() {
+    auto* button = podcast_pane_refresh_;
+    if (!button) return;
+    // The poll re-reads subscriptions from their feed addresses. The device page lists
+    // what the device holds - its subscriptions and the shows it merely carries - so
+    // there is nothing to poll there; the button belongs to the PC catalogue's
+    // subscription list.
+    if (!podcast_local_) {
+        if (feed_poll_row_) feed_poll_row_->hide();
+        button->hide();
+        return;
+    }
+    auto* target = podcast_pane_layout_;
+    if (!target) return;
+    if (!feed_poll_row_) {
+        // A row of its own below the subscription list (the list keeps the layout's
+        // stretch, so this row ends up at the pane's bottom): the stretches keep the
+        // button at its natural width and centred, where a bare widget in the vertical
+        // layout stretched over the whole pane.
+        feed_poll_row_ = new QWidget;
+        feed_poll_row_->setObjectName(QStringLiteral("feedPollRow"));
+        auto* row = new QHBoxLayout(feed_poll_row_);
+        row->setContentsMargins(0, 6, 0, 2);
+        row->setSpacing(0);
+        row->addStretch(1);
+        row->addWidget(button);
+        row->addStretch(1);
+        target->addWidget(feed_poll_row_);
+    }
+    feed_poll_row_->show();
+    button->show();
 }
 
 void Window::updatePodcastMode() {
@@ -4192,6 +5203,30 @@ void Window::updatePodcastMode() {
                              "Geräteansicht.",
                              "Subscriptions of the open device. The selection also drives the "
                              "device view."));
+    placeFeedPoll();
+    if (podcast_tree_) {
+        // The device holds a finite number of episodes: the page lists them all at once,
+        // so neither "Mehr laden" nor "alle Folgen laden" has anything left to fetch. The
+        // PC catalogue keeps the reference's newest-50 page with both steps
+        // (localPodcastBrowser.py).
+        podcast_tree_->episodeLimit(podcast_local_ ? kPodcastPageEpisodes : 0);
+        // The device page lists shows and their episodes plainly, without thumbnails
+        // (the PC catalogue keeps its pictures); a language or source switch repaints the
+        // decoration column.
+        podcast_tree_->artwork_for =
+            podcast_local_ ? std::function<QIcon(const PodcastFeed&)>(
+                                 [this](const PodcastFeed& feed) { return podcastIcon(feed); })
+                           : std::function<QIcon(const PodcastFeed&)>{};
+        if (podcast_tree_->rowCount() > 0)
+            emit podcast_tree_->dataChanged(podcast_tree_->index(0, 0),
+                                            podcast_tree_->index(podcast_tree_->rowCount() - 1, 0),
+                                            {Qt::DecorationRole});
+    }
+    if (podcast_tree_view_) podcast_tree_view_->viewport()->update();
+    // The page size changed with the mode, so the "Mehr laden"/"Alle Folgen laden" row has
+    // to follow right away: the limit alone does not hide the buttons (§95).
+    updatePodcastEpisodeButtons();
+    updatePodcastEmptyState();
 }
 
 int Window::podcastSelectedFeedRow() const {
@@ -4237,8 +5272,7 @@ void Window::updatePodcastActions() {
     podcast_subscribe_button_->setEnabled(opened && !active);
     if (auto* page_button = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
         page_button->setEnabled(opened && !active);
-    if (auto* page_button = findChild<QPushButton*>(QStringLiteral("podcastPageRefresh")))
-        page_button->setEnabled(opened && !active);
+    if (podcast_pane_refresh_) podcast_pane_refresh_->setEnabled(opened && !active);
     podcast_refresh_->setEnabled(opened && has_feed && !active);
     podcast_refresh_button_->setEnabled(opened && has_feed && !active);
     podcast_remove_->setEnabled(opened && has_feed && !active);
@@ -4257,10 +5291,14 @@ void Window::updatePodcastActions() {
                               !transfer_->progress().active());
     podcast_send_button_->setEnabled(opened && has_feed && has_episode && !active &&
                                      !transfer_->progress().active());
-    podcast_show_->setEnabled(opened);
+    // The page's empty state offers the same two entries; they follow the catalogue
+    // like the toolbar button does.
+    if (podcast_empty_subscribe_) podcast_empty_subscribe_->setEnabled(opened && !active);
+    if (podcast_empty_restore_) podcast_empty_restore_->setEnabled(opened && !active);
     if (podcast_unplayed_) podcast_unplayed_->setEnabled(opened);
     if (podcast_series_) podcast_series_->setEnabled(opened);
     if (podcast_latest_) podcast_latest_->setEnabled(opened);
+    if (podcast_loaded_) podcast_loaded_->setEnabled(opened);
 }
 
 void Window::restorePodcastTreeExpansion(const std::set<int>& feed_rows) {
@@ -4272,13 +5310,191 @@ void Window::restorePodcastTreeExpansion(const std::set<int>& feed_rows) {
 }
 
 void Window::setPodcastPresentation(PodcastPresentation mode) {
-    if (podcast_tree_) podcast_tree_->presentation(mode);
+    if (!podcast_tree_) return;
+    podcast_tree_->presentation(mode);
+    // The two page buttons and the View entries are the same switch.
+    if (podcast_mode_shows_) {
+        QSignalBlocker block(podcast_mode_shows_);
+        podcast_mode_shows_->setChecked(mode == PodcastPresentation::shows);
+    }
+    if (podcast_mode_latest_) {
+        QSignalBlocker block(podcast_mode_latest_);
+        podcast_mode_latest_->setChecked(mode == PodcastPresentation::latest);
+    }
+    if (podcast_mode_loaded_) {
+        QSignalBlocker block(podcast_mode_loaded_);
+        podcast_mode_loaded_->setChecked(mode == PodcastPresentation::loaded);
+    }
+    if (podcast_loaded_ && !podcast_loaded_->isChecked() &&
+        mode == PodcastPresentation::loaded) {
+        QSignalBlocker block(podcast_loaded_);
+        podcast_loaded_->setChecked(true);
+    }
+    if (mode == PodcastPresentation::shows && podcast_series_ && !podcast_series_->isChecked()) {
+        QSignalBlocker block(podcast_series_);
+        podcast_series_->setChecked(true);
+    }
+    if (mode == PodcastPresentation::latest && podcast_latest_ && !podcast_latest_->isChecked()) {
+        QSignalBlocker block(podcast_latest_);
+        podcast_latest_->setChecked(true);
+    }
     if (!podcast_tree_view_) return;
-    // "Ungespielt" is the card list: the row itself names show, date and length, so
-    // the three table columns would repeat the card. The two other views keep them.
-    const bool card = mode == PodcastPresentation::unplayed;
+    // "Ungespielt" and "Geladene Podcasts" are the card views: the three table columns
+    // would repeat what the card says.
+    const bool card = mode == PodcastPresentation::unplayed ||
+                      mode == PodcastPresentation::loaded;
     for (int column = 1; column < 4; ++column)
         podcast_tree_view_->setColumnHidden(column, card);
+    // "Neueste Podcasts" owns the range box; the flat lists have no episode page.
+    if (podcast_latest_range_) podcast_latest_range_->setVisible(mode == PodcastPresentation::latest);
+    syncPodcastPageMode();
+}
+
+void Window::leavePodcastUnplayedView() {
+    if (!podcast_unplayed_ || !podcast_unplayed_->isChecked()) return;
+    QSignalBlocker block(podcast_unplayed_);
+    podcast_unplayed_->setChecked(false);
+    if (podcast_episode_filter_) podcast_episode_filter_->unplayedOnly(false);
+    if (podcast_tree_) podcast_tree_->unplayedOnly(false);
+}
+
+void Window::showPodcastSeries() {
+    leavePodcastUnplayedView();
+    if (podcast_episode_filter_) podcast_episode_filter_->sort(-1);
+    setPodcastPresentation(PodcastPresentation::shows);
+}
+
+void Window::showPodcastLatest() {
+    leavePodcastUnplayedView();
+    // Column 1 carries the ISO date, so a text sort is a date sort.
+    if (podcast_episode_filter_) podcast_episode_filter_->sort(1, Qt::DescendingOrder);
+    setPodcastPresentation(PodcastPresentation::latest);
+}
+
+void Window::showPodcastLoaded() {
+    leavePodcastUnplayedView();
+    // Same order as the newest list: the most recently published download first.
+    if (podcast_episode_filter_) podcast_episode_filter_->sort(1, Qt::DescendingOrder);
+    setPodcastPresentation(PodcastPresentation::loaded);
+}
+
+void Window::syncPodcastPageMode() {
+    if (!podcast_tree_) return;
+    // "Podcastreihen" shows the subscription the pane picked, the flat lists every
+    // catalogue row (the reference's localPodcastBrowser does the same).
+    const bool shows = podcast_tree_->presentation() == PodcastPresentation::shows;
+    // Only the PC catalogue picks its show in the left list. The device page is a plain
+    // list of every subscription whose episodes the user opens by expanding the row.
+    const auto pick = shows && podcast_local_ ? podcast_show_row_ : -1;
+    podcast_tree_->showOnly(pick);
+    if (shows && pick >= 0 && podcast_tree_view_) {
+        const auto index = podcast_tree_->index(0, 0);
+        if (index.isValid()) {
+            // The expand materialises the first page (50 episodes by default).
+            podcast_tree_view_->expand(index);
+            podcast_tree_view_->setCurrentIndex(index);
+        }
+    }
+    updatePodcastEpisodeButtons();
+}
+
+void Window::updatePodcastEpisodeButtons() {
+    if (!podcast_more_ || !podcast_all_ || !podcast_tree_) return;
+    const bool shows = podcast_tree_->presentation() == PodcastPresentation::shows;
+    const auto row = shows ? podcast_show_row_ : -1;
+    // The reference's show list is paged: both entries only exist while a page size is
+    // set and rows are left. The device page lists every episode it holds (limit 0), so
+    // it never offers them.
+    const bool paged = podcast_tree_->episodeLimit() > 0;
+    const bool more = paged && row >= 0 &&
+                      podcast_tree_->fetchedCount(row) < podcast_tree_->visibleCount(row);
+    podcast_more_->setVisible(more);
+    podcast_all_->setVisible(more);
+}
+
+void Window::applyPodcastLatestRange() {
+    if (!podcast_latest_range_ || !podcast_tree_) return;
+    auto days = podcast_latest_range_->currentData().toInt();
+    if (days < 0) {
+        // The "…" entry asks for a number of days (the reference's custom range).
+        bool accepted = false;
+        days = QInputDialog::getInt(this, text("Neueste Podcasts", "Latest podcasts"),
+                                    text("Tage:", "Days:"), 30, 1, 3650, 1, &accepted);
+        if (!accepted) {
+            days = podcast_latest_custom_days_ > 0 ? podcast_latest_custom_days_
+                                                   : podcast_latest_range_->itemData(0).toInt();
+        } else {
+            podcast_latest_custom_days_ = days;
+            podcast_latest_range_->setItemText(
+                podcast_latest_range_->count() - 1,
+                text("%1 Tage", "%1 days").arg(QString::number(days)));
+        }
+    }
+    podcast_tree_->latestDays(days);
+    if (podcast_tree_view_) podcast_tree_view_->doItemsLayout();
+}
+
+void Window::selectPodcastShow(int row) {
+    const auto count = podcast_feeds_ ? podcast_feeds_->rowCount() : 0;
+    podcast_show_row_ = row >= 0 && row < count ? row : -1;
+    // The pane pick also drives the action surface (the dock's two tables), so
+    // download/send/remove keep working from the list.
+    if (podcast_show_row_ >= 0 && podcast_feed_table_ && podcast_feeds_) {
+        if (podcast_feed_table_->currentIndex().row() != podcast_show_row_) {
+            QSignalBlocker block(podcast_feed_table_->selectionModel());
+            podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(podcast_show_row_, 0));
+        }
+        applyPodcastFeedSelection(podcast_show_row_);
+        updatePodcastActions();
+    }
+    if (!podcast_tree_) return;
+    // A pick leaves the flat lists: the reference then shows that one show.
+    if (podcast_tree_->presentation() != PodcastPresentation::shows) {
+        showPodcastSeries();
+        return;
+    }
+    syncPodcastPageMode();
+}
+
+void Window::refreshPodcastShowList() {
+    if (!library_podcast_shows_) return;
+    const auto feeds = podcasts_ ? podcasts_->feeds() : std::vector<PodcastFeed>{};
+    const auto previous = podcast_show_row_;
+    {
+        QSignalBlocker block(library_podcast_shows_);
+        // A catalogue rebuild replaces every item; without this the list repaints once per
+        // inserted item while a refresh runs.
+        library_podcast_shows_->setUpdatesEnabled(false);
+        library_podcast_shows_->clear();
+        for (const auto& feed : feeds) {
+            const auto title = feed.title.empty() ? QString::fromStdString(feed.feed_url)
+                                                  : QString::fromStdString(feed.title);
+            auto* item = new QListWidgetItem(title, library_podcast_shows_);
+            const auto icon = podcastIcon(feed);
+            if (!icon.isNull()) item->setIcon(icon);
+            const auto author = QString::fromStdString(feed.author);
+            const auto count_text = QString::number(static_cast<qulonglong>(feed.episodes.size())) +
+                                    text(" Folgen", " episodes");
+            item->setData(LibraryPodcastDelegate::AuthorRole, author);
+            item->setData(LibraryPodcastDelegate::CountRole, count_text);
+            // The row elides long texts, so the tooltip carries the full title, author and count.
+            item->setToolTip(title + QLatin1Char('\n') + author + QLatin1Char('\n') + count_text);
+        }
+        const auto count = library_podcast_shows_->count();
+        const auto pick = previous >= 0 && previous < count ? previous : (count > 0 ? 0 : -1);
+        if (pick >= 0) library_podcast_shows_->setCurrentRow(pick);
+        podcast_show_row_ = pick;
+        library_podcast_shows_->setUpdatesEnabled(true);
+    }
+}
+
+void Window::showPodcastPane() {
+    if (!library_pane_stack_) return;
+    library_pane_stack_->setCurrentIndex(1);
+}
+
+void Window::showLibraryCategoriesPane() {
+    if (library_pane_stack_) library_pane_stack_->setCurrentIndex(0);
 }
 
 void Window::selectPodcastTreeRow(const QModelIndex& index) {
@@ -4306,6 +5522,60 @@ void Window::selectPodcastTreeRow(const QModelIndex& index) {
         }
     }
     updatePodcastActions();
+}
+
+QWidget* Window::createPodcastEmptyState(QWidget* parent) {
+    // The page without subscriptions: it names the empty catalogue and offers the two
+    // ways to fill it - a feed address or an import file (OPML/iTunes XML).
+    auto* panel = new QWidget(parent);
+    panel->setObjectName(QStringLiteral("podcastEmpty"));
+    auto* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->setSpacing(8);
+    layout->addStretch(1);
+    auto* title = new QLabel(panel);
+    title->setObjectName(QStringLiteral("podcastEmptyTitle"));
+    title->setTextFormat(Qt::PlainText);
+    title->setAlignment(Qt::AlignHCenter);
+    layout->addWidget(title);
+    auto* hint = new QLabel(panel);
+    hint->setObjectName(QStringLiteral("podcastEmptyHint"));
+    hint->setTextFormat(Qt::PlainText);
+    hint->setWordWrap(true);
+    hint->setAlignment(Qt::AlignHCenter);
+    layout->addWidget(hint);
+    auto* actions = new QVBoxLayout;
+    actions->setSpacing(6);
+    podcast_empty_subscribe_ = new QPushButton(panel);
+    podcast_empty_subscribe_->setObjectName(QStringLiteral("podcastEmptySubscribe"));
+    connect(podcast_empty_subscribe_, &QPushButton::clicked, this, &Window::subscribePodcast);
+    // One action per line: the import label is wider than a narrow page's half row, and
+    // a squeezed button cuts its text (the layout walk of qt-window-tests fails on it).
+    actions->addWidget(podcast_empty_subscribe_, 0, Qt::AlignHCenter);
+    podcast_empty_restore_ = new QPushButton(panel);
+    podcast_empty_restore_->setObjectName(QStringLiteral("podcastEmptyRestore"));
+    connect(podcast_empty_restore_, &QPushButton::clicked, this,
+            &Window::importPodcastSubscriptions);
+    actions->addWidget(podcast_empty_restore_, 0, Qt::AlignHCenter);
+    layout->addLayout(actions);
+    layout->addStretch(1);
+    return panel;
+}
+
+void Window::updatePodcastEmptyState() {
+    // No stored subscription: the tree would be an empty box, so the page explains the
+    // state and offers "Podcast abonnieren…" and the import of a subscriptions file.
+    if (!podcast_empty_ || !podcast_tree_view_) return;
+    const bool empty = !podcast_feeds_ || podcast_feeds_->rowCount() == 0;
+    if (auto* title = findChild<QLabel*>(QStringLiteral("podcastEmptyTitle")))
+        title->setText(text("Noch keine Podcast-Abos", "No podcast subscriptions yet"));
+    if (auto* hint = findChild<QLabel*>(QStringLiteral("podcastEmptyHint")))
+        hint->setText(text("Abonniere einen Feed oder stelle Abos aus einer Datei wieder her – "
+                           "OPML oder die XML-Version einer iTunes-Mediathek.",
+                           "Subscribe to a feed or restore subscriptions from a file - OPML or "
+                           "the XML export of an iTunes library."));
+    podcast_empty_->setVisible(empty);
+    podcast_tree_view_->setVisible(!empty);
 }
 
 void Window::refreshPodcastViews() {
@@ -4340,6 +5610,12 @@ void Window::refreshPodcastViews() {
     updatePodcastActions();
     // The settings strip follows the current show (podsyncHeader.py:249).
     updatePodcastFeedSettings();
+    // A catalogue without subscriptions shows the page's empty state instead of an
+    // empty tree.
+    updatePodcastEmptyState();
+    // The pane's subscription list follows the catalogue; the pick survives a refresh.
+    refreshPodcastShowList();
+    syncPodcastPageMode();
 }
 
 
@@ -4421,7 +5697,22 @@ void Window::pollPodcasts() {
         return;
     }
     const auto progress = podcasts_->progress();
-    if (!progress.active()) return;
+    if (!progress.active()) {
+        // Nothing runs: a finished download repaints its row without the ring.
+        if (podcast_tree_) podcast_tree_->setTransferProgress(-1, -1, -1);
+        return;
+    }
+    if (podcast_tree_) {
+        // The running episode shows a filling ring in its row (PodcastRowDelegate);
+        // -2 means the server announced no size.
+        const bool downloading = progress.task == PodcastTask::downloading;
+        podcast_tree_->setTransferProgress(
+            downloading ? progress.feed : -1, downloading ? progress.episode : -1,
+            downloading ? (progress.total > 0
+                               ? static_cast<int>(progress.received * 1000 / progress.total)
+                               : -2)
+                        : -1);
+    }
     podcast_progress_->show();
     if (progress.task == PodcastTask::downloading) {
         if (progress.total > 0) {
@@ -4657,12 +5948,17 @@ void Window::importPodcastSubscriptions() {
         start = portable + "/data/library";
     const auto selected = QFileDialog::getOpenFileName(
         this, text("Podcast-Abos importieren", "Import podcast subscriptions"), start,
-        text("Podcast-Abos und iTunes-Mediatheken (*.opml *.xml);;Alle Dateien (*)",
-             "Podcast subscriptions and iTunes libraries (*.opml *.xml);;All files (*)"));
+        text("Podcast-Abos und iTunes-Mediatheken (*.opml *.xml);;iTunes-Bibliothek (*.itl);;"
+             "Alle Dateien (*)",
+             "Podcast subscriptions and iTunes libraries (*.opml *.xml);;iTunes library "
+             "(*.itl);;All files (*)"));
     if (selected.isEmpty()) return;
     QString error;
     const auto references = read_subscriptions(fs_path(selected), error);
     if (!error.isEmpty()) {
+        // The readers name the format they found (and, for a binary library that
+        // cannot be read, the XML export as the way out) - the dialog shows that text
+        // instead of guessing from the file suffix.
         QMessageBox::warning(this, text("Import nicht möglich", "Import failed"), error);
         return;
     }
@@ -4788,6 +6084,12 @@ void Window::refreshPodcast() {
         podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(0, 0));
     const auto row = podcast_feed_table_->currentIndex().row();
     if (row < 0) return;
+    if (const auto wanted = podcasts_->feed(row); wanted && wanted->feed_url.empty()) {
+        // A show the device carries without a subscription: there is nothing to fetch.
+        setPodcastStatus(text("Diese Sendung liegt nur auf dem iPod — sie hat keine Feed-Adresse.",
+                              "This show only lives on the iPod - it has no feed address."));
+        return;
+    }
     podcasts_->refresh(row);
     setPodcastStatus(text("Feed wird geladen…", "Loading the feed…"));
     podcast_progress_->setRange(0, 0);
@@ -4803,7 +6105,11 @@ void Window::refreshAllPodcasts() {
     // rebuilds the lists once afterwards (:2651 _refresh_feed_list). The port's per-feed
     // chain stored the complete subscription document and rebuilt the episode tree after
     // every single feed, which is what made the window crawl.
-    const int count = static_cast<int>(podcasts_->feeds().size());
+    // Only real subscriptions can be refreshed: a show the device merely carries has
+    // no feed address (PodcastFeed::device_only).
+    int count = 0;
+    for (const auto& feed : podcasts_->feeds())
+        if (!feed.feed_url.empty()) ++count;
     if (count == 0) {
         setPodcastStatus(text("Keine Abos zum Aktualisieren", "No subscriptions to refresh"));
         return;
@@ -4841,6 +6147,19 @@ void Window::removePodcast() {
     const auto row = podcast_feed_table_->currentIndex().row();
     const auto feed = podcast_feeds_->feed(row);
     if (!feed) return;
+    if (feed->device_only || feed->feed_url.empty()) {
+        // Nothing to unsubscribe: the show is only on the device. Its episodes leave
+        // through "Vom iPod entfernen…".
+        QMessageBox::information(
+            this, text("Kein Abo auf diesem PC", "No subscription on this PC"),
+            text("„%1“ liegt nur auf dem iPod. Es gibt hier kein Abo zu beenden; die "
+                 "Folgen entfernt „Vom iPod entfernen…“.",
+                 "\"%1\" only lives on the iPod. There is no subscription to end here; "
+                 "\"Remove from iPod…\" deletes the episodes.")
+                .arg(QString::fromStdString(feed->title.empty() ? std::string("?")
+                                                                : feed->title)));
+        return;
+    }
     QMessageBox confirm(this);
     confirm.setIcon(QMessageBox::Warning);
     confirm.setWindowTitle(text("Abo entfernen", "Remove subscription"));
@@ -4865,7 +6184,7 @@ void Window::deleteSelection() {
     // view in front (the library page maps its proxy rows).
     if (!snapshot_ || selectedModelRows().empty()) return;
     if (snapshot_->host_index) removeFromIndex();
-    else removeSelectedTrack();
+    else removeSelectedTracks();
 }
 
 void Window::rescanLibrary() {
@@ -4935,7 +6254,7 @@ void Window::editLocalFileTags() {
 
     try {
         QFile file(QString::fromStdWString(file_path.wstring()));
-        if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Die Datei ist nicht lesbar.");
+        if (!file.open(QIODevice::ReadOnly)) throw UserError("window/file-unreadable", "Die Datei ist nicht lesbar.");
         const auto bytes = file.readAll();
         file.close();
         const std::span<const std::uint8_t> input(
@@ -4976,7 +6295,7 @@ void Window::editLocalFileTags() {
         rescanLibrary();
     } catch (const std::exception& error) {
         QMessageBox::warning(this, text("Tags bearbeiten", "Edit tags"),
-                             QString::fromUtf8(error.what()));
+                             user_error_text(error, english_));
     }
 }
 
@@ -5040,35 +6359,62 @@ void Window::chooseManualTransfer() {
 
 
 
-void Window::removeSelectedTrack() {
+void Window::removeSelectedTracks() {
+    if (!snapshot_ || !snapshot_->database || snapshot_->host_index || !table_ || !tracks_ ||
+        !table_->selectionModel()) {
+        statusBar()->showMessage(text("Kein Gerät geöffnet", "No device open"), 5000);
+        return;
+    }
+    // The list allows a multi-row selection (ExtendedSelection), so the removal takes
+    // every selected row: trackContextMenu.py:261-272 removes "N Track(s) from iPod"
+    // in one go.
+    std::vector<std::uint32_t> ids;
+    QString single;
+    for (const auto& index : table_->selectionModel()->selectedRows(0)) {
+        const auto* track = tracks_->track(index.row());
+        if (track == nullptr || track->id == 0) continue;
+        if (std::find(ids.begin(), ids.end(), track->id) == ids.end()) ids.push_back(track->id);
+        if (single.isEmpty())
+            single = track->title ? QString::fromStdString(*track->title)
+                                  : QString::number(track->id);
+    }
+    if (ids.empty()) {
+        statusBar()->showMessage(text("Keinen Titel gewählt", "No track selected"), 5000);
+        return;
+    }
+    const auto what = ids.size() == 1
+                          ? single
+                          : QString::number(static_cast<qulonglong>(ids.size())) +
+                                text(" ausgewählte Titel", " selected tracks");
+    removeTracksFromDevice(ids, what);
+}
+
+void Window::removeTracksFromDevice(const std::vector<std::uint32_t>& track_ids,
+                                    const QString& what) {
     const auto root = deviceRoot();
     if (!root) {
         statusBar()->showMessage(text("Kein Gerät geöffnet", "No device open"), 5000);
         return;
     }
+    if (track_ids.empty()) return;
     if (!snapshot_ || !snapshot_->database || snapshot_->host_index) return;
-    const auto* track = tracks_->track(table_->currentIndex().row());
-    if (!track) {
-        statusBar()->showMessage(text("Keinen Titel gewählt", "No track selected"), 5000);
-        return;
-    }
-    const auto label = track->title ? QString::fromStdString(*track->title) : QString::number(track->id);
-    // The draft proves that the database can lose this track and names the
-    // device file that goes with it; nothing is written before the consent.
+    // The draft proves that the database can lose these rows and names the device
+    // files that go with them; nothing is written before the consent.
     ipod::MediaRemovalDraft draft;
     try {
-        const std::uint32_t id = track->id;
         ipod::MediaRemovalOptions options(static_cast<std::int64_t>(std::time(nullptr)));
         options.device_time = read_device_time(*root, snapshot_->source_path);
-        draft = ipod::prepare_media_removal(*snapshot_->database, std::span<const std::uint32_t>(&id, 1), options);
+        draft = ipod::prepare_media_removal(*snapshot_->database,
+                                            std::span<const std::uint32_t>(track_ids), options);
     } catch (const std::exception& error) {
-        QMessageBox::warning(this, text("Vom iPod entfernen", "Remove from iPod"), string(error.what()));
+        QMessageBox::warning(this, text("Vom iPod entfernen", "Remove from iPod"),
+                             user_error_text(error, english_));
         return;
     }
     const auto question = QString(text("%1 wird vom iPod entfernt.\n\nDie Datei wird gelöscht und die "
                                        "Datenbank neu geschrieben. Eine Sicherung bleibt auf dem Gerät.",
                                        "%1 will be removed from the iPod.\n\nThe file is deleted and the "
-                                       "database is rewritten. A backup stays on the device.")).arg(label);
+                                       "database is rewritten. A backup stays on the device.")).arg(what);
     if (QMessageBox::question(this, text("Vom iPod entfernen", "Remove from iPod"), question) != QMessageBox::Yes)
         return;
     setBusy(true);
@@ -5085,12 +6431,59 @@ void Window::removeSelectedTrack() {
             .arg(static_cast<qulonglong>(draft.removed.size()))
             .arg(static_cast<qulonglong>(result.files_removed))
             .arg(static_cast<qulonglong>(draft.removed_playlist_entries)), 8000);
+        // Re-reading the device refreshes the list and, through updateHeading(), the
+        // reconciled states of the podcast catalogue.
         openDatabase(path(snapshot_->source_path));
     } catch (const std::exception& error) {
         setBusy(false);
-        QMessageBox::warning(this, text("Vom iPod entfernen", "Remove from iPod"), string(error.what()));
+        QMessageBox::warning(this, text("Vom iPod entfernen", "Remove from iPod"), user_error_text(error, english_));
     }
 }
+void Window::removeSelectedPodcastEpisodes() {
+    // podcastTree.py:216-218: the device tree offers "Vom iPod entfernen…" for an
+    // episode row and for a show row (then for all of its episodes on the device).
+    if (!podcasts_ || !podcasts_->opened() || podcast_local_ || !podcast_tree_ ||
+        !podcast_tree_view_ || !podcast_tree_view_->selectionModel())
+        return;
+    std::vector<std::uint32_t> ids;
+    QString single;
+    int episodes = 0;
+    const auto feeds = podcasts_->feeds();
+    const auto collect = [&](int feed, int episode) {
+        if (feed < 0 || feed >= static_cast<int>(feeds.size())) return;
+        const auto& show = feeds[static_cast<std::size_t>(feed)];
+        const auto take = [&](const PodcastEpisode& row) {
+            if (row.ipod_db_track_id == 0) return;
+            if (std::find(ids.begin(), ids.end(), row.ipod_db_track_id) != ids.end()) return;
+            ids.push_back(row.ipod_db_track_id);
+            ++episodes;
+            if (single.isEmpty()) single = QString::fromStdString(row.title);
+        };
+        if (episode >= 0) {
+            if (episode < static_cast<int>(show.episodes.size()))
+                take(show.episodes[static_cast<std::size_t>(episode)]);
+            return;
+        }
+        for (const auto& row : show.episodes) take(row);
+    };
+    for (const auto& index : podcast_tree_view_->selectionModel()->selectedIndexes()) {
+        if (index.column() != 0) continue;
+        const auto place = podcast_tree_->location(index);
+        if (place.feed < 0 || place.description) continue;
+        collect(place.feed, place.episode);
+    }
+    if (ids.empty()) {
+        statusBar()->showMessage(
+            text("Keine der gewählten Folgen liegt auf dem iPod.",
+                 "None of the selected episodes is on the iPod."),
+            5000);
+        return;
+    }
+    const auto what = episodes == 1 ? single
+                                    : QString::number(episodes) + text(" Folgen", " episodes");
+    removeTracksFromDevice(ids, what);
+}
+
 void Window::editSelectedTrack() {
     if (!snapshot_ || !snapshot_->database || snapshot_->host_index) return;
     const auto* track = tracks_ && table_ ? tracks_->track(table_->currentIndex().row()) : nullptr;
@@ -5366,6 +6759,39 @@ bool Window::showTrackEditor(std::uint32_t track_id) {
 }
 
 
+void Window::closeDatabases() {
+    // Port-only housekeeping, no menu entry: the reference has no "close" command
+    // (podsyncHeader.py:36-48) and forgets a source when the device disappears. The port
+    // needs the reset in one place because an ejected device leaves its files open
+    // (ejectDevice) and because a vanished source path must fall back to the empty start.
+    reader_.cancel(); poll_.stop(); debounce_.stop();
+    snapshot_.reset(); candidate_.reset(); host_snapshot_.reset(); device_snapshot_.reset();
+    host_filter_ = {}; device_filter_ = {};
+    // The parsed ArtworkDB and its thumbnails belong to the device that just closed.
+    artwork_catalog_.reset();
+    artwork_catalog_key_.clear();
+    artwork_cache_.clear();
+    tracks_->replace({}, {}); sources_->replace({}); pc_sources_->replace({});
+    pc_tree_->hide(); tree_->hide();
+    podcast_poll_.stop(); podcast_progress_->hide(); podcasts_->close(); podcast_root_.clear();
+    // A closed catalogue has no show, episode or task left: refreshPodcastViews()
+    // empties the lists and greys the podcast buttons and menu entries instead of
+    // leaving them clickable.
+    refreshPodcastViews();
+    podcast_refresh_running_ = false;
+    podcast_feeds_->replace({}); podcast_episodes_->replace({}); setPodcastStatus(QString{});
+    podcast_dock_->hide();
+    // A closed catalogue empties the pane's show list: the pane returns to the
+    // "Auf diesem PC" categories instead of an empty subscription list.
+    showLibraryCategoriesPane();
+    podcast_show_row_ = -1;
+    opening_ = false; committed_ = {}; requested_ = {}; setBusy(false);
+    heading_->clear(); search_->clear(); retranslate(); statusBar()->clearMessage();
+    // Closing a database shows no device: the card returns to its empty state
+    // (app.py:1346 self.sidebar.clearDeviceInfo()).
+    sidebar_snapshot_ = nullptr; sidebar_->clearDeviceInfo();
+}
+
 void Window::ejectDevice() {
     const auto root = deviceRoot();
     if (!root) {
@@ -5390,12 +6816,12 @@ void Window::ejectDevice() {
             QMessageBox::warning(this, text("iPod auswerfen", "Eject iPod"), QString::fromStdString(result.message));
             return;
         }
-        // The source path is gone: close the view exactly like the Close action.
-        if (close_->isEnabled()) close_->trigger();
+        // The source path is gone: close the view the way the old Close action did.
+        closeDatabases();
         statusBar()->showMessage(QString::fromStdString(result.message), 8000);
     } catch (const std::exception& error) {
         setBusy(false);
-        QMessageBox::warning(this, text("iPod auswerfen", "Eject iPod"), string(error.what()));
+        QMessageBox::warning(this, text("iPod auswerfen", "Eject iPod"), user_error_text(error, english_));
     }
 }
 void Window::checkDeviceIntegrity() {
@@ -5426,20 +6852,21 @@ void Window::checkDeviceIntegrity() {
             constexpr std::size_t limit = 12;
             for (const auto& missing : report.missing_files) {
                 if (result.details.size() >= limit) break;
-                result.details.push_back((missing.title.empty() ? std::string("(ohne Titel)") : missing.title) +
-                                         " \xE2\x80\x94 " + missing.location);
+                result.details.push_back({IntegrityDetail::Kind::missing_file, missing.title,
+                                          missing.location, 0});
             }
             for (const auto& orphan : report.orphan_files) {
                 if (result.details.size() >= limit) break;
-                result.details.push_back(orphan.filename().string());
+                result.details.push_back({IntegrityDetail::Kind::orphan_file,
+                                          orphan.filename().string(), {}, 0});
             }
             for (const auto& stale : report.stale_mappings) {
                 if (result.details.size() >= limit) break;
-                result.details.push_back("iOpenPod.json: " + stale.fingerprint + " \xE2\x86\x92 " +
-                                         std::to_string(stale.db_track_id));
+                result.details.push_back({IntegrityDetail::Kind::stale_mapping, stale.fingerprint,
+                                          {}, stale.db_track_id});
             }
             if (report.mapping_rebuild_required && result.details.size() < limit)
-                result.details.push_back("iOpenPod.json: needs a guarded rebuild");
+                result.details.push_back({IntegrityDetail::Kind::rebuild_required, {}, {}, 0});
         } catch (const std::exception& error) {
             result.ok = false;
             result.error = error.what();
@@ -5474,8 +6901,29 @@ void Window::pollIntegrity() {
     QString message = QString::fromStdString(outcome.summary);
     if (!outcome.details.empty()) {
         message += QStringLiteral("\n\n");
-        for (const auto& detail : outcome.details)
-            message += QString::fromStdString(detail) + QStringLiteral("\n");
+        for (const auto& detail : outcome.details) {
+            switch (detail.kind) {
+            case IntegrityDetail::Kind::missing_file:
+                message += (detail.text.empty() ? text("(ohne Titel)", "(untitled)")
+                                                : QString::fromStdString(detail.text)) +
+                           QStringLiteral(" — ") + QString::fromStdString(detail.location) +
+                           QLatin1Char('\n');
+                break;
+            case IntegrityDetail::Kind::orphan_file:
+                message += QString::fromStdString(detail.text) + QLatin1Char('\n');
+                break;
+            case IntegrityDetail::Kind::stale_mapping:
+                message += QStringLiteral("iOpenPod.json: ") +
+                           QString::fromStdString(detail.text) + QStringLiteral(" → ") +
+                           QString::number(detail.track_id) + QLatin1Char('\n');
+                break;
+            case IntegrityDetail::Kind::rebuild_required:
+                message += text("iOpenPod.json: braucht einen kontrollierten Neuaufbau",
+                                "iOpenPod.json: needs a guarded rebuild") +
+                           QLatin1Char('\n');
+                break;
+            }
+        }
         if (outcome.details.size() >= 12)
             message += text("… (gekürzt)", "… (shortened)");
     }
@@ -5523,7 +6971,7 @@ QString Window::deviceSummary() const {
         lines << text("Datenbank: ", "Database: ") + QString::number(info.database_version) +
                      (info.compressed ? text(" (komprimiert)", " (compressed)") : QString{});
     } catch (const std::exception& error) {
-        lines << QString::fromStdString(error.what());
+        lines << user_error_text(error, english_);
     }
     std::error_code error;
     const auto space = std::filesystem::space(*root, error);
@@ -6515,7 +7963,7 @@ void Window::changePhotoModel(const QString& title,
         QMessageBox::warning(this, title,
                              text("Die Photo Database konnte nicht geschrieben werden: ",
                                   "The Photo Database could not be written: ") +
-                                 QString::fromUtf8(error.what()));
+                                 user_error_text(error, english_));
     }
 }
 
@@ -6643,7 +8091,7 @@ void Window::addPhotos() {
         QMessageBox::warning(this, text("Fotos nicht gespeichert", "Photo Save Failed"),
                              text("Fotoänderungen konnten nicht auf dem iPod gespeichert werden:\n",
                                   "Could not save photo changes to the iPod:\n") +
-                                 QString::fromUtf8(error.what()));
+                                 user_error_text(error, english_));
         return;
     }
     refreshPhotoPage();
@@ -6743,7 +8191,7 @@ void Window::protectITunes() {
         QMessageBox::information(this, text("iTunes-Schutz", "iTunes protection"), describe(prefs));
     } catch (const std::exception& error) {
         setBusy(false);
-        QMessageBox::warning(this, text("iTunes-Schutz", "iTunes protection"), string(error.what()));
+        QMessageBox::warning(this, text("iTunes-Schutz", "iTunes protection"), user_error_text(error, english_));
     }
 }
 
@@ -6793,23 +8241,30 @@ void Window::commitPlayCounts() {
             .arg(static_cast<qulonglong>(result.changed_tracks)).arg(static_cast<qulonglong>(result.cleared.size())), 8000);
         openDatabase(path(snapshot_->source_path));
     } catch (const std::exception& error) {
-        QMessageBox::warning(this, text("Play Counts übernehmen", "Commit play counts"), string(error.what()));
+        QMessageBox::warning(this, text("Play Counts übernehmen", "Commit play counts"), user_error_text(error, english_));
     }
 }
 void Window::reconcilePodcasts() {
-    if (!podcasts_ || !podcasts_->opened() || !snapshot_ || snapshot_->host_index ||
-        !snapshot_->database)
-        return;
+    if (!podcasts_ || !podcasts_->opened()) return;
+    // The device's podcast tracks come from the device database, not from whatever the
+    // list shows: with a PC collection on screen (§94) the podcast page still belongs to
+    // the iPod. Without a device database there is nothing to reconcile.
+    const auto source = (snapshot_ && !snapshot_->host_index && snapshot_->database)
+                            ? snapshot_
+                            : device_snapshot_;
+    if (!source || !source->database) return;
     // Never fight a running task: it owns the stored state until it reports.
     if (podcasts_->progress().active()) return;
     bool changed = false;
     try {
-        const auto root = deviceRoot();
+        // The root of the database that carries the tracks, not the one on screen: the
+        // device keeps its own file even while a PC collection is shown.
+        const auto root = deviceRootOf(source);
         // Device timestamps are device-local: use the zone the device writes in
         // instead of assuming UTC, otherwise every played time is shifted.
-        const auto time = root ? read_device_time(*root, snapshot_->source_path)
+        const auto time = root ? read_device_time(*root, source->source_path)
                                : ipod::DeviceTimeContext::utc();
-        auto tracks = read_device_podcast_tracks(*snapshot_->database, time);
+        auto tracks = read_device_podcast_tracks(*source->database, time);
         // Fold in what the device played since the last sync. The file is only
         // read: the database is not rewritten here, so merging it again later
         // yields the same numbers instead of counting twice.
@@ -6943,7 +8398,7 @@ void Window::playAtIndex(int index) {
         if (!playback_store_) playback_store_ = std::make_unique<PlaybackStore>();
         if (!playback_journal_) playback_journal_ = std::make_unique<PlaybackJournal>(*playback_store_);
     } catch (const std::exception& error) {
-        QMessageBox::warning(this, text("Wiedergabe", "Playback"), string(error.what()));
+        QMessageBox::warning(this, text("Wiedergabe", "Playback"), user_error_text(error, english_));
         return;
     }
     // A previous file ends like a stop; its resume position stays stored.
@@ -7099,7 +8554,7 @@ void Window::addToPlaylist() {
             .arg(static_cast<qulonglong>(files.size()))
             .arg(static_cast<qulonglong>(entries.size())), 8000);
     } catch (const std::exception& error) {
-        QMessageBox::warning(this, text("Playlist bearbeiten", "Edit playlist"), string(error.what()));
+        QMessageBox::warning(this, text("Playlist bearbeiten", "Edit playlist"), user_error_text(error, english_));
     }
 }
 void Window::removeFromPlaylist() {
@@ -7127,7 +8582,7 @@ void Window::removeFromPlaylist() {
             .arg(static_cast<qulonglong>(files.size()))
             .arg(static_cast<qulonglong>(entries.size())), 8000);
     } catch (const std::exception& error) {
-        QMessageBox::warning(this, text("Playlist bearbeiten", "Edit playlist"), string(error.what()));
+        QMessageBox::warning(this, text("Playlist bearbeiten", "Edit playlist"), user_error_text(error, english_));
     }
 }
 void Window::removeFromIndex() {
@@ -7161,7 +8616,7 @@ void Window::removeFromIndex() {
         // Re-read the same collection so the view matches the index again.
         openHostIndex(path(snapshot_->source_path), snapshot_->configuration);
     } catch (const std::exception& error) {
-        QMessageBox::warning(this, text("PC-Index bearbeiten", "Edit PC index"), string(error.what()));
+        QMessageBox::warning(this, text("PC-Index bearbeiten", "Edit PC index"), user_error_text(error, english_));
     }
 }
 void Window::editPodcastSettings() {
@@ -7279,7 +8734,7 @@ void Window::applyPodcastSlots() {
         openDatabase(path(snapshot_->source_path));
     } catch (const std::exception& error) {
         setBusy(false);
-        QMessageBox::warning(this, text("Ablage anwenden", "Apply storage rules"), string(error.what()));
+        QMessageBox::warning(this, text("Ablage anwenden", "Apply storage rules"), user_error_text(error, english_));
     }
 }
 std::vector<Window::PodcastRow> Window::podcastRowsOfFeed(int feed_row) const {
@@ -7295,7 +8750,13 @@ std::vector<Window::PodcastRow> Window::podcastRowsOfFeed(int feed_row) const {
 }
 
 void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
-    if (!podcasts_ || podcasts_->progress().active()) return;
+    if (!podcasts_ || podcasts_->progress().active()) {
+        // A silently ignored click reads as "the download does not work"; say why.
+        if (podcasts_ && podcasts_->progress().active())
+            setPodcastStatus(text("Ein Vorgang läuft noch. Bitte gleich erneut versuchen.",
+                                  "A task is still running. Please try again shortly."));
+        return;
+    }
     // "Folgen laden" starts one download per row and skips the rows that cannot be
     // loaded any more (podcastTree.py:210 _can_download, localPodcastBrowser.py:287-292).
     for (const auto& row : rows) {
@@ -7309,7 +8770,15 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
             podcast_download_queue_.end())
             podcast_download_queue_.push_back(entry);
     }
-    if (podcast_download_queue_.empty()) return;
+    if (podcast_download_queue_.empty()) {
+        // Every selected episode already has a local copy or sits on the iPod.
+        setPodcastStatus(
+            text("Keine der gewählten Folgen kann geladen werden: sie sind bereits geladen "
+                 "oder auf dem iPod.",
+                 "None of the selected episodes can be loaded: they are already downloaded "
+                 "or on the iPod."));
+        return;
+    }
     startNextPodcastDownload();
 }
 
@@ -7545,7 +9014,7 @@ void Window::playPodcastEpisode(const PodcastRow& row) {
         if (!playback_journal_)
             playback_journal_ = std::make_unique<PlaybackJournal>(*playback_store_);
     } catch (const std::exception& error) {
-        QMessageBox::warning(this, text("Wiedergabe", "Playback"), string(error.what()));
+        QMessageBox::warning(this, text("Wiedergabe", "Playback"), user_error_text(error, english_));
         return;
     }
     if (player_->active() && playback_journal_) playback_journal_->stop();
@@ -7832,7 +9301,7 @@ void Window::transferPodcastRows(std::vector<PodcastRow> rows) {
     try {
         transfer_->start(*root, std::move(sources));
     } catch (const std::exception& error) {
-        statusBar()->showMessage(QString::fromUtf8(error.what()));
+        statusBar()->showMessage(user_error_text(error, english_));
         return;
     }
     progress_->setRange(0, 1);

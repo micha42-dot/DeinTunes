@@ -45,6 +45,11 @@ struct PodcastFeed {
     bool clear_when_listened = false;
     // "Zu Favoriten hinzufügen": the show-level mark of the podcast context menu.
     bool favorite = false;
+    // A show the device carries but nobody subscribed to. It has no feed address,
+    // its episodes are the device's own podcast tracks, and it is rebuilt from the
+    // database on every reconciliation — so it is never written to the
+    // subscription file (podcastTree.py shows such shows under their group name).
+    bool device_only = false;
 };
 
 // "3600", "60:00" or "1:00:00" -> seconds; anything else is 0.

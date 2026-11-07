@@ -24,7 +24,7 @@ target_compile_definitions(deintunes_zlib PUBLIC Z_PREFIX)
 target_compile_features(deintunes_zlib PRIVATE c_std_11)
 
 add_library(deintunes_ipod_core STATIC
-    src/database.cpp src/metadata.cpp src/device_time.cpp src/smart_playlist.cpp src/blake2b.cpp
+    src/database.cpp src/aes.cpp src/metadata.cpp src/device_time.cpp src/smart_playlist.cpp src/blake2b.cpp
     src/hash58.cpp src/mhod_codec.cpp src/record_codec.cpp src/database_rewrite.cpp src/database_rebuild.cpp src/database_references.cpp src/device_identities.cpp src/music_addition.cpp
     src/library_unicode.cpp src/library_index.cpp src/smart_evaluation.cpp src/smart_database.cpp src/smart_materialization.cpp
     src/smart_refresh.cpp src/hash72.cpp src/database_compression.cpp src/podcast_grouping.cpp src/artwork_database.cpp src/ithmb_codec.cpp
@@ -69,8 +69,17 @@ endif()
 include(CTest)
 option(DEINTUNES_BUILD_DESKTOP "Build the real Qt Widgets database viewer" OFF)
 if(DEINTUNES_BUILD_DESKTOP)
-    find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Sql Network)
-    add_library(deintunes_qt_view STATIC desktop/window.cpp desktop/sidebar.cpp desktop/sync_plan.cpp desktop/sync_policy.cpp desktop/sync_review.cpp desktop/library_sync.cpp desktop/library_sync_exec.cpp desktop/photo_image.cpp desktop/device_scan.cpp desktop/storage_report.cpp desktop/storage_breakdown.cpp desktop/storage_trim.cpp desktop/backup_store.cpp desktop/settings_store.cpp desktop/flow_layout.cpp desktop/playlist_store.cpp desktop/host_index.cpp desktop/host_index_writer.cpp desktop/podcast_feed.cpp desktop/podcast_store.cpp desktop/podcast_fetch.cpp desktop/podcast_artwork.cpp desktop/podcast_search.cpp desktop/podcast_download.cpp desktop/podcast_catalog.cpp desktop/podcast_model.cpp desktop/podcast_tree_model.cpp desktop/podcast_sync.cpp desktop/podcast_plan.cpp desktop/subscription_import.cpp desktop/playlist_file.cpp desktop/sync_playlist_files.cpp desktop/sync_playlist_planner.cpp desktop/sync_playlist_commit.cpp desktop/playback_store.cpp desktop/local_player.cpp desktop/transfer.cpp desktop/cover_art.cpp desktop/tag_normalizer.cpp desktop/track_editor.cpp desktop/file_tags.cpp desktop/library_backup.cpp desktop/smart_rules.cpp desktop/playlist_rules_dialog.cpp desktop/chapter_timeline.cpp desktop/track_field_help.cpp desktop/smart_selection.cpp)
+    # 6.9 is the floor the code needs (QSortFilterProxyModel::beginFilterChange); the
+    # pinned, verified SDK is 6.11.3 and the desktop is only tested against it.
+    find_package(Qt6 6.9 REQUIRED COMPONENTS Widgets Sql Network)
+    if(MSVC)
+        # Only the pinned MinGW 13.1.0 toolchain is built and tested for this target
+        # (DESKTOP-PLAN.md §1). Another compiler would produce a binary nobody verified,
+        # so the configure step stops here instead of shipping it.
+        message(FATAL_ERROR
+            "DEINTUNES_BUILD_DESKTOP needs the pinned MinGW toolchain (cpp/qt-sdk-manifest.json)")
+    endif()
+    add_library(deintunes_qt_view STATIC desktop/window.cpp desktop/sidebar.cpp desktop/sync_plan.cpp desktop/sync_policy.cpp desktop/sync_review.cpp desktop/library_sync.cpp desktop/library_sync_exec.cpp desktop/photo_image.cpp desktop/device_scan.cpp desktop/storage_report.cpp desktop/storage_breakdown.cpp desktop/storage_trim.cpp desktop/backup_store.cpp desktop/settings_store.cpp desktop/data_directory.cpp desktop/user_error.cpp desktop/window_artwork.cpp desktop/flow_layout.cpp desktop/playlist_store.cpp desktop/host_index.cpp desktop/host_index_writer.cpp desktop/podcast_feed.cpp desktop/podcast_store.cpp desktop/podcast_fetch.cpp desktop/podcast_artwork.cpp desktop/podcast_search.cpp desktop/podcast_download.cpp desktop/podcast_catalog.cpp desktop/podcast_model.cpp desktop/podcast_tree_model.cpp desktop/podcast_sync.cpp desktop/podcast_plan.cpp desktop/subscription_import.cpp desktop/playlist_file.cpp desktop/sync_playlist_files.cpp desktop/sync_playlist_planner.cpp desktop/sync_playlist_commit.cpp desktop/playback_store.cpp desktop/local_player.cpp desktop/transfer.cpp desktop/cover_art.cpp desktop/tag_normalizer.cpp desktop/track_editor.cpp desktop/file_tags.cpp desktop/library_backup.cpp desktop/smart_rules.cpp desktop/playlist_rules_dialog.cpp desktop/chapter_timeline.cpp desktop/track_field_help.cpp desktop/smart_selection.cpp)
     target_include_directories(deintunes_qt_view PUBLIC desktop)
     target_link_libraries(deintunes_qt_view PUBLIC deintunes_desktop_services Qt6::Widgets Qt6::Sql Qt6::Network)
     target_link_libraries(deintunes_qt_view PRIVATE deintunes_zlib)
@@ -133,6 +142,15 @@ if(DEINTUNES_BUILD_DESKTOP)
         # (tests/ui_shots.cpp). Run it with QT_QPA_PLATFORM=offscreen.
         add_executable(ui-shots tests/ui_shots.cpp)
         target_link_libraries(ui-shots PRIVATE deintunes_qt_view)
+        # `ui-shots --check` walks every page of a generated device fixture and fails
+        # the run when a text is cut off or a box is smaller than its hint. Without a
+        # device the capacity block of the sidebar stays hidden, which is how the
+        # clipped storage values stayed unnoticed. Both languages are checked because
+        # the wording decides the width.
+        add_test(NAME ui-layout-findings-de COMMAND ui-shots --check de)
+        add_test(NAME ui-layout-findings-en COMMAND ui-shots --check en)
+        set_tests_properties(ui-layout-findings-de ui-layout-findings-en PROPERTIES
+                             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         add_executable(playlist-rules-tests tests/playlist_rules_test.cpp)
         target_link_libraries(playlist-rules-tests PRIVATE deintunes_qt_view)
         add_test(NAME smart-playlist-editor COMMAND playlist-rules-tests)
@@ -174,7 +192,9 @@ if(DEINTUNES_BUILD_DESKTOP)
     target_link_libraries(podcast-store-tests PRIVATE deintunes_qt_view)
     add_test(NAME podcast-subscriptions COMMAND podcast-store-tests)
     add_executable(subscription-import-tests tests/subscription_import_test.cpp)
-    target_link_libraries(subscription-import-tests PRIVATE deintunes_qt_view)
+    # The fixtures build their own binary library, so the test needs the vendored zlib
+    # and the core's AES helper (linked through deintunes_qt_view).
+    target_link_libraries(subscription-import-tests PRIVATE deintunes_qt_view deintunes_zlib)
     add_test(NAME subscription-import COMMAND subscription-import-tests)
     add_executable(podcast-fetch-tests tests/podcast_fetch_test.cpp)
     target_link_libraries(podcast-fetch-tests PRIVATE deintunes_qt_view deintunes_zlib)

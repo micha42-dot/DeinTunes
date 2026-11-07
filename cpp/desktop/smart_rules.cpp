@@ -151,6 +151,9 @@ constexpr ActionRow k_int_actions[] = {
     {0x00000010, "ist gr\u00f6\u00dfer als", "is greater than"},
     {0x00000040, "ist kleiner als", "is less than"},
     {0x00000100, "ist im Bereich", "is in the range"},
+    // The negated range is a device action of its own (0x02000100) and iTunes offers
+    // it ("is not in the range"); the evaluator already understands it.
+    {0x02000100, "ist nicht im Bereich", "is not in the range"},
 };
 constexpr ActionRow k_date_actions[] = {
     {0x00000001, "ist", "is"},
@@ -158,6 +161,7 @@ constexpr ActionRow k_date_actions[] = {
     {0x00000010, "ist nach", "is after"},
     {0x00000040, "ist vor", "is before"},
     {0x00000100, "ist im Bereich", "is in the range"},
+    {0x02000100, "ist nicht im Bereich", "is not in the range"},
     {0x00000200, "in den letzten", "is in the last"},
     {0x02000200, "nicht in den letzten", "is not in the last"},
 };
@@ -318,6 +322,38 @@ const std::vector<SmartLimitSort>& smart_limit_sorts() {
         {0x80000017u, QStringLiteral("Niedrigste Wertung"), QStringLiteral("lowest rating")},
     };
     return sorts;
+}
+
+const std::vector<SmartSortOrder>& smart_sort_orders() {
+    // playlistEditor.py:1725-1735: the ids the reference offers as "Anzeigereihenfolge",
+    // with its German labels. The English names are the on-device field names.
+    static const std::vector<SmartSortOrder> orders = {
+        {1, QStringLiteral("Manuell"), QStringLiteral("manual")},
+        {3, QStringLiteral("Name"), QStringLiteral("song name")},
+        {4, QStringLiteral("Album"), QStringLiteral("album")},
+        {5, QStringLiteral("Künstler"), QStringLiteral("artist")},
+        {6, QStringLiteral("Datenrate"), QStringLiteral("bitrate")},
+        {7, QStringLiteral("Genre"), QStringLiteral("genre")},
+        {8, QStringLiteral("Art"), QStringLiteral("kind")},
+        {9, QStringLiteral("Geändert"), QStringLiteral("date modified")},
+        {10, QStringLiteral("Titelnummer"), QStringLiteral("track number")},
+        {11, QStringLiteral("Größe"), QStringLiteral("size")},
+        {12, QStringLiteral("Dauer"), QStringLiteral("time")},
+        {13, QStringLiteral("Jahr"), QStringLiteral("year")},
+        {14, QStringLiteral("Abtastrate"), QStringLiteral("sample rate")},
+        {15, QStringLiteral("Kommentar"), QStringLiteral("comment")},
+        {16, QStringLiteral("Hinzugefügt"), QStringLiteral("date added")},
+        {17, QStringLiteral("Equalizer"), QStringLiteral("equalizer")},
+        {18, QStringLiteral("Wiedergaben"), QStringLiteral("play count")},
+        {20, QStringLiteral("Zuletzt gespielt"), QStringLiteral("last played")},
+        {21, QStringLiteral("Disc-Nummer"), QStringLiteral("disc number")},
+        {22, QStringLiteral("Komponist"), QStringLiteral("composer")},
+        {23, QStringLiteral("Wertung"), QStringLiteral("rating")},
+        {24, QStringLiteral("Veröffentlicht"), QStringLiteral("release date")},
+        {25, QStringLiteral("BPM"), QStringLiteral("BPM")},
+        {26, QStringLiteral("Gruppierung"), QStringLiteral("grouping")},
+    };
+    return orders;
 }
 
 const std::vector<SmartDateUnit>& smart_date_units() {

@@ -3,25 +3,35 @@
 // reviewer without a display can look at the layout.
 //
 //   ui-shots [database] [language de|en]
+//   ui-shots --fixture <dir> [de|en]
+//   ui-shots --check            (walk a generated device fixture, fail on findings)
 //
 // Runs with QT_QPA_PLATFORM=offscreen; QWidget::grab() does not need a screen.
 #include "window.hpp"
+#include "playlist_rules_dialog.hpp"
+#include "smart_rules.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include "deintunes/ipod/record_codec.hpp"
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QSet>
 #include <QStringList>
 #include <QTableView>
+#include <QTemporaryDir>
 #include <QTextStream>
 #include <QThread>
 #include <QTreeView>
@@ -36,6 +46,8 @@ namespace {
 QString out_dir;
 // Every cut or squashed text found while walking the tree, as path plus reason.
 QStringList findings;
+// --check prints a single result line; the PNG paths would only clutter the log.
+bool quiet = false;
 
 QString widget_path(const QString& parent, const QWidget* widget) {
     const auto name = widget->objectName().isEmpty()
@@ -58,6 +70,7 @@ void dump(QWidget* widget, QTextStream& out, int depth, const QString& parent_pa
     QString text;
     if (const auto* label = qobject_cast<QLabel*>(widget)) text = label->text();
     else if (const auto* button = qobject_cast<QPushButton*>(widget)) text = button->text();
+    else if (const auto* check = qobject_cast<QCheckBox*>(widget)) text = check->text();
     else if (const auto* line = qobject_cast<QLineEdit*>(widget)) text = line->placeholderText();
     else if (const auto* combo = qobject_cast<QComboBox*>(widget))
         text = combo->currentText();
@@ -81,9 +94,10 @@ void dump(QWidget* widget, QTextStream& out, int depth, const QString& parent_pa
     // or line edit says nothing about its content, so those stay out.
     const auto* label = qobject_cast<QLabel*>(widget);
     const auto* button = qobject_cast<QPushButton*>(widget);
+    const auto* check = qobject_cast<QCheckBox*>(widget);
     QString problem;
-    if (!text.isEmpty() && widget->isVisible() && (label != nullptr || button != nullptr) &&
-        widget->width() > 0) {
+    if (!text.isEmpty() && widget->isVisible() &&
+        (label != nullptr || button != nullptr || check != nullptr) && widget->width() > 0) {
         if (label != nullptr && label->wordWrap()) {
             const auto needed = label->heightForWidth(widget->width());
             if (needed > widget->height() + 2)
@@ -103,6 +117,17 @@ void dump(QWidget* widget, QTextStream& out, int depth, const QString& parent_pa
     if (problem.isEmpty() && widget->isVisible() &&
         (widget->width() <= 0 || widget->height() <= 0))
         problem = QStringLiteral("**ZERO SIZE**");
+    // A side-pane list that scrolls horizontally hides the right-hand part of its rows
+    // (the episode count sits there); the lists fit their rows instead.
+    if (problem.isEmpty()) {
+        if (const auto* list = qobject_cast<QListWidget*>(widget);
+            list && list->isVisible() && list->horizontalScrollBar() &&
+            list->horizontalScrollBar()->maximum() > 0) {
+            problem = QStringLiteral("**SCROLL-HORIZONTAL** content is %1px wider than the "
+                                     "viewport")
+                          .arg(list->horizontalScrollBar()->maximum());
+        }
+    }
     if (!problem.isEmpty()) {
         out << QStringLiteral("  ") << problem;
         findings << path + QStringLiteral(": ") + problem;
@@ -141,7 +166,7 @@ void shoot(QWidget* widget, const QString& name) {
     const auto path = out_dir + QLatin1Char('/') + name + QStringLiteral(".png");
     if (!pixmap.save(path))
         std::cerr << "could not write " << path.toStdString() << "\n";
-    else
+    else if (!quiet)
         std::cout << path.toStdString() << "  " << pixmap.width() << "x" << pixmap.height()
                   << "\n";
 }
@@ -269,6 +294,43 @@ bool write(const QString& directory) {
         QFile payload(directory + QString::fromLatin1(name));
         if (!payload.open(QIODevice::WriteOnly) || payload.write("audio", 5) != 5) return false;
     }
+    // Two subscriptions of this device, so the podcast page shows its left pane list with a
+    // selected show, its episodes and the feed poll under the list instead of an empty page.
+    if (!QDir().mkpath(directory + QStringLiteral("/iPod_Control/iOpenPodPodcasts"))) return false;
+    QFile subscriptions(directory +
+                        QStringLiteral("/iPod_Control/iOpenPodPodcasts/subscriptions.json"));
+    if (!subscriptions.open(QIODevice::WriteOnly)) return false;
+    subscriptions.write(R"({
+  "version": 1,
+  "feeds": [
+    {"feed_url": "https://example.invalid/tagesblick.xml", "title": "Tagesblick",
+     "author": "Redaktion Tagesblick", "category": "News", "language": "de-de",
+     "episode_slots": 5, "fill_mode": "newest", "clear_when_listened": false,
+     "clear_older_than": "never", "clear_method": "remove",
+     "episodes": [
+       {"guid": "tb-3", "title": "Der Morgen in fünf Minuten",
+        "audio_url": "https://example.invalid/tb-3.mp3", "pub_date": 1794000000,
+        "duration_seconds": 312, "status": "downloaded", "play_count": 0},
+       {"guid": "tb-2", "title": "Was die Woche bringt",
+        "audio_url": "https://example.invalid/tb-2.mp3", "pub_date": 1793000000,
+        "duration_seconds": 1440, "status": "downloaded", "play_count": 1},
+       {"guid": "tb-1", "title": "Rückblick und Ausblick",
+        "audio_url": "https://example.invalid/tb-1.mp3", "pub_date": 1792000000,
+        "duration_seconds": 1920, "status": "on_ipod", "play_count": 0}
+     ]},
+    {"feed_url": "https://example.invalid/werkstatt.xml",
+     "title": "Werkstattgespräche über Handwerk, Werkzeuge und den Rest der Woche",
+     "author": "Studio Nord", "category": "Technology", "language": "de-de",
+     "episode_slots": 3, "fill_mode": "next", "clear_when_listened": true,
+     "clear_older_than": "1_month", "clear_method": "replace",
+     "episodes": [
+       {"guid": "wg-2", "title": "Über Werkzeuge und Wege",
+        "audio_url": "https://example.invalid/wg-2.mp3", "pub_date": 1792500000,
+        "duration_seconds": 2700, "status": "downloaded", "play_count": 0}
+     ]}
+  ]
+}
+)");
     return true;
 }
 } // namespace fixture
@@ -277,7 +339,19 @@ bool write(const QString& directory) {
 
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
-    out_dir = QStringLiteral("ui-shots");
+    QStringList arguments;
+    for (int index = 1; index < argc; ++index)
+        arguments << QString::fromLocal8Bit(argv[index]);
+    // --check is the gate: it generates its own device fixture, keeps everything in a
+    // temporary directory and fails the run when the walk reports a cut text.
+    const bool check = arguments.contains(QStringLiteral("--check"));
+    QTemporaryDir scratch;
+    if (check && !scratch.isValid()) {
+        std::cerr << "could not create the temporary directory\n";
+        return 1;
+    }
+    out_dir = check ? scratch.path() : QStringLiteral("ui-shots");
+    quiet = check;
     QDir().mkpath(out_dir);
 
     // ── fixture: a real iPod folder instead of a database path ─────────────
@@ -285,16 +359,27 @@ int main(int argc, char** argv) {
     // Writes <dir>/iPod_Control (SysInfo, iTunesDB, payload files) with the same
     // database shape the Qt tests use, so the device view can be reviewed without
     // hardware.
-    QString database = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{};
-    QString language = argc > 2 ? QString::fromLocal8Bit(argv[2]) : QString{};
-    if (database == QLatin1String("--fixture") && argc > 2) {
-        const auto directory = QString::fromLocal8Bit(argv[2]);
+    QString database = arguments.value(0);
+    QString language = arguments.value(1);
+    if (database == QLatin1String("--fixture") && arguments.size() > 1) {
+        const auto directory = arguments.value(1);
         if (!fixture::write(directory)) {
             std::cerr << "could not create the device fixture\n";
             return 1;
         }
         database = directory + QStringLiteral("/iPod_Control/iTunes/iTunesDB");
-        language = argc > 3 ? QString::fromLocal8Bit(argv[3]) : QString{};
+        language = arguments.value(2);
+    } else if (check) {
+        // The capacity block, the device card and the podcast pane only exist with a
+        // device, so the gate always opens the generated fixture. A trailing "de"/"en"
+        // selects the language the walk runs in.
+        const auto directory = QDir(scratch.path()).filePath(QStringLiteral("fixture"));
+        if (!fixture::write(directory)) {
+            std::cerr << "could not create the device fixture\n";
+            return 1;
+        }
+        database = directory + QStringLiteral("/iPod_Control/iTunes/iTunesDB");
+        language = arguments.contains(QStringLiteral("en")) ? QStringLiteral("en") : QString{};
     }
     const bool english = language == QLatin1String("en");
     Window window(english);
@@ -345,6 +430,41 @@ int main(int argc, char** argv) {
         }
     }
     dump_actions(&window, out);
+
+    // ── the smart playlist editor ────────────────────────────────────────────────
+    // A dialog cannot be reached from the window dump, so it is rendered on its own:
+    // the criteria panel with its column captions on the left, the "Optionen" rail on
+    // the right, the sentences and the live preview underneath.
+    {
+        const auto text_pair = [english](const char* german, const char* english_text) {
+            return QString::fromUtf8(english ? english_text : german);
+        };
+        SmartPlaylistDialog dialog(
+            {{900, QStringLiteral("Manuell")}, {901, QStringLiteral("Favoriten")}}, text_pair,
+            [](const QJsonObject&) {
+                SmartPreview preview;
+                preview.available = true;
+                preview.matches = 12;
+                preview.total = 58;
+                preview.titles = {QStringLiteral("Track 1"), QStringLiteral("Track 2"),
+                                  QStringLiteral("Track 3")};
+                return preview;
+            });
+        dialog.set_payload(smart_playlist_preset(QStringLiteral("Meistgehörte Titel")));
+        dialog.add_rule(SmartRule{0x03u, 0x0100000Au, QStringLiteral("Rock")});
+        dialog.show();
+        settle();
+        shoot(&dialog, QStringLiteral("10-playlist-rules"));
+        out << "\n\n########## Intelligente Playlist ##########\n";
+        dump(&dialog, out, 0, QString{});
+        out << "  Vorschau: «"
+            << dialog.findChild<QLabel*>(QStringLiteral("smartPlaylistPreview"))->text() << "»\n";
+        // The dialog's own minimum, so a later layout change that widens it shows up
+        // in the report instead of only in the PNG.
+        out << "  minimum: " << dialog.minimumSizeHint().width() << "x"
+            << dialog.minimumSizeHint().height() << "  actual: " << dialog.width() << "x"
+            << dialog.height() << "\n";
+    }
     // Model contents the widget dump cannot show: the loaded podcast catalogue proves
     // which data directory was really read.
     if (auto* tree = window.findChild<QTreeView*>(QStringLiteral("podcastPageTree"))) {
@@ -383,7 +503,7 @@ int main(int argc, char** argv) {
     for (const auto& finding : findings) out << "  " << finding << "\n";
     out.flush();
     report.close();
-    std::cout << (out_dir + QStringLiteral("/ui-dump.txt")).toStdString() << "\n";
+    if (!quiet) std::cout << (out_dir + QStringLiteral("/ui-dump.txt")).toStdString() << "\n";
     for (const auto& finding : findings)
         std::cout << "  BEFUND " << finding.toStdString() << "\n";
     // The pieces that carry most of the layout risk, on their own.
@@ -393,6 +513,14 @@ int main(int argc, char** argv) {
         shoot(table, QStringLiteral("08-track-table"));
     if (auto* tree = window.findChild<QTreeView*>(QStringLiteral("sourceTree")))
         shoot(tree, QStringLiteral("09-source-tree"));
+    if (check) {
+        // A finding appears once per page because the walk repeats the panes, so the
+        // gate counts the distinct ones.
+        const auto distinct = static_cast<int>(QSet<QString>(findings.begin(), findings.end()).size());
+        std::cout << "ui-shots --check (" << (english ? "en" : "de") << "): " << distinct
+                  << " finding(s)\n";
+        return distinct == 0 ? 0 : 3;
+    }
     return 0;
 }
 

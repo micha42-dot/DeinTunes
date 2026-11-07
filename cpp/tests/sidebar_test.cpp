@@ -123,7 +123,16 @@ void checks() {
     require(category(sidebar, kSidebarPlaylistCategory)->isVisible() &&
                 !category(sidebar, kSidebarPlaylistCategory)->isEnabled(),
             "A disabled category must stay visible");
-    require(reported.back() == kSidebarMusicCategory, "A disabled category kept the selection");
+    // sidebar.py:1216-1240 only rejects a *click* on a greyed row; the selection stays put
+    // when a running task greys the rows for a moment (sidebar.py:1154 re-homes hidden
+    // rows, not disabled ones).
+    require(reported.back() == kSidebarPlaylistCategory &&
+                sidebar.selectedCategory() == kSidebarPlaylistCategory,
+            "Greying a category moved the selection");
+    // sidebar.py:1216-1240: asking for the greyed row falls back to the first visible one.
+    sidebar.selectCategory(kSidebarPlaylistCategory, true);
+    require(reported.size() == 7 && reported.back() == kSidebarMusicCategory,
+            "Selecting a greyed category did not fall back");
     sidebar.setCategoryEnabled(kSidebarPlaylistCategory, true);
     require(category(sidebar, kSidebarPlaylistCategory)->isEnabled(), "A re-enabled category stays disabled");
     // ── eject and tag-fix state (dynamic properties) ──────────────────────

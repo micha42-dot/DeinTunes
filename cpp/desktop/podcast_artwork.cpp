@@ -2,6 +2,7 @@
 // Podcast artwork cache. Reference: retained iOpenPod podcasts/artwork.py
 // (cache_feed_artwork, prepare_artwork_bytes, resolve_local_artwork_path).
 #include "podcast_artwork.hpp"
+#include "path_text.hpp"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QEventLoop>
@@ -92,7 +93,7 @@ std::optional<std::filesystem::path> resolve_podcast_artwork(
                text.at(2) == QLatin1Char(':'))
             text.remove(0, 1);
     }
-    const auto path = std::filesystem::path(text.toStdString());
+    const auto path = fs_path(text);
     if (path.is_absolute()) return path;
     if (podcast_directory.empty()) return path;
     // A relative cache path belongs to the podcast directory (artwork.py:97-102).

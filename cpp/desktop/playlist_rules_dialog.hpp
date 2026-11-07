@@ -24,6 +24,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
+class QTimer;
 class QToolButton;
 class QVBoxLayout;
 
@@ -36,6 +37,19 @@ struct PlaylistOption {
     std::int64_t id = 0;
     QString title;
 };
+
+// The live preview of the editor: what the current rules would select, computed by
+// the window against the opened PC index (application/smart_playlist_preview.py).
+// `available` is false without an index; `error` carries why a rule cannot be
+// evaluated (a field the index does not carry, a missing playlist).
+struct SmartPreview {
+    bool available = false;
+    int matches = 0;
+    int total = 0;
+    QStringList titles;
+    QString error;
+};
+using PreviewLookup = std::function<SmartPreview(const QJsonObject&)>;
 
 // One editable rule: field, action and the value widget that fits the field
 // type. A field the port cannot evaluate is offered disabled, so an existing
@@ -130,7 +144,7 @@ private:
 class SmartPlaylistDialog final : public QDialog {
 public:
     SmartPlaylistDialog(const std::vector<PlaylistOption>& playlists, const TextPair& text,
-                        QWidget* parent = nullptr);
+                        PreviewLookup preview = {}, QWidget* parent = nullptr);
     // Reads a stored payload (Title, smart_playlist_rules, smart_playlist_data).
     void set_payload(const QJsonObject& payload);
     // The payload to store: title, rules, data and the reference's sort order.
@@ -141,6 +155,10 @@ public:
 
 private:
     void refresh_summary();
+    // The preview is recomputed after a short pause, so typing in a value field does
+    // not evaluate the whole library on every keystroke.
+    void schedule_preview();
+    void refresh_preview();
     // The "Manuell" switch owns the value and unit fields; "Nur markierte
     // Objekte einschränken" belongs to the same block and stays greyed while
     // the limit is off and it is not already active.
@@ -152,6 +170,7 @@ private:
 
     TextPair text_;
     QJsonObject extra_;
+    PreviewLookup preview_lookup_;
     // "Einschränkung" (playlistEditor.py:1413 "Regeln anwenden"): smart_playlist_
     // data["check_rules"]. Switching it off keeps the membership as it is.
     QCheckBox* rules_check_ = nullptr;
@@ -165,7 +184,11 @@ private:
     QComboBox* limit_sort_ = nullptr;
     QCheckBox* live_update_ = nullptr;
     QCheckBox* checked_only_ = nullptr;
+    // "Anzeigereihenfolge" (playlistEditor.py:1432-1449): stored as "sort_order".
+    QComboBox* display_sort_ = nullptr;
     QLabel* summary_ = nullptr;
+    QLabel* preview_ = nullptr;
+    QTimer* preview_timer_ = nullptr;
     QDialogButtonBox* buttons_ = nullptr;
 };
 

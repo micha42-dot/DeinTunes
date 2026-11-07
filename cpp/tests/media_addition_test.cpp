@@ -317,6 +317,46 @@ void checks() {
     require(podcast_draft.references.references_consistent(),
         "Podcast authoring produced inconsistent references");
 
+    // ── Long show notes: the reference clamps, it does not fail ─────────────
+    // Podcast notes regularly run to several thousand characters. mhod_writer.py:74-124
+    // clamps a string MHOD to 8192 UTF-16 bytes for comment, description and lyrics (4096
+    // for every other text) and drops a dangling high surrogate. The port compared its
+    // round trip against the *input*, so every episode with longer notes was rejected with
+    // "New media metadata exceeds the device text budget" and could not reach the iPod.
+    {
+        auto long_episode = episode;
+        long_episode.device_location = ":iPod_Control:Music:F00:EP2.mp3";
+        long_episode.title = "Episode 2";
+        long_episode.description = std::string(5000, 'A');
+        long_episode.comment = std::string(5000, 'C');
+        const auto draft = prepare_media_batch_addition(source, {&long_episode, 1}, settings);
+        const auto& row = draft.database->tracks.front();
+        require(metadata_text(*draft.database, row, 14).size() == 4096,
+            "A long description is not clamped to the reference's 4096 characters");
+        require(metadata_text(*draft.database, row, 8).size() == 4096,
+            "The comment copy of the notes is not clamped as well");
+        // A show name is identity text: shortening it would rename the show on the iPod
+        // without telling anyone, so it is refused instead of stored half.
+        auto long_name = long_episode;
+        long_name.device_location = ":iPod_Control:Music:F00:EP4.mp3";
+        long_name.title = "Episode 4";
+        long_name.description = "Short notes";
+        long_name.show_name = std::string(3000, 'B');
+        rejects([&] { prepare_media_batch_addition(source, {&long_name, 1}, settings); },
+            "A long show name was stored shortened");
+        // A surrogate pair at the cut is dropped whole: the text stays valid UTF-8 and
+        // loses only the pair, never a half character.
+        auto emoji_episode = long_episode;
+        emoji_episode.device_location = ":iPod_Control:Music:F00:EP3.mp3";
+        emoji_episode.title = "Episode 3";
+        emoji_episode.description =
+            std::string(4095, 'A') + "\xF0\x9F\x8E\xA7" + std::string(100, 'A');
+        const auto emoji_draft = prepare_media_batch_addition(source, {&emoji_episode, 1}, settings);
+        require(metadata_text(*emoji_draft.database, emoji_draft.database->tracks.front(), 14) ==
+                    std::string(4095, 'A'),
+            "A description cut inside a surrogate pair kept more than the pair");
+    }
+
     // ── Audiobook: M4B profile, spoken-word flags, audiobook category ──────
     auto book = track(MediaKind::audiobook, ":iPod_Control:Music:F01:BOOK.m4b", "Chapter 1");
     book.filetype = "m4b"; book.album = "A Book"; book.artist = "Narrator";

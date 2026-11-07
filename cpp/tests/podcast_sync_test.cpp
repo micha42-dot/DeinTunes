@@ -139,7 +139,7 @@ void removal_checks() {
     keep.episodes[0].status = std::string(podcast_status_on_ipod);
     keep.episodes[0].ipod_db_track_id = 5;
     keep.episodes[0].downloaded_path = "C:/cache/ep-1.mp3";
-    require(reconcile_feed(keep, {}, only({"C:/cache/ep-1.mp3"})), "A lost track must report a change");
+    require(reconcile_feed(keep, std::vector<DevicePodcastTrack>{}, only({"C:/cache/ep-1.mp3"})), "A lost track must report a change");
     require(keep.episodes[0].ipod_db_track_id == 0, "The stale track link was not cleared");
     require(keep.episodes[0].status == std::string(podcast_status_downloaded),
             "An existing file must fall back to downloaded");
@@ -148,7 +148,7 @@ void removal_checks() {
     auto gone = feed_with({episode("ep-1", "Folge 1", "https://example.invalid/ep-1.mp3")});
     gone.episodes[0].status = std::string(podcast_status_downloaded);
     gone.episodes[0].downloaded_path = "C:/cache/gone.mp3";
-    require(reconcile_feed(gone, {}, only({})), "A missing file must report a change");
+    require(reconcile_feed(gone, std::vector<DevicePodcastTrack>{}, only({})), "A missing file must report a change");
     require(gone.episodes[0].downloaded_path.empty(), "The path of a missing file was not cleared");
     require(gone.episodes[0].status == std::string(podcast_status_not_downloaded),
             "A missing file must fall back to not_downloaded");
@@ -157,13 +157,13 @@ void removal_checks() {
     auto running = feed_with({episode("ep-1", "Folge 1", "https://example.invalid/ep-1.mp3")});
     running.episodes[0].status = std::string(podcast_status_downloading);
     running.episodes[0].downloaded_path = "C:/cache/partial.mp3";
-    require(!reconcile_feed(running, {}, only({})), "A running transfer must not change");
+    require(!reconcile_feed(running, std::vector<DevicePodcastTrack>{}, only({})), "A running transfer must not change");
     require(running.episodes[0].status == std::string(podcast_status_downloading),
             "A running transfer must keep its status");
 
     // An untouched episode reports no change at all.
     auto fresh = feed_with({episode("ep-1", "Folge 1", "https://example.invalid/ep-1.mp3")});
-    require(!reconcile_feed(fresh, {}, only({})), "A clean episode must not report a change");
+    require(!reconcile_feed(fresh, std::vector<DevicePodcastTrack>{}, only({})), "A clean episode must not report a change");
 }
 
 void listened_checks() {
@@ -392,6 +392,46 @@ void probe() {
     }
 }
 
+void device_only_shows() {
+    // The podcast page lists what the device holds, not only the subscriptions this PC
+    // knows: tracks no feed claims become a show of their own (podcastTree.py groups
+    // the device's podcast tracks by show). They must never become a subscription.
+    std::vector<PodcastFeed> feeds(1);
+    feeds[0].feed_url = "https://example.invalid/abo.xml";
+    feeds[0].title = "Abonniert";
+    feeds[0].episodes = {episode("gemeldet", "Abonnierte Folge", "")};
+    feeds[0].episodes[0].ipod_db_track_id = 7;
+
+    std::vector<DevicePodcastTrack> tracks{
+        podcast_track(7, "Abonnierte Folge", "Abonniert"),
+        podcast_track(8, "Alte Folge", "Otherworld", "https://example.invalid/8.mp3"),
+        podcast_track(9, "Neueste Folge", "Otherworld", "https://example.invalid/9.mp3"),
+        podcast_track(10, "Einzelstück", "The Daily")};
+    tracks[1].media_type = 0x04;
+    tracks[1].date_added = 1700000000;
+    tracks[2].date_added = 1700086400;
+    tracks[3].date_added = 1690000000;
+    // A music track of the same album name is not a podcast row.
+    tracks.push_back(podcast_track(11, "Song", "Otherworld"));
+    tracks.back().media_type = 0x01;
+
+    const auto shows = device_only_podcast_feeds(tracks, feeds);
+    require(shows.size() == 2, "the device's unclaimed shows were not grouped: " +
+                                   std::to_string(shows.size()));
+    require(shows[0].title == "Otherworld" && shows[1].title == "The Daily",
+            "the derived shows are not ordered by name");
+    require(shows[0].device_only && shows[0].feed_url.empty(),
+            "a derived show must not look like a subscription");
+    require(shows[0].episodes.size() == 2,
+            "an episode of a subscribed show leaked into the derived list");
+    require(shows[0].episodes[0].ipod_db_track_id == 9 &&
+                shows[0].episodes[0].status == std::string(podcast_status_on_ipod),
+            "the derived episodes are not the device's own, newest first");
+    require(shows[1].episodes.size() == 1 && shows[1].episodes[0].guid == "device:10",
+            "a derived episode has no stable identity");
+    std::cout << "device-only shows ok\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -405,10 +445,12 @@ int main(int argc, char** argv) {
         removal_checks();
         listened_checks();
         device_read_checks();
+        device_only_shows();
         device_time_checks(std::filesystem::temp_directory_path() /
                            ("deintunes-device-time-" + std::to_string(std::random_device{}())));
-        std::cout << "Validated podcast reconciliation: matcher rules, playback takeover and "
-                     "device columns\n";
+        std::cout << "Validated podcast reconciliation: matcher rules, playback takeover, "
+                     "device columns and the shows the device carries without a "
+                     "subscription\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

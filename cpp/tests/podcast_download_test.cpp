@@ -50,9 +50,12 @@ public:
         bool reject_ranges = false;  // answer a range with 416
         int status = 200;
         int truncate_at = -1;        // announce more bytes than are sent
+        // Answer every path except this one with a 302 to it (a redirecting host).
+        QByteArray redirect_to;
     } response;
 
     int requests = 0;
+    int redirects = 0;
     QString last_range, last_if_range;
 
     LocalServer() {
@@ -83,6 +86,22 @@ private:
         }
         last_range = QString::fromLatin1(range);
         last_if_range = QString::fromLatin1(if_range);
+
+        // The requested path of the request line ("GET /episode.mp3 HTTP/1.0").
+        const auto request_line = QString::fromUtf8(request).section(QStringLiteral("\r\n"), 0, 0);
+        const auto path = request_line.section(QLatin1Char(' '), 1, 1);
+        if (!response.redirect_to.isEmpty() &&
+            path != QString::fromLatin1(response.redirect_to)) {
+            // A redirecting host answers with a 302 and no payload; the client has to ask
+            // the new location (Qt follows same-scheme redirects, the reference's requests
+            // library does the same).
+            ++redirects;
+            socket->write("HTTP/1.0 302 Found\r\nLocation: " + response.redirect_to +
+                          "\r\nContent-Length: 0\r\n\r\n");
+            socket->flush();
+            socket->disconnectFromHost();
+            return;
+        }
 
         int status = response.status;
         qint64 first = 0;
@@ -207,6 +226,27 @@ void download_checks(const fs::path& base) {
             "The partial file survived a finished transfer");
     require(!fs::exists(directory / (".podsync-" + identity + ".json")),
             "The resume manifest survived a finished transfer");
+
+    // ── a 302 redirect is followed ───────────────────────────────────────
+    // Podcast hosts redirect episode addresses (http→https, CDN); the reference downloads
+    // through requests, which follows them. The redirect answer must not decide the
+    // download - it used to end with "Unerwartete Downloadantwort: 302".
+    auto redirect_directory = fresh_directory(base, "redirect");
+    PodcastEpisode redirected;
+    redirected.guid = "ep-redirect";
+    redirected.audio_url = server.url().toStdString();
+    server.response.redirect_to = "/moved.mp3";
+    const auto redirects_before = server.redirects;
+    const auto redirected_result = download_local_episode(redirected, redirect_directory);
+    server.response.redirect_to.clear();
+    require(server.redirects == redirects_before + 1,
+            "The redirect answer was accepted as the download instead of being followed");
+    require(!redirected_result.reused_existing_file &&
+                read_all(redirected_result.path) == payload,
+            "The redirected download does not carry the whole payload");
+    require(redirected.status == std::string(podcast_status_downloaded) &&
+                redirected.size_bytes == payload.size(),
+            "The redirected download did not update the episode");
 
     // An existing file is reused instead of transferring again.
     const auto requests_before = server.requests;
@@ -377,7 +417,8 @@ int main(int argc, char** argv) {
         download_checks(base);
         std::error_code ignored;
         fs::remove_all(base, ignored);
-        std::cout << "Validated episode downloads: naming, resume, changed representation, 416 and refusals\n";
+        std::cout << "Validated episode downloads: naming, redirects, resume, changed "
+                     "representation, 416 and refusals\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

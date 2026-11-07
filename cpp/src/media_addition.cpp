@@ -46,13 +46,39 @@ void require_utf8(std::string_view value) {
 Bytes strict_text(std::uint32_t type, std::string_view value) {
     require_utf8(value);
     auto bytes = write_mhod_text(type, value);
-    if (!bytes.empty() && detail::decode_text(std::span<const std::uint8_t>(bytes).subspan(40, detail::read_le<std::uint32_t>(bytes, 28)), false) != value)
+    if (bytes.empty()) return bytes;
+    const auto written = detail::decode_text(
+        std::span<const std::uint8_t>(bytes).subspan(40, detail::read_le<std::uint32_t>(bytes, 28)),
+        false);
+    const auto stored = mhod_text_as_stored(type, value);
+    if (written != stored)
+        throw std::invalid_argument("New media metadata could not be encoded for the device");
+    // Show notes, the comment and lyrics are longer than the device budget by nature, so
+    // the reference's writer shortens them (mhod_writer.py:74-124: 8192 UTF-16 bytes).
+    // A shortened title or show name would silently rename the track, so those are
+    // refused instead of written half.
+    const bool long_text = type == 8 || type == 10 || type == 14;
+    if (written != value && !long_text)
         throw std::invalid_argument("New media metadata exceeds the device text budget");
     return bytes;
 }
 Bytes strict_url(std::uint32_t type, std::string_view value) {
     require_utf8(value);
     return write_mhod_url(type, value);
+}
+// The encoder's round trip alone, without the per-type budget: every field passes here
+// before a record is built, and the check per type happens in strict_text().
+void require_encodable(std::string_view value) {
+    require_utf8(value);
+    // Type 14 carries the largest budget (8192 UTF-16 bytes), so this tests the encoder
+    // and not the length.
+    const auto bytes = write_mhod_text(14, value);
+    if (bytes.empty()) return;
+    const auto written = detail::decode_text(
+        std::span<const std::uint8_t>(bytes).subspan(40, detail::read_le<std::uint32_t>(bytes, 28)),
+        false);
+    if (written != mhod_text_as_stored(14, value))
+        throw std::invalid_argument("New media metadata could not be encoded for the device");
 }
 void add_text(RecordDocument& record, std::uint32_t type, std::string_view value) {
     auto bytes = strict_text(type, value);
@@ -107,7 +133,7 @@ void validate_input(const NewMediaTrack& track, std::size_t& text_bytes) {
         &track.filetype_description};
     for (const auto* value : fields) budget_text(text_bytes, *value);
     validate_location(track.device_location, track.filetype);
-    for (const auto* value : fields) (void)strict_text(1, *value);
+    for (const auto* value : fields) require_encodable(*value);
     (void)strict_url(15, track.podcast_enclosure_url);
     (void)strict_url(16, track.podcast_rss_url);
     if (track.title.empty() || trim_unicode_whitespace(track.title) != track.title)

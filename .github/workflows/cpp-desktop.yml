@@ -32,7 +32,22 @@ jobs:
           foreach ($dll in @('libstdc++-6.dll','libgcc_s_seh-1.dll','libwinpthread-1.dll')) { Copy-Item -LiteralPath (Join-Path $compiler $dll) -Destination cpp/build-qt-ci }
       - name: Test real Qt models and workers
         run: ctest --test-dir cpp/build-qt-ci --output-on-failure
-      - name: Read real Python PC-index output including WAL
-        run: python cpp/tests/host_index_parity.py --executable cpp/build-qt-ci/host-index-tests.exe
+      - name: Compare every desktop service with the Python reference
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $env:GITHUB_WORKSPACE 'cpp/.cache/qt-sdk/sdk'
+          $compiler = Join-Path $sdk 'Tools/mingw1310_64/bin'
+          $qt = Join-Path $sdk '6.11.3/mingw_64'
+          $env:PATH = "$compiler;$qt/bin;$env:PATH"
+          # Same steps as scripts/build_cpp_desktop.ps1: every parity script that has a
+          # reference counterpart, then the standalone deployment and its runtime check.
+          pwsh -NoProfile -File scripts/build_cpp_desktop.ps1 -Configuration Release -Deploy -BuildPath cpp/build-qt-ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare all reference programs
         run: python scripts/check_cpp_reference.py --build-dir cpp/build-qt-ci --report cpp/build-qt-ci/reference-report.json
+      - name: Keep the standalone app as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeinTunes-desktop-windows
+          path: cpp/build-qt-ci/app
+          if-no-files-found: error

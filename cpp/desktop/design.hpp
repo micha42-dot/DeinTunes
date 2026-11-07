@@ -63,10 +63,19 @@ inline constexpr int HEADER_MARGIN_H = 16;       // podsyncHeader.py:22
 inline constexpr int HEADER_MARGIN_V = 6;        // podsyncHeader.py:22
 inline constexpr int HEADER_SPACING = 12;        // podsyncHeader.py:23
 inline constexpr int LIBRARY_PANE_WIDTH = 248;   // podsyncShell.py:15
-inline constexpr int LOCATION_BAR_HEIGHT = 28;   // libraryChrome.py:27
-inline constexpr int LOCATION_BAR_MARGIN_V = 4;  // libraryChrome.py:16
 inline constexpr int CONNECTION_PADDING_V = 5;   // podsyncHeader.py:317
 inline constexpr int CONNECTION_PADDING_H = 10;  // podsyncHeader.py:317
+// Artwork sizes of the lists. Each is a pixel value the reference fixes at its widget or
+// delegate; the port carried them as raw numbers in three files and they drifted apart
+// (§99: a 64 px icon in a 40 px show row, a 32 px cover in a 28 px track row).
+inline constexpr int ART_THUMB_SIZE = 32;       // MBListView.py:635 (track list column)
+inline constexpr int ART_ROW_HEIGHT = 36;       // MBListView.py:2025 (ART_THUMB_SIZE + 4)
+inline constexpr int TEXT_ROW_HEIGHT = 28;      // the list without the artwork column
+inline constexpr int PODCAST_TREE_ICON = 32;    // podcastTree.py:81
+inline constexpr int PODCAST_ROW_ICON = 32;     // podcastShowDelegate.py:49 (episode row)
+inline constexpr int PODCAST_CARD_ICON = 44;    // the port's card (podcastShowDelegate.py:62: 40)
+inline constexpr int PODCAST_FEED_ICON = 36;    // podcastBrowser.py:1837 (show list)
+inline constexpr int PODCAST_FEED_ROW_HEIGHT = 48;  // the port's two-line show row (§89)
 } // namespace design
 
 // ── palette (native/src/iopenpod/themes/podsync-dark.json) ──────────────────
@@ -171,7 +180,11 @@ QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {acc
 /* a drop over a category row marks that row (podcastDrag.py:31-36) */
 #sidebar QPushButton[podsyncDropActive="true"] { border: 2px solid {accent}; }
 #sidebar QLabel { background: transparent; border: none; }
-#locationBar { color: {text_primary}; font-size: {font_sm}pt; font-weight: 600; background: {canvas}; border: none; border-bottom: 1px solid {border_subtle}; }
+/* Empty states of the local pages: a page without content names what it lacks and
+   offers the action that fills it instead of staying a blank list. */
+#libraryEmpty, #podcastEmpty { background: transparent; }
+#libraryEmptyTitle, #podcastEmptyTitle { color: {text_primary}; font-size: {font_browser_title}pt; font-weight: 600; }
+#libraryEmptyHint, #podcastEmptyHint { color: {text_secondary}; }
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px 8px; color: {text_primary}; selection-background-color: {accent}; selection-color: {canvas}; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 1px solid {accent}; }
 QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_subtle}; selection-background-color: {accent}; selection-color: {canvas}; }
@@ -179,6 +192,12 @@ QPushButton { background: {surface}; border: 1px solid {border_subtle}; border-r
 QPushButton:hover { background: {surface_raised}; }
 QPushButton:pressed { background: {surface_hover}; }
 QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
+/* The feed poll under the subscription list is the pane's one action, so it carries the
+   accent instead of the sheet's neutral button (control.primary.fill, styles.py:517). */
+#podcastPageRefresh { background: {accent}; border: 1px solid {accent}; border-radius: {control_radius}px; color: {canvas}; padding: 6px 18px; min-width: 128px; font-weight: 600; text-align: center; }
+#podcastPageRefresh:hover { background: {accent_light}; border-color: {accent_light}; }
+#podcastPageRefresh:pressed { background: {accent}; border-color: {accent}; }
+#podcastPageRefresh:disabled { background: {background_alt}; border-color: {border_subtle}; color: {text_disabled}; }
 QTableView, QTreeView, QListView, QListWidget { background: {canvas}; alternate-background-color: {background_alt}; border: none; color: {text_primary}; selection-background-color: {surface_raised}; selection-color: #FFFFFF; }
 QHeaderView::section { background: {background_alt}; color: {text_tertiary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 5px 8px; font-weight: 600; }
 QTableCornerButton::section { background: {background_alt}; border: none; }

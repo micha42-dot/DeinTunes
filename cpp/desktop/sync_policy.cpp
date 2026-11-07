@@ -450,6 +450,11 @@ bool SessionInventory::additions(const std::vector<MediaFolderEntry>& entries, b
         for (const auto& file : current.files) {
             const auto file_key = folder_key(file);
             if (baseline->keys.contains(file_key)) continue;
+            // Two configured folders can overlap (a folder and one of its subfolders, or
+            // the same folder listed twice). The file is new for both baselines, but it
+            // belongs in the add list once: a second entry puts the same track on the
+            // device again, and the list shows the title twice.
+            if (added.keys.contains(file_key)) continue;
             added.keys.insert(file_key);
             added.files << file;
         }

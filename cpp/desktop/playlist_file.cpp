@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "playlist_file.hpp"
+#include "user_error.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -55,10 +56,12 @@ Bytes read_file(const std::filesystem::path& file) {
 
 void write_file(const std::filesystem::path& file, const Bytes& bytes) {
     std::ofstream output(file, std::ios::binary | std::ios::trunc);
-    if (!output) throw std::runtime_error("Die temporäre Playlist konnte nicht geschrieben werden.");
+    if (!output) throw UserError("playlist/temporary-file",
+                             "Die temporäre Playlist konnte nicht geschrieben werden.");
     output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     output.flush();
-    if (!output) throw std::runtime_error("Die temporäre Playlist konnte nicht geschrieben werden.");
+    if (!output) throw UserError("playlist/temporary-file",
+                             "Die temporäre Playlist konnte nicht geschrieben werden.");
 }
 
 bool valid_utf8(std::string_view text) {
