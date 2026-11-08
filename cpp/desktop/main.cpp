@@ -40,6 +40,13 @@ int fetch_feed_probe(const QString& url) {
 
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
+    // Ein sichtbarer Build-Stempel: Fenstertitel und Statusleiste nennen den
+    // Zeitpunkt dieser Übersetzung. Damit lässt sich ohne Rätselraten prüfen,
+    // welche Binary wirklich läuft.
+    const auto build_stamp = QStringLiteral("build %1 %2")
+                                 .arg(QString::fromLatin1(__DATE__),
+                                      QString::fromLatin1(__TIME__));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0-cpp-preview ") + build_stamp);
     // Windows blendet Menü-Icons standardmäßig aus; der Port malt seine eigenen
     // (theme_icon mit Glyphen-Fallback), also erzwingen wir ihre Anzeige.
     application.setAttribute(Qt::AA_DontShowIconsInMenus, false);
@@ -111,6 +118,10 @@ int main(int argc, char** argv) {
                                             : Qt::ColorScheme::Unknown);
     }
     deintunes::desktop::qt::Window window(language == "en"); window.show();
+    // Der Stempel muss ohne Suchen sichtbar sein: Fenstertitel und Statusleiste.
+    window.setWindowTitle(window.windowTitle() + QStringLiteral("  [") + build_stamp +
+                          QStringLiteral("]"));
+    window.statusBar()->showMessage(build_stamp, 20000);
     // Jedes Menü schaltet Icons getrennt: das Flag oben reicht nicht, jede
     // Aktion braucht setIconVisibleInMenu — sonst bleibt der Slot leer.
     for (auto* action : window.findChildren<QAction*>()) action->setIconVisibleInMenu(true);
