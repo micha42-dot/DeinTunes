@@ -24,7 +24,6 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
-class QTimer;
 class QToolButton;
 class QVBoxLayout;
 
@@ -37,19 +36,6 @@ struct PlaylistOption {
     std::int64_t id = 0;
     QString title;
 };
-
-// The live preview of the editor: what the current rules would select, computed by
-// the window against the opened PC index (application/smart_playlist_preview.py).
-// `available` is false without an index; `error` carries why a rule cannot be
-// evaluated (a field the index does not carry, a missing playlist).
-struct SmartPreview {
-    bool available = false;
-    int matches = 0;
-    int total = 0;
-    QStringList titles;
-    QString error;
-};
-using PreviewLookup = std::function<SmartPreview(const QJsonObject&)>;
 
 // One editable rule: field, action and the value widget that fits the field
 // type. A field the port cannot evaluate is offered disabled, so an existing
@@ -131,12 +117,13 @@ private:
     std::vector<Child> children_;
 };
 
-// The editor of one smart playlist: title, rules, limits and live updating.
-// Reference: SmartPlaylistEditor (playlistEditor.py:1160-1719).
+// The editor of one smart playlist: title, rules, limits and options.
+// Reference: SmartPlaylistEditor (playlistEditor.py:1160-1719), one column
+// like iTunes: title, match sentence, criteria scroll, limit row, switches.
 class SmartPlaylistDialog final : public QDialog {
 public:
     SmartPlaylistDialog(const std::vector<PlaylistOption>& playlists, const TextPair& text,
-                        PreviewLookup preview = {}, QWidget* parent = nullptr);
+                        QWidget* parent = nullptr);
     // Reads a stored payload (Title, smart_playlist_rules, smart_playlist_data).
     void set_payload(const QJsonObject& payload);
     // The payload to store: title, rules, data and the reference's sort order.
@@ -146,23 +133,17 @@ public:
     void add_rule(const SmartRule& rule);
 
 private:
-    void refresh_summary();
-    // The preview is recomputed after a short pause, so typing in a value field does
-    // not evaluate the whole library on every keystroke.
-    void schedule_preview();
-    void refresh_preview();
-    // The "Manuell" switch owns the value and unit fields; "Nur markierte
-    // Objekte einschränken" belongs to the same block and stays greyed while
-    // the limit is off and it is not already active.
+    // No preview/summary/display-order: iTunes shows none of them; the payload
+    // keeps its values untouched in extra_ (see set_extra).
+    void update_ok();
+    // The "Begrenzen auf" switch owns the value, unit and sort fields; "Nur
+    // markierte Titel" belongs to the same block and stays greyed while the
+    // limit is off and it is not already active.
     void sync_limit_state();
-    // The "Einschränkung" switch owns the whole criteria block: the rules, the
-    // "Regel/Gruppe hinzufügen" buttons follow its state on load and on toggle.
-    void sync_rules_state();
     SmartPreferences preferences() const;
 
     TextPair text_;
     QJsonObject extra_;
-    PreviewLookup preview_lookup_;
     QLineEdit* title_ = nullptr;
     SmartRuleGroupWidget* rules_ = nullptr;
     QToolButton* add_rule_button_ = nullptr;
@@ -173,11 +154,6 @@ private:
     QComboBox* limit_sort_ = nullptr;
     QCheckBox* live_update_ = nullptr;
     QCheckBox* checked_only_ = nullptr;
-    // "Anzeigereihenfolge" (playlistEditor.py:1432-1449): stored as "sort_order".
-    QComboBox* display_sort_ = nullptr;
-    QLabel* summary_ = nullptr;
-    QLabel* preview_ = nullptr;
-    QTimer* preview_timer_ = nullptr;
     QDialogButtonBox* buttons_ = nullptr;
 };
 

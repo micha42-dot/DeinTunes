@@ -520,23 +520,13 @@ int main(int argc, char** argv) {
 
     // ── the smart playlist editor ────────────────────────────────────────────────
     // A dialog cannot be reached from the window dump, so it is rendered on its own:
-    // the criteria panel with its column captions on the left, the "Optionen" rail on
-    // the right, the sentences and the live preview underneath.
+    // single column like iTunes: name, match sentence, criteria, limit, switches.
     {
         const auto text_pair = [english](const char* german, const char* english_text) {
             return QString::fromUtf8(english ? english_text : german);
         };
         SmartPlaylistDialog dialog(
-            {{900, QStringLiteral("Manuell")}, {901, QStringLiteral("Favoriten")}}, text_pair,
-            [](const QJsonObject&) {
-                SmartPreview preview;
-                preview.available = true;
-                preview.matches = 12;
-                preview.total = 58;
-                preview.titles = {QStringLiteral("Track 1"), QStringLiteral("Track 2"),
-                                  QStringLiteral("Track 3")};
-                return preview;
-            });
+            {{900, QStringLiteral("Manuell")}, {901, QStringLiteral("Favoriten")}}, text_pair);
         dialog.set_payload(smart_playlist_preset(QStringLiteral("Meistgehörte Titel")));
         dialog.add_rule(SmartRule{0x03u, 0x01000002u, QStringLiteral("Rock")});
         dialog.show();
@@ -544,8 +534,6 @@ int main(int argc, char** argv) {
         shoot(&dialog, QStringLiteral("10-playlist-rules"));
         out << "\n\n########## Intelligente Playlist ##########\n";
         dump(&dialog, out, 0, QString{});
-        out << "  Vorschau: «"
-            << dialog.findChild<QLabel*>(QStringLiteral("smartPlaylistPreview"))->text() << "»\n";
         // The dialog's own minimum, so a later layout change that widens it shows up
         // in the report instead of only in the PNG.
         out << "  minimum: " << dialog.minimumSizeHint().width() << "x"

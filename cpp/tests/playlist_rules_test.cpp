@@ -79,12 +79,14 @@ void stored_payload() {
     require(dialog.findChild<QLineEdit*>(QStringLiteral("smartPlaylistTitle"))->text() ==
                 QStringLiteral("Favoriten"),
             "the stored title was not loaded");
-    const auto* summary = dialog.findChild<QLabel*>(QStringLiteral("smartPlaylistSummary"));
-    require(summary != nullptr && summary->text().contains(QStringLiteral("Song Name contains")),
-            "the summary does not describe the stored rule");
-    require(summary->text().contains(
-                QStringLiteral("Limit to 10 hours, selected by most often played")),
-            "the limits are not summarized: " + summary->text().toStdString());
+    // iTunes shows no summary line; the rules panel carries the match sentence.
+    require(dialog.findChild<QLabel*>(QStringLiteral("smartPlaylistSummary")) == nullptr,
+            "the summary line should be gone (iTunes has none)");
+    require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchLabel")) != nullptr &&
+                dialog.findChild<QComboBox*>(QStringLiteral("smartRuleGroupConjunction")) !=
+                    nullptr &&
+                dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchTail")) != nullptr,
+            "the rules panel has no iTunes match sentence");
     require(dialog.findChild<QSpinBox*>(QStringLiteral("smartLimitValue"))->value() == 10,
             "the limit value was not loaded");
     require(!dialog.findChild<QCheckBox*>(QStringLiteral("smartLiveUpdate"))->isChecked(),
@@ -189,71 +191,107 @@ void field_conversion() {
     std::cout << "conversion ok\n";
 }
 
-void layout_and_preview() {
-    // The dialog reads like iTunes: the match sentence over the criteria, an
-    // "Optionen" rail beside them, the display order and a live preview underneath.
-    int calls = 0;
-    SmartPlaylistDialog dialog(
-        options(), german(),
-        [&calls](const QJsonObject& payload) {
-            ++calls;
-            SmartPreview preview;
-            preview.available = true;
-            preview.total = 58;
-            const auto rules = parse_smart_rules(
-                payload.value(QStringLiteral("smart_playlist_rules")).toObject());
-            preview.matches = rules.entries.empty() ? 58 : 12;
-            if (!rules.entries.empty()) preview.titles = {QStringLiteral("Track 1")};
-            return preview;
-        });
+void single_column_dialog() {
+    // The dialog reads like iTunes: one column with the match sentence over the
+    // criteria, the limit block, two switches, OK/Cancel. No rail, no summary,
+    // no preview, no display order.
+    SmartPlaylistDialog dialog(options(), german());
     dialog.set_payload(QJsonObject{{QStringLiteral("Title"), QStringLiteral("Neu")}});
     settle();
     // iTunes has no column captions: one row = field/operator/value, named by
     // the match sentence above the list, not by a caption row.
     require(dialog.findChildren<QLabel*>(QStringLiteral("smartRuleColumn")).isEmpty(),
             "the criteria rows still carry column captions");
-    // iTunes' own head line, not a panel title: "Treffen zu [Alle|Beliebige]
-    // folgende Kriterien:" directly above the criteria list.
+    // iTunes' own head line: "Entspricht [Alle|Beliebige] der folgenden Regeln:"
+    // directly above the criteria list.
     require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchLabel")) != nullptr &&
-                dialog.findChild<QComboBox*>(QStringLiteral("smartRuleGroupConjunction")) != nullptr &&
+                dialog.findChild<QComboBox*>(QStringLiteral("smartRuleGroupConjunction")) !=
+                    nullptr &&
                 dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchTail")) != nullptr,
             "the rules panel has no iTunes match sentence");
-    auto* rail = dialog.findChild<QFrame*>(QStringLiteral("smartOptionsRail"));
-    require(rail != nullptr &&
-                dialog.findChild<QCheckBox*>(QStringLiteral("smartLimitCheck"))->parentWidget() ==
-                    rail &&
-                dialog.findChild<QComboBox*>(QStringLiteral("smartSortOrder"))->parentWidget() ==
-                    rail,
-            "the limits and the display order do not sit in the options rail");
+    // No rail, no summary, no preview, no display order: iTunes shows none.
+    require(dialog.findChild<QFrame*>(QStringLiteral("smartOptionsRail")) == nullptr,
+            "the options rail should be gone (iTunes is single-column)");
+    require(dialog.findChild<QLabel*>(QStringLiteral("smartPlaylistSummary")) == nullptr,
+            "the summary line should be gone (iTunes has none)");
+    require(dialog.findChild<QLabel*>(QStringLiteral("smartPlaylistPreview")) == nullptr,
+            "the preview line should be gone (iTunes has none)");
+    require(dialog.findChild<QComboBox*>(QStringLiteral("smartSortOrder")) == nullptr,
+            "the display order should be gone (iTunes has none)");
+    // The limit block sits below the criteria: switch + value + unit, then sort.
+    require(dialog.findChild<QCheckBox*>(QStringLiteral("smartLimitCheck")) != nullptr &&
+                dialog.findChild<QSpinBox*>(QStringLiteral("smartLimitValue")) != nullptr &&
+                dialog.findChild<QComboBox*>(QStringLiteral("smartLimitType")) != nullptr &&
+                dialog.findChild<QComboBox*>(QStringLiteral("smartLimitSort")) != nullptr,
+            "the limit block is incomplete");
+    require(dialog.findChild<QCheckBox*>(QStringLiteral("smartLiveUpdate")) != nullptr &&
+                dialog.findChild<QCheckBox*>(QStringLiteral("smartCheckedOnly")) != nullptr,
+            "the two switches are missing");
+    require(dialog.findChild<QDialogButtonBox*>(QStringLiteral("smartPlaylistButtons")) !=
+                    nullptr,
+            "the dialog has no OK/Cancel buttons");
+    // OK stays disabled without a title; typing enables it.
+    {
+        SmartPlaylistDialog empty(options(), german());
+        empty.set_payload(QJsonObject{});
+        settle();
+        auto* empty_buttons =
+            empty.findChild<QDialogButtonBox*>(QStringLiteral("smartPlaylistButtons"));
+        require(empty_buttons != nullptr &&
+                    !empty_buttons->button(QDialogButtonBox::Ok)->isEnabled(),
+                "a playlist without a title must not be storable");
+        auto* empty_title = empty.findChild<QLineEdit*>(QStringLiteral("smartPlaylistTitle"));
+        require(empty_title != nullptr, "the dialog has no title field");
+        empty_title->setText(QStringLiteral("Neu"));
+        settle();
+        require(empty_buttons->button(QDialogButtonBox::Ok)->isEnabled(),
+                "the dialog stays blocked after a title");
+    }
+    auto* title = dialog.findChild<QLineEdit*>(QStringLiteral("smartPlaylistTitle"));
+    require(title != nullptr, "the dialog has no title field");
+    require(title->text() == QStringLiteral("Neu"), "the title did not survive");
 
-    // A rule change re-runs the preview, which names the selection and its size.
+    // One criterion: typing into its value reaches the payload.
     dialog.add_rule(SmartRule{});
-    settle_for(400);
-    auto* preview = dialog.findChild<QLabel*>(QStringLiteral("smartPlaylistPreview"));
-    require(preview != nullptr && calls > 0, "the preview was never computed");
-    require(preview->text().contains(QStringLiteral("12 von 58")),
-            "the preview does not count the matches: " + preview->text().toStdString());
-    require(preview->text().contains(QStringLiteral("Track 1")),
-            "the preview does not name the first matches: " + preview->text().toStdString());
-
-    // "Anzeigereihenfolge" is the payload's sort_order, in both directions.
-    auto* order = dialog.findChild<QComboBox*>(QStringLiteral("smartSortOrder"));
-    require(order != nullptr && order->count() == smart_sort_orders().size(),
-            "the display order offers the reference's choices");
-    require(order->findData(3) >= 0, "the display order lacks \"Name\" (3)");
-    // The limit sort keeps iTunes' thirteen choices, including the reverse ("least")
-    // variants that carry bit 31 (spl_evaluator.py:369-370).
-    auto* limit_sort = dialog.findChild<QComboBox*>(QStringLiteral("smartLimitSort"));
-    require(limit_sort != nullptr && limit_sort->count() == smart_limit_sorts().size(),
-            "the limit sort does not offer the reference's choices");
-    require(limit_sort->findData(static_cast<qlonglong>(0x80000010)) >= 0 &&
-                limit_sort->findData(static_cast<qlonglong>(0x80000017)) >= 0,
-            "the reverse limit sorts are missing");
-    order->setCurrentIndex(order->findData(3));
     settle();
-    require(dialog.payload().value(QStringLiteral("sort_order")).toInteger() == 3,
-            "the display order does not reach the payload");
-    std::cout << "layout and preview ok\n";
+    auto* row = dialog.findChild<QLineEdit*>(QStringLiteral("smartRuleValue"));
+    require(row != nullptr, "a string rule must offer a text value");
+    row->setText(QStringLiteral("Jazz"));
+    settle();
+    const auto stored = dialog.payload();
+    require(stored.value(QStringLiteral("Title")).toString() == QStringLiteral("Neu"),
+            "the title did not reach the payload: " +
+                stored.value(QStringLiteral("Title")).toString().toStdString());
+    require(stored.value(QStringLiteral("smart_playlist_rules"))
+                    .toObject()[QStringLiteral("conjunction")] == QStringLiteral("AND"),
+            "the default conjunction should be AND");
+    // sort_order stays 1 ("Manuell") like a stored regular playlist.
+    require(stored.value(QStringLiteral("sort_order")).toInteger() == 1,
+            "the sort order should stay 1 (no display order)");
+
+    // "Add rule" adds a second row to the open group: iTunes' round "+" adds a
+    // criterion, the group button nests them.
+    auto* add = dialog.findChild<QToolButton*>(QStringLiteral("smartRuleAdd"));
+    require(add != nullptr, "the editor has no add-rule button");
+    add->click();
+    settle();
+    require(dialog.findChildren<QLineEdit*>(QStringLiteral("smartRuleValue")).size() >= 1,
+            "the second rule did not appear");
+
+    // "Add group" adds a nested OR group.
+    auto* add_group = dialog.findChild<QToolButton*>(QStringLiteral("smartRuleAddGroup"));
+    require(add_group != nullptr, "the editor has no add-group button");
+    add_group->click();
+    settle();
+    const auto grouped = dialog.payload()
+                             .value(QStringLiteral("smart_playlist_rules"))
+                             .toObject()[QStringLiteral("rules")]
+                             .toArray();
+    require(grouped.size() >= 2 && grouped.last().toObject().contains(QStringLiteral("group")) &&
+                grouped.last().toObject()[QStringLiteral("group")].toObject().contains(
+                    QStringLiteral("conjunction")),
+            "nesting a group did not reach the payload");
+    std::cout << "single column ok\n";
 }
 
 } // namespace
@@ -264,9 +302,9 @@ int main(int argc, char** argv) {
         stored_payload();
         editing_rows();
         field_conversion();
-        layout_and_preview();
+        single_column_dialog();
         std::cout << "Validated the smart playlist editor: stored payloads, rule rows, a nested "
-                     "group, the limits, the star conversion, the layout and its live preview\n";
+                     "group, the limits, the star conversion and the single-column dialog\n";
         return 0;
     } catch (const std::exception& failure) {
         std::cerr << "playlist-rules: " << failure.what() << "\n";

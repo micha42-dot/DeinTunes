@@ -8,14 +8,12 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTimeZone>
-#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -24,17 +22,6 @@
 
 namespace deintunes::desktop::qt {
 namespace {
-
-// Calm dialog buttons: no focus rectangle, readable minimum size.
-inline QPushButton* make_dialog_button(const QString& text, QWidget* parent, const char* name) {
-    auto* button = new QPushButton(text, parent);
-    button->setObjectName(QString::fromLatin1(name));
-    button->setFocusPolicy(Qt::NoFocus);
-    button->setMinimumHeight(32);
-    button->setMinimumWidth(96);
-    button->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
-    return button;
-}
 
 // Every widget the editor creates carries a name, so the window test can find it
 // the same way it finds the rest of the window.
@@ -67,12 +54,12 @@ SmartRuleRowWidget::SmartRuleRowWidget(const std::vector<PlaylistOption>& playli
     // The dropdowns would otherwise take the width of their widest entry ("Zuletzt
     // gespielt – älteste"), which stretches the whole dialog.
     field_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    field_->setMinimumContentsLength(14);
+    field_->setMinimumContentsLength(11);
     populate_fields();
     action_ = new QComboBox(this);
     action_->setObjectName(QStringLiteral("smartRuleAction"));
     action_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    action_->setMinimumContentsLength(11);
+    action_->setMinimumContentsLength(9);
     populate_actions();
     value_ = new QFrame(this);
     value_->setLayout(new QHBoxLayout());
@@ -381,8 +368,7 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
     // exactly that arrangement), so the root group needs no header of its own.
     conjunction_ = new QComboBox(this);
     conjunction_->setObjectName(QStringLiteral("smartRuleGroupConjunction"));
-    conjunction_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    conjunction_->setMinimumContentsLength(16);
+    conjunction_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     conjunction_->addItem(text_("alle", "all"), QStringLiteral("AND"));
     conjunction_->addItem(text_("einer", "any"), QStringLiteral("OR"));
     connect(conjunction_, &QComboBox::currentIndexChanged, this, [this] { notify(); });
@@ -561,16 +547,16 @@ SmartRuleGroup SmartRuleGroupWidget::group() const {
 }
 
 SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& playlists,
-                                         const TextPair& text, PreviewLookup preview,
+                                         const TextPair& text,
                                          QWidget* parent)
-    : QDialog(parent), text_(text), preview_lookup_(std::move(preview)) {
+    : QDialog(parent), text_(text) {
     setObjectName(QStringLiteral("smartPlaylistDialog"));
     setWindowTitle(text_("Intelligente Playlist", "Smart playlist"));
 
     auto* layout = new QVBoxLayout(this);
 
-    // The classic form of the requested examples labels every field; a bare
-    // line edit left the user guessing what it was for.
+    // Single column like iTunes: title, match sentence, scroll area, limit row,
+    // two switches, OK/Cancel.
     auto* name_row = new QHBoxLayout();
     name_row->addWidget(new QLabel(text_("Name:", "Name:"), this));
     title_ = new QLineEdit(this);
@@ -579,34 +565,15 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     name_row->addWidget(title_, 1);
     layout->addLayout(name_row);
 
-    // Two columns like the reference (playlistEditor.py:1229-1457): the criteria on
-    // the left where they are edited, the switches and the limits in an "Optionen"
-    // rail on the right. One long stack read like a form, not like an editor.
-    auto* body = new QHBoxLayout();
-    auto* rules_column = new QVBoxLayout();
-    auto* scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    // The content's own width hint must not decide the dialog's width; the panel
-    // keeps the width the two-column body gives it.
-    scroll->setSizeAdjustPolicy(QAbstractScrollArea::AdjustIgnored);
-    // A rule row carries two menus and a value field; the scroll area must not turn
-    // that into the dialog's minimum width (it opened 1200 px wide otherwise).
-    scroll->setMinimumSize(360, 160);
-    scroll->setObjectName(QStringLiteral("smartRulesScroll"));
-    rules_ = new SmartRuleGroupWidget(playlists, text, true, scroll);
-    rules_->changed = [this] {
-        refresh_summary();
-        schedule_preview();
-    };
-    scroll->setWidget(rules_);
-
-    // iTunes head line in one row' own head line: "Entspricht [Alle|Beliebige]
-    // der folgenden Regeln:" — the match sentence directly above the criteria list,
-    // with small round "+" (rule) and grouping "+" at its right edge.
+    // iTunes match sentence: "Entspricht [Alle|Beliebige] der folgenden Regeln:"
+    // directly above the criteria list, with add buttons at its right edge.
     auto* rules_header = new QHBoxLayout();
     auto* match_lead = new QLabel(text_("Entspricht", "Match"), this);
     match_lead->setObjectName(QStringLiteral("smartRulesMatchLabel"));
     rules_header->addWidget(match_lead);
+    rules_ = new SmartRuleGroupWidget(playlists, text, true, this);
+    rules_->changed = [this] { update_ok(); };
+    connect(title_, &QLineEdit::textChanged, this, [this] { update_ok(); });
     rules_header->addWidget(rules_->conjunction());
     auto* match_tail =
         new QLabel(text_("der folgenden Regeln:", "of the following rules:"), this);
@@ -620,58 +587,42 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     add_rule_button_->setFixedSize(28, 28);
     connect(add_rule_button_, &QToolButton::clicked, this, [this] {
         rules_->add_rule(SmartRule{});
-        refresh_summary();
-        schedule_preview();
+        update_ok();
     });
     add_group_button_ = new QToolButton(this);
     add_group_button_->setObjectName(QStringLiteral("smartRuleAddGroup"));
-    add_group_button_->setText(QStringLiteral("…"));
+    add_group_button_->setText(QStringLiteral("Gruppe"));
     add_group_button_->setToolTip(text_("Gruppe hinzufügen (Regeln gruppieren)", "Add group (nest rules)"));
-    add_group_button_->setFixedSize(28, 28);
+    // Text-Button: Breite aus dem Label ("Gruppe"), kein 28px-Quadrat.
     connect(add_group_button_, &QToolButton::clicked, this, [this] {
         SmartRuleGroup group;
         group.conjunction = QStringLiteral("OR");
         rules_->add_group(group);
-        refresh_summary();
-        schedule_preview();
     });
     rules_header->addWidget(add_rule_button_);
     rules_header->addWidget(add_group_button_);
-    rules_column->addLayout(rules_header);
+    layout->addLayout(rules_header);
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName(QStringLiteral("smartRulesScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(rules_);
 
     // The head line already says what the conjunction means, so the extra
     // criteria row with its invented "Einschränkung" label goes away. The
     // reference's "Regeln anwenden" is the live-update switch below.
 
-    rules_column->addWidget(scroll, 1);
+    layout->addWidget(scroll, 1);
+    auto* rail_layout = new QVBoxLayout();
 
-    // What the rules read as, and what they currently select. The sentences answer
-    // "have I built the rule I meant?", the preview answers "does it find anything?".
-    summary_ = new QLabel(this);
-    summary_->setObjectName(QStringLiteral("smartPlaylistSummary"));
-    summary_->setWordWrap(true);
-    rules_column->addWidget(summary_);
-    preview_ = new QLabel(this);
-    preview_->setObjectName(QStringLiteral("smartPlaylistPreview"));
-    preview_->setWordWrap(true);
-    rules_column->addWidget(preview_);
-    body->addLayout(rules_column, 1);
 
-    // ── "Optionen" rail (playlistEditor.py:1358-1453) ─────────────────────────
-    auto* rail = new QFrame(this);
-    rail->setObjectName(QStringLiteral("smartOptionsRail"));
-    auto* rail_layout = new QVBoxLayout(rail);
-    auto* options_title = new QLabel(text_("Optionen", "Options"), rail);
-    options_title->setObjectName(QStringLiteral("smartOptionsSection"));
-    rail_layout->addWidget(options_title);
-
-    limit_check_ = new QCheckBox(text_("Begrenzen auf:", "Limit to:"), rail);
+    limit_check_ = new QCheckBox(text_("Begrenzen auf:", "Limit to:"), this);
     limit_check_->setObjectName(QStringLiteral("smartLimitCheck"));
-    limit_value_ = new QSpinBox(rail);
+    limit_value_ = new QSpinBox(this);
     limit_value_->setObjectName(QStringLiteral("smartLimitValue"));
     limit_value_->setRange(1, 1000000);
     limit_value_->setValue(25);
-    limit_type_ = new QComboBox(rail);
+    limit_type_ = new QComboBox(this);
     limit_type_->setObjectName(QStringLiteral("smartLimitType"));
     for (const auto& kind : smart_limit_types())
         limit_type_->addItem(kind.label_de, kind.id);
@@ -685,7 +636,7 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     limit_row->addWidget(limit_type_, 1);
     rail_layout->addLayout(limit_row);
 
-    limit_sort_ = new QComboBox(rail);
+    limit_sort_ = new QComboBox(this);
     limit_sort_->setObjectName(QStringLiteral("smartLimitSort"));
     limit_sort_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     limit_sort_->setMinimumContentsLength(20);
@@ -693,98 +644,36 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
         limit_sort_->addItem(sort.label_de, static_cast<qlonglong>(sort.id));
     // The captions sit above their menus: in a 320 px rail a caption beside a combo
     // is the first thing that gets cut.
-    rail_layout->addWidget(new QLabel(text_("Auswahl nach", "Selected by"), rail));
+    rail_layout->addWidget(new QLabel(text_("Auswahl nach", "Selected by"), this));
     rail_layout->addWidget(limit_sort_);
 
     // The flags of the reference's options panel. "Nur markierte Objekte
     // einschränken" belongs to the limit it restricts, so it sits right under it.
-    live_update_ = new QCheckBox(text_("Automatisch aktualisieren", "Auto-refresh"), rail);
+    live_update_ = new QCheckBox(text_("Automatisch aktualisieren", "Auto-refresh"), this);
     live_update_->setObjectName(QStringLiteral("smartLiveUpdate"));
     live_update_->setChecked(true);
     rail_layout->addWidget(live_update_);
-    checked_only_ = new QCheckBox(text_("Nur markierte Titel", "Checked items only"), rail);
+    checked_only_ = new QCheckBox(text_("Nur markierte Titel", "Checked items only"), this);
     checked_only_->setObjectName(QStringLiteral("smartCheckedOnly"));
     rail_layout->addWidget(checked_only_);
 
-    display_sort_ = new QComboBox(rail);
-    display_sort_->setObjectName(QStringLiteral("smartSortOrder"));
-    display_sort_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    display_sort_->setMinimumContentsLength(16);
-    for (const auto& order : smart_sort_orders())
-        display_sort_->addItem(order.label_de, order.id);
-    rail_layout->addWidget(new QLabel(text_("Anzeigereihenfolge", "Display order"), rail));
-    rail_layout->addWidget(display_sort_);
     rail_layout->addStretch(1);
-    rail->setMinimumWidth(352);
-    rail->setMaximumWidth(440);
-    body->addWidget(rail);
-    layout->addLayout(body, 1);
-
-    // The "?" of the examples explains the dialog instead of staying dead.
+    layout->addLayout(rail_layout);
+    // No "?" (the old Help explained invented switches); iTunes has OK/Cancel.
     buttons_ = new QDialogButtonBox(
-        QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Help, this);
+        QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons_->setObjectName(QStringLiteral("smartPlaylistButtons"));
+    buttons_->button(QDialogButtonBox::Ok)->setText(text_("OK", "OK"));
+    buttons_->button(QDialogButtonBox::Cancel)->setText(text_("Abbrechen", "Cancel"));
     connect(buttons_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons_, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(buttons_, &QDialogButtonBox::helpRequested, this, [this] {
-        QMessageBox::information(
-            this, text_("Intelligente Playlist", "Smart playlist"),
-            text_("Die Regeln schränken die Titel ein: \u201eEntspricht allen\u201c verlangt "
-                  "jede Regel, \u201eeiner\u201c eine beliebige. \u201eManuell\u201c "
-                  "begrenzt die Trefferzahl und wählt aus, wie sortiert wird. "
-                  "\u201eEinschränkung\u201c schaltet die Regeln aus, ohne die Mitgliedschaft zu "
-                  "ändern.",
-                  "The rules restrict the tracks: \"Match all\" requires every rule, "
-                  "\"any\" at least one. \"Manually\" limits the number of matches and "
-                  "picks how they are sorted. \"Restriction\" switches the rules off without "
-                  "changing the membership."));
-    });
     layout->addWidget(buttons_);
 
-    // The preview follows every edit, but only after a short pause: a value field
-    // that evaluates the whole library on each keystroke would stutter.
-    preview_timer_ = new QTimer(this);
-    preview_timer_->setSingleShot(true);
-    preview_timer_->setInterval(200);
-    connect(preview_timer_, &QTimer::timeout, this, [this] { refresh_preview(); });
-
-    const auto refresh = [this] {
-        refresh_summary();
-        schedule_preview();
-    };
-    // No rules on/off switch (iTunes has none either): the criteria are always
-    // editable; an empty rule set simply matches everything.
-    connect(limit_check_, &QCheckBox::toggled, this, [this, refresh] {
-        sync_limit_state();
-        refresh();
-    });
-    connect(limit_value_, &QSpinBox::valueChanged, this, refresh);
-    connect(limit_type_, &QComboBox::currentIndexChanged, this, refresh);
-    connect(limit_sort_, &QComboBox::currentIndexChanged, this, refresh);
-    connect(display_sort_, &QComboBox::currentIndexChanged, this, refresh);
-    connect(live_update_, &QCheckBox::toggled, this, refresh);
-    connect(checked_only_, &QCheckBox::toggled, this, [this, refresh] {
-        sync_limit_state();
-        refresh();
-    });
-    connect(title_, &QLineEdit::textChanged, this, refresh);
-    sync_rules_state();
+    // A playlist without a title cannot be stored; the reference checks the same.
+    connect(limit_check_, &QCheckBox::toggled, this, [this] { sync_limit_state(); });
+    connect(checked_only_, &QCheckBox::toggled, this, [this] { sync_limit_state(); });
     sync_limit_state();
-    refresh_summary();
-    refresh_preview();
-    // The size is set once the layout exists: a resize before the first layout pass
-    // was overridden by it, so the dialog opened 1200 px wide. 1060 is the width the
-    // two columns really need (a rule row plus the options rail).
-    resize(1060, 580);
-}
-
-void SmartPlaylistDialog::sync_rules_state() {
-    // iTunes keeps the criteria always editable; there is no on/off switch.
-    // The payload's check_rules survives untouched in extra_ when this dialog
-    // did not show it (stored playlists from the reference keep their value).
-    rules_->setEnabled(true);
-    if (add_rule_button_ != nullptr) add_rule_button_->setEnabled(true);
-    if (add_group_button_ != nullptr) add_group_button_->setEnabled(true);
+    update_ok();
 }
 
 void SmartPlaylistDialog::sync_limit_state() {
@@ -828,22 +717,20 @@ void SmartPlaylistDialog::set_payload(const QJsonObject& payload) {
         live_update_->setChecked(prefs.live_update);
         checked_only_->setChecked(prefs.match_checked_only);
     }
-    {
-        const QSignalBlocker block(display_sort_);
-        if (const auto index = display_sort_->findData(
-                payload.value(QStringLiteral("sort_order")).toInt(1));
-            index >= 0)
-            display_sort_->setCurrentIndex(index);
-    }
-    sync_rules_state();
     sync_limit_state();
-    refresh_summary();
-    refresh_preview();
+    update_ok();
+}
+
+void SmartPlaylistDialog::update_ok() {
+    // A playlist without a title cannot be stored; the reference checks the same.
+    if (buttons_ != nullptr)
+        if (auto* ok = buttons_->button(QDialogButtonBox::Ok))
+            ok->setEnabled(!title_->text().trimmed().isEmpty());
 }
 
 void SmartPlaylistDialog::add_rule(const SmartRule& rule) {
     rules_->add_rule(rule);
-    refresh_summary();
+    update_ok();
 }
 
 SmartPreferences SmartPlaylistDialog::preferences() const {
@@ -865,59 +752,11 @@ QJsonObject SmartPlaylistDialog::payload() const {
     payload.insert(QStringLiteral("Title"), title_->text().trimmed());
     payload.insert(QStringLiteral("smart_playlist_rules"), smart_rules_json(rules_->group()));
     payload.insert(QStringLiteral("smart_playlist_data"), smart_preferences_json(preferences()));
-    // "Anzeigereihenfolge" (playlistEditor.py:1432): the choice is the payload's
-    // sort_order; localPlaylists.py:375 starts a regular playlist at 1 ("Manuell").
-    const auto sort_order = display_sort_ != nullptr
-                                ? display_sort_->currentData().toInt()
-                                : payload.value(QStringLiteral("sort_order")).toInt(1);
-    payload.insert(QStringLiteral("sort_order"), sort_order);
+    // No display order in iTunes; sort_order stays 1 ("Manuell") like a stored
+    // regular playlist (localPlaylists.py:375).
+    payload.insert(QStringLiteral("sort_order"),
+                   payload.value(QStringLiteral("sort_order")).toInt(1));
     return payload;
-}
-
-void SmartPlaylistDialog::schedule_preview() {
-    if (preview_timer_ != nullptr) preview_timer_->start();
-}
-
-void SmartPlaylistDialog::refresh_preview() {
-    if (preview_ == nullptr) return;
-    if (!preview_lookup_) {
-        // A caller without an index (the tests, the headless tools) has nothing to
-        // evaluate: the line stays silent instead of claiming an empty selection.
-        preview_->clear();
-        preview_->setVisible(false);
-        return;
-    }
-    preview_->setVisible(true);
-    const auto result = preview_lookup_(payload());
-    if (!result.available) {
-        preview_->setText(text_("Vorschau: kein PC-Index geöffnet — die Auswahl entsteht beim "
-                                "Speichern.",
-                                "Preview: no PC index open - the selection is computed on save."));
-        return;
-    }
-    if (!result.error.isEmpty()) {
-        preview_->setText(text_("Vorschau nicht möglich: ", "Preview not possible: ") +
-                          result.error);
-        return;
-    }
-    auto line = text_("%1 von %2 Titeln", "%1 of %2 tracks");
-    auto text_line = line.arg(result.matches).arg(result.total);
-    if (!result.titles.isEmpty()) {
-        auto listing = result.titles.join(QStringLiteral(" · "));
-        if (result.matches > result.titles.size())
-            listing += text_(" und weitere", " and more");
-        text_line += QStringLiteral(" — ") + listing;
-    }
-    preview_->setText(text_("Vorschau: ", "Preview: ") + text_line);
-}
-
-void SmartPlaylistDialog::refresh_summary() {
-    auto lines = smart_rules_summary(rules_->group(), preferences());
-    summary_->setText(lines.join(QLatin1Char('\n')));
-    // A playlist without a title cannot be stored; the reference checks the same.
-    if (buttons_ != nullptr)
-        if (auto* ok = buttons_->button(QDialogButtonBox::Ok))
-            ok->setEnabled(!title_->text().trimmed().isEmpty());
 }
 
 } // namespace deintunes::desktop::qt

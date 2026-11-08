@@ -3953,33 +3953,11 @@ void Window::openSmartPlaylistEditor(const QJsonObject& payload) {
             }
         }
     }
-    // The live preview of the editor: the same evaluator the save path uses, so the
-    // count under the rules is the membership the playlist would get.
-    auto preview = [this](const QJsonObject& current) {
-        SmartPreview result;
-        if (!snapshot_ || !snapshot_->host_index) return result;
-        result.available = true;
-        result.total = static_cast<int>(snapshot_->tracks.size());
-        const auto selection = select_smart_playlist(current, snapshot_->tracks, std::time(nullptr));
-        if (!selection.error.isEmpty()) {
-            result.error = selection.error;
-            return result;
-        }
-        result.matches = static_cast<int>(selection.paths.size());
-        for (const auto& path : selection.paths) {
-            if (result.titles.size() >= 3) break;
-            for (const auto& track : snapshot_->tracks) {
-                if (!track.local_path || track.local_path->string() != path) continue;
-                result.titles << (track.title ? QString::fromStdString(*track.title)
-                                              : QString::fromStdString(path));
-                break;
-            }
-        }
-        return result;
-    };
+    // iTunes shows no preview in the editor; the payload keeps whatever the
+    // stored playlist had (see set_extra).
     SmartPlaylistDialog dialog(options, [this](const char* german, const char* english) {
         return text(german, english);
-    }, preview, this);
+    }, this);
     dialog.set_payload(payload);
     if (payload.isEmpty()) {
         // The reference starts a new playlist with one rule row.
