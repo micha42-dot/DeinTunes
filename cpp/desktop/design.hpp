@@ -8,8 +8,12 @@
 // header invents a value; each constant keeps the reference location it was
 // taken from so a later reference change can be traced.
 #include <QChar>
+#include <QFont>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QLatin1String>
+#include <QPainter>
+#include <QPixmap>
 #include <QString>
 #include <QStyleHints>
 #include <QWidget>
@@ -44,10 +48,10 @@ inline constexpr int GRID = 4;                // styles.py:505
 inline constexpr int PAGE_MARGIN = 20;        // styles.py:506 (port: 16 -> 20)
 inline constexpr int CONTENT_GAP = 12;        // styles.py:507
 inline constexpr int CONTROL_GAP = 8;         // styles.py:508
+// One radius for the whole shell: every button, row, field, menu and bar uses
+// CONTROL_RADIUS (styles.py:510, port: 6 -> 8). No second family, no pills.
 inline constexpr int CONTROL_RADIUS = 8;      // styles.py:510 (port: 6 -> 8)
-inline constexpr int PANEL_RADIUS = 12;       // styles.py:511 (port: 8 -> 12)
-// One radius language: 8 for controls, 12 for panels, pills only for
-// segmented mode switches and count badges.
+inline constexpr int PANEL_RADIUS = 8;        // styles.py:511 (port: 8 -> 8, one radius)
 inline constexpr int CONTROL_HEIGHT_SM = 32;  // styles.py:514
 inline constexpr int CONTROL_HEIGHT_MD = 32;  // styles.py:515
 inline constexpr int CONTROL_HEIGHT_LG = 36;  // styles.py:516
@@ -59,7 +63,7 @@ inline constexpr int BUTTON_WEIGHT_STRONG = 600;  // styles.py:525
 inline constexpr int SIDEBAR_ROW_HEIGHT = 36;     // styles.py:528 (port: 32 -> 36)
 inline constexpr int SIDEBAR_ICON_SIZE = 18;      // styles.py:529
 inline constexpr int SIDEBAR_OUTER_MARGIN = 12;   // styles.py:530
-inline constexpr int SIDEBAR_ROW_RADIUS = 8;      // styles.py:531 (port: 3 -> 8)
+inline constexpr int SIDEBAR_ROW_RADIUS = 8;      // styles.py:531 (port: 3 -> 8, one radius)
 inline constexpr int SIDEBAR_ROW_PADDING = 12;    // styles.py:532
 inline constexpr int SIDEBAR_SECTION_GAP = 8;     // styles.py:533
 // The port's own quieter rhythm on a 4 px grid: a little more air than the
@@ -165,9 +169,9 @@ inline QString expand_tokens(QString css) {
         {"font_sidebar", QString::number(metrics::FONT_SIDEBAR)},
         {"font_sidebar_section", QString::number(metrics::FONT_SIDEBAR_SECTION)},
         {"font_browser_title", QString::number(metrics::FONT_BROWSER_TITLE)},
-        {"control_radius", QString::number(design::BUTTON_MIN_HEIGHT / 4)},
-        {"panel_radius", QString::number(design::BUTTON_MIN_HEIGHT / 4 + 4)},
-        {"sidebar_row_radius", QString::number(design::SIDEBAR_ROW_RADIUS)},
+        {"control_radius", QString::number(design::CONTROL_RADIUS)},
+        {"panel_radius", QString::number(design::CONTROL_RADIUS)},
+        {"sidebar_row_radius", QString::number(design::CONTROL_RADIUS)},
         {"sidebar_row_padding", QString::number(design::SIDEBAR_ROW_PADDING)},
         {"scrollbar_w", QString::number(metrics::SCROLLBAR_W)},
         {"scrollbar_min_h", QString::number(metrics::SCROLLBAR_MIN_H)},
@@ -196,7 +200,7 @@ QWidget:disabled { color: {text_disabled}; }
 #headerConnection { color: {text_tertiary}; font-size: {font_xs}pt; font-weight: 600; padding: 5px 10px; }
 #podsyncLibrary { background: {background_alt}; border: none; border-right: 1px solid {border_subtle}; }
 #librarySectionLocal { color: {text_secondary}; font-size: 9pt; font-weight: 600; background: transparent; border: none; padding: 0 4px 2px 4px; }
-#podsyncLibrary QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; }
+#podsyncLibrary QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: 1px solid transparent; border-radius: {control_radius}px; background: transparent; color: {text_primary}; font-size: 10pt; }
 #podsyncLibrary QPushButton:hover { background: {surface_hover}; border-color: transparent; }
 #podsyncLibrary QPushButton:pressed { background: {surface}; border-color: transparent; }
 #podsyncLibrary QPushButton:checked { background: {surface_hover}; color: {text_primary}; border-color: {accent}; }
@@ -206,7 +210,7 @@ QWidget:disabled { color: {text_disabled}; }
    (window_layout.py:72-81 podsyncDropActive) */
 QScrollArea#podsyncDevicePane { background: {canvas}; border: 2px solid transparent; }
 QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {accent}; }
-#sidebar QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: {text_primary}; font-size: 10pt; font-weight: 400; }
+#sidebar QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: 1px solid transparent; border-radius: {control_radius}px; background: transparent; color: {text_primary}; font-size: 10pt; font-weight: 400; }
 #sidebar QPushButton:hover { background: {surface_hover}; border-color: transparent; }
 #sidebar QPushButton:checked { background: {surface_hover}; color: {text_primary}; border-color: {accent}; }
 #sidebar QPushButton:disabled { color: {text_disabled}; background: transparent; border-color: transparent; }
@@ -218,10 +222,10 @@ QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {acc
 #libraryEmpty, #podcastEmpty { background: transparent; }
 #libraryEmptyTitle, #podcastEmptyTitle { color: {text_primary}; font-size: {font_browser_title}pt; font-weight: 600; }
 #libraryEmptyHint, #podcastEmptyHint { color: {text_secondary}; }
-QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px 8px; color: {text_primary}; selection-background-color: {accent}; selection-color: {canvas}; }
+QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px 8px; color: {text_primary}; selection-background-color: {surface_hover}; selection-color: {text_primary}; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid {accent}; padding: 3px 7px; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background: {background_alt}; color: {text_disabled}; border-color: {border_subtle}; }
-QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_subtle}; selection-background-color: {accent}; selection-color: {canvas}; }
+QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_subtle}; selection-background-color: {surface_hover}; selection-color: {text_primary}; }
 /* The port's buttons stay native: the sheet only fixes their geometry (min-height,
    padding, size), the style paints the surface, hover, pressed and focus states.
    Reference: styles.py:643 keeps layout hints and leaves painting to Qt. */
@@ -236,9 +240,10 @@ QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_s
 * { outline: 0; }
 QWidget:focus { outline: 0; border: none; }
 QPushButton:focus, QToolButton:focus { outline: 0; border: none; }
-QPushButton { padding: 6px 16px; font-size: 10pt; text-align: center; min-height: 32px; min-width: 96px; border-radius: 8px; }
-QPushButton[compact="true"] { min-width: 0; min-height: 28px; padding: 4px 12px; border-radius: 14px; }
+QPushButton { padding: 6px 16px; font-size: 10pt; text-align: center; min-height: 32px; min-width: 96px; border-radius: {control_radius}px; }
+QPushButton[compact="true"] { min-width: 0; min-height: 28px; padding: 4px 12px; border-radius: {control_radius}px; }
 QPushButton[compact="true"]:checked { background: {surface_hover}; border-color: {accent}; color: {text_primary}; }
+QToolButton { border-radius: {control_radius}px; }
 QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
 QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
 QPushButton:checked { background: {surface_hover}; }
@@ -263,7 +268,7 @@ QPushButton:disabled { color: {text_disabled}; background: {background_alt}; bor
    face (control.primary.fill, styles.py:517).
    The pane's `#podsyncLibrary QPushButton` rule sets text-align: left; the selector here
    repeats that ID so the label really sits in the middle of the button. */
-#podsyncLibrary #podcastPageRefresh { background: {surface_raised}; border: 1px solid {accent}; border-radius: 8px; color: {text_primary}; padding: 6px 16px; min-width: 128px; font-weight: 600; text-align: center; }
+#podsyncLibrary #podcastPageRefresh { background: {surface_raised}; border: 1px solid {accent}; border-radius: {control_radius}px; color: {text_primary}; padding: 6px 16px; min-width: 128px; font-weight: 600; text-align: center; }
 #podsyncLibrary #podcastPageRefresh:hover { background: {surface_hover}; border-color: {accent_light}; color: {text_primary}; }
 #podsyncLibrary #podcastPageRefresh:pressed { background: {surface}; border-color: {accent}; }
 #podsyncLibrary #podcastPageRefresh:disabled { background: {background_alt}; border-color: {border_subtle}; color: {text_disabled}; }
@@ -282,29 +287,48 @@ QMenuBar { background: transparent; color: {text_secondary}; }
 QMenuBar::item { background: transparent; padding: 8px 12px; border-radius: {control_radius}px; }
 QMenuBar::item:selected { background: {surface_hover}; color: {text_primary}; }
 QMenuBar::item:disabled { color: {text_disabled}; }
-QMenu { background: {surface}; border: 1px solid {border_subtle}; border-radius: 8px; padding: 4px; }
-QMenu::item { padding: 6px 24px 6px 12px; border-radius: 8px; }
+QMenu { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px; }
+QMenu::item { padding: 6px 24px 6px 12px; border-radius: {control_radius}px; }
 QMenu::item:selected { background: {surface_hover}; color: {text_primary}; }
 QMenu::item:disabled { color: {text_disabled}; }
 QMenu::item:disabled:selected { background: transparent; color: {text_disabled}; }
 QMenu::separator { height: 1px; background: {border_subtle}; margin: 4px 8px; }
 QSplitter::handle { background: {border_subtle}; }
-QSplitter::handle:hover { background: {accent}; }
+QSplitter::handle:hover { background: {surface_hover}; }
 #browserTrack { background: {background_alt}; border-left: 1px solid {border_subtle}; }
 #browserTrack QLabel { color: {text_secondary}; }
 QStatusBar { background: {background_alt}; color: {text_tertiary}; }
 QStatusBar::item { border: none; }
 QScrollBar:vertical { background: transparent; width: {scrollbar_w}px; margin: 0; }
-QScrollBar::handle:vertical { background: {surface_raised}; border-radius: 4px; min-height: {scrollbar_min_h}px; }
+QScrollBar::handle:vertical { background: {surface_raised}; border-radius: {control_radius}px; min-height: {scrollbar_min_h}px; }
 QScrollBar::handle:vertical:hover { background: {surface_hover}; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar:horizontal { background: transparent; height: {scrollbar_w}px; margin: 0; }
-QScrollBar::handle:horizontal { background: {surface_raised}; border-radius: 4px; min-width: {scrollbar_min_h}px; }
+QScrollBar::handle:horizontal { background: {surface_raised}; border-radius: {control_radius}px; min-width: {scrollbar_min_h}px; }
 QScrollBar::handle:horizontal:hover { background: {surface_hover}; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QTabBar::tab { background: {background_alt}; color: {text_tertiary}; padding: 6px 12px; border: none; }
 QTabBar::tab:selected { background: {surface}; color: {text_primary}; }
 )qss"));
+}
+
+// Menu and button icons: first the desktop theme, then a quiet painted glyph so
+// no menu ever ships a blank slot when the theme has no icon for the name.
+inline QIcon theme_icon(const char* theme_name, QChar fallback_glyph) {
+    if (theme_name && QIcon::hasThemeIcon(QString::fromLatin1(theme_name)))
+        return QIcon::fromTheme(QString::fromLatin1(theme_name));
+    constexpr int kSize = 16;
+    QPixmap pixmap(kSize, kSize);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QFont font = painter.font();
+    font.setPixelSize(13);
+    painter.setFont(font);
+    painter.setPen(QColor(QLatin1String(text_secondary())));
+    painter.drawText(pixmap.rect(), Qt::AlignCenter, QString(fallback_glyph));
+    painter.end();
+    return QIcon(pixmap);
 }
 
 // Style of the "● VERBUNDEN" / "● GETRENNT" indicator of the header

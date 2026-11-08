@@ -90,7 +90,6 @@ SmartRuleRowWidget::SmartRuleRowWidget(const std::vector<PlaylistOption>& playli
     remove_->setToolTip(text_("Regel entfernen", "Remove rule"));
     remove_->setVisible(removable);
     remove_->setFixedSize(28, 28);
-    remove_->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
     connect(remove_, &QToolButton::clicked, this, [this] {
         if (removed) removed(this);
     });
@@ -407,7 +406,6 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
         add_rule_button->setText(QStringLiteral("+"));
         add_rule_button->setToolTip(text_("Regel hinzufügen", "Add rule"));
         add_rule_button->setFixedSize(28, 28);
-        add_rule_button->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
         connect(add_rule_button, &QToolButton::clicked, this, [this] {
             add_rule(SmartRule{});
             notify();
@@ -419,7 +417,6 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
         remove->setText(QStringLiteral("\u2212"));
         remove->setToolTip(text_("Gruppe entfernen", "Remove group"));
         remove->setFixedSize(28, 28);
-        remove->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
         connect(remove, &QToolButton::clicked, this, [this] { remove_self(); });
         header->addWidget(remove);
         layout->addLayout(header);
@@ -621,7 +618,6 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     add_rule_button_->setText(QStringLiteral("+"));
     add_rule_button_->setToolTip(text_("Regel hinzufügen", "Add rule"));
     add_rule_button_->setFixedSize(28, 28);
-    add_rule_button_->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
     connect(add_rule_button_, &QToolButton::clicked, this, [this] {
         rules_->add_rule(SmartRule{});
         refresh_summary();
@@ -632,7 +628,6 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     add_group_button_->setText(QStringLiteral("…"));
     add_group_button_->setToolTip(text_("Gruppe hinzufügen (Regeln gruppieren)", "Add group (nest rules)"));
     add_group_button_->setFixedSize(28, 28);
-    add_group_button_->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
     connect(add_group_button_, &QToolButton::clicked, this, [this] {
         SmartRuleGroup group;
         group.conjunction = QStringLiteral("OR");
