@@ -1561,6 +1561,7 @@ Window::Window(bool english) : english_(english) {
     // that, which cut the label (its hint is wider with the sheet's padding). The
     // stretch keeps the reference's left-aligned buttons at their natural width.
     auto* podcast_toolbar = new QWidget;
+    podcast_toolbar->setObjectName(QStringLiteral("podcastModeRow"));
     auto* podcast_toolbar_layout = new QHBoxLayout(podcast_toolbar);
     podcast_toolbar_layout->setContentsMargins(0, 0, 0, 0); podcast_toolbar_layout->setSpacing(4);
     auto* podcast_page_subscribe = make_button("podcastPageSubscribe", podcast_toolbar);
@@ -5534,6 +5535,13 @@ void Window::updatePodcastMode() {
                                             {Qt::DecorationRole});
     }
     if (podcast_tree_view_) podcast_tree_view_->viewport()->update();
+    // The mode switch (Reihen/Neueste/Geladene) and the subscribe button are the
+    // PC catalogue's tools. On a device page they mislead (nothing to subscribe to
+    // there), so they hide and the device actions take the row.
+    if (auto* modes = findChild<QWidget*>(QStringLiteral("podcastModeRow")))
+        modes->setVisible(podcast_local_);
+    if (auto* sub = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
+        sub->setVisible(podcast_local_);
     // The page size changed with the mode, so the "Mehr laden"/"Alle Folgen laden" row has
     // to follow right away: the limit alone does not hide the buttons (§95).
     updatePodcastEpisodeButtons();
