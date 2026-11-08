@@ -530,7 +530,9 @@ int main(int argc, char** argv) {
         dialog.set_payload(smart_playlist_preset(QStringLiteral("Meistgehörte Titel")));
         // Eine Medienart-Regel wie im Original: die Werteliste muss "Musik",
         // "Podcast", "Hörbuch" … heißen (iTunes de.lproj), nicht englisch.
-        dialog.add_rule(SmartRule{0x3Cu, 0x01000001u, QString{}});
+        // Choice-Felder nutzen die Playlist-Aktionen 0x1 (ist) / 0x2000001
+        // (ist nicht); 0x1000001 gehört zu Textfeldern und zeigte als "0x..".
+        dialog.add_rule(SmartRule{0x3Cu, 0x00000001u, QString{}});
         dialog.show();
         settle();
         shoot(&dialog, QStringLiteral("10-playlist-rules"));

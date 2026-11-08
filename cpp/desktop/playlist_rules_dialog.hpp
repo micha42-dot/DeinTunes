@@ -54,7 +54,10 @@ public:
     std::function<void(SmartRuleRowWidget*)> removed;
     // iTunes puts "+" and "−" on every criterion row: "+" inserts a rule right
     // below this one, "−" removes this row. The group owns the document order.
+    // The screenshot shows a second "+" pair at the row's left edge: that one
+    // inserts directly above/below without touching the right pair.
     std::function<void(SmartRuleRowWidget*)> added;
+    std::function<void(SmartRuleRowWidget*)> insert_before;
     // The sentence the rule is shown as, for the editor's summary.
     QString describe() const;
 
@@ -109,6 +112,8 @@ private:
     // iTunes' per-row "+": inserts a fresh criterion directly below `anchor`,
     // both in the layout and in the document order.
     void insert_rule_after(SmartRuleRowWidget* anchor);
+    // The screenshot's left "+": same, but directly above `anchor`.
+    void insert_rule_before(SmartRuleRowWidget* anchor);
 
     std::vector<PlaylistOption> playlists_;
     TextPair text_;

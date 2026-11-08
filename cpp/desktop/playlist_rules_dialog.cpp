@@ -69,11 +69,31 @@ SmartRuleRowWidget::SmartRuleRowWidget(const std::vector<PlaylistOption>& playli
     layout->addWidget(field_, 2);
     layout->addWidget(action_, 2);
     layout->addWidget(value_, 3);
-    // iTunes: one row = field/operator/value with "+" and "−" at its right edge.
-    // "+" inserts a criterion directly below this row (playlistEditor.py), "−"
-    // removes the row; the group owns the document order.
+    // Like the screenshot: each row carries "+" and "−" at BOTH edges.
+    // Left pair inserts above/below this row, right pair duplicates iTunes'
+    // per-row +/- at the right edge (playlistEditor.py).
+    auto* insert_above = new QToolButton(this);
+    insert_above->setObjectName(QStringLiteral("smartRuleInsertAbove"));
+    insert_above->setText(QStringLiteral("+"));
+    insert_above->setToolTip(text_("darüber einfügen", "insert above"));
+    insert_above->setAutoRaise(true);
+    connect(insert_above, &QToolButton::clicked, this, [this] {
+        if (insert_before) insert_before(this);
+    });
+    layout->addWidget(insert_above, 0);
+    auto* insert_below = new QToolButton(this);
+    insert_below->setObjectName(QStringLiteral("smartRuleInsertBelow"));
+    insert_below->setText(QStringLiteral("+"));
+    insert_below->setToolTip(text_("darunter einfügen", "insert below"));
+    insert_below->setAutoRaise(true);
+    connect(insert_below, &QToolButton::clicked, this, [this] {
+        if (added) added(this);
+    });
+    layout->addWidget(insert_below, 0);
+    layout->addWidget(field_, 2);
+    layout->addWidget(action_, 2);
+    layout->addWidget(value_, 3);
     add_ = new QToolButton(this);
-    add_->setObjectName(QStringLiteral("smartRuleAddRow"));
     add_->setText(QStringLiteral("+"));
     add_->setToolTip(text_("hinzufügen", "add"));
     add_->setAutoRaise(true);
@@ -451,6 +471,7 @@ SmartRuleRowWidget* SmartRuleGroupWidget::add_rule(const SmartRule& rule) {
     row->set_rule(rule);
     row->changed = [this] { notify(); };
     row->added = [this](SmartRuleRowWidget* anchor) { insert_rule_after(anchor); };
+    row->insert_before = [this](SmartRuleRowWidget* anchor) { insert_rule_before(anchor); };
     row->removed = [this](SmartRuleRowWidget* gone) {
         // The row leaves both the layout and the document order.
         for (auto it = children_.begin(); it != children_.end(); ++it) {
@@ -474,6 +495,7 @@ void SmartRuleGroupWidget::insert_rule_after(SmartRuleRowWidget* anchor) {
     auto* row = new SmartRuleRowWidget(playlists_, text_, !root_);
     row->changed = [this] { notify(); };
     row->added = [this](SmartRuleRowWidget* start) { insert_rule_after(start); };
+    row->insert_before = [this](SmartRuleRowWidget* anchor) { insert_rule_before(anchor); };
     row->removed = [this](SmartRuleRowWidget* gone) {
         for (auto it = children_.begin(); it != children_.end(); ++it) {
             if (it->row != gone) continue;
@@ -488,6 +510,33 @@ void SmartRuleGroupWidget::insert_rule_after(SmartRuleRowWidget* anchor) {
     for (std::size_t index = 0; index < children_.size(); ++index) {
         if (children_[index].row != anchor) continue;
         at = static_cast<int>(index) + 1;
+        break;
+    }
+    items_->insertWidget(at, row);
+    children_.insert(children_.begin() + at, Child{false, row, nullptr});
+    notify();
+}
+
+void SmartRuleGroupWidget::insert_rule_before(SmartRuleRowWidget* anchor) {
+    // Same wiring as insert_rule_after, then one slot up in both orders.
+    auto* row = new SmartRuleRowWidget(playlists_, text_, !root_);
+    row->changed = [this] { notify(); };
+    row->added = [this](SmartRuleRowWidget* start) { insert_rule_after(start); };
+    row->insert_before = [this](SmartRuleRowWidget* before) { insert_rule_before(before); };
+    row->removed = [this](SmartRuleRowWidget* gone) {
+        for (auto it = children_.begin(); it != children_.end(); ++it) {
+            if (it->row != gone) continue;
+            children_.erase(it);
+            break;
+        }
+        gone->setParent(nullptr);
+        gone->deleteLater();
+        notify();
+    };
+    int at = static_cast<int>(children_.size());
+    for (std::size_t index = 0; index < children_.size(); ++index) {
+        if (children_[index].row != anchor) continue;
+        at = static_cast<int>(index);
         break;
     }
     items_->insertWidget(at, row);
@@ -670,13 +719,13 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     // reference's "Regeln anwenden" is the live-update switch below.
 
     layout->addWidget(scroll, 1);
-    // Like the screenshot: one row "Objekte begrenzen: [25] [Objekte]",
-    // below it "ausgewählt nach [Meistgespielt]", then Live + checked-only.
     auto* rail_layout = new QVBoxLayout();
 
-
+    // Exactly like the screenshot: "Objekte begrenzen:" owns its row, then
+    // "[25] [Objekte]" in the next row, then "ausgewählt nach [..]".
     limit_check_ = new QCheckBox(text_("Objekte begrenzen:", "Limit to:"), this);
     limit_check_->setObjectName(QStringLiteral("smartLimitCheck"));
+    rail_layout->addWidget(limit_check_);
     limit_value_ = new QSpinBox(this);
     limit_value_->setObjectName(QStringLiteral("smartLimitValue"));
     limit_value_->setRange(1, 1000000);
@@ -686,7 +735,6 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     for (const auto& kind : smart_limit_types())
         limit_type_->addItem(kind.label_de, kind.id);
     auto* limit_row = new QHBoxLayout();
-    limit_row->addWidget(limit_check_);
     limit_value_->setFixedWidth(72);
     limit_row->addWidget(limit_value_);
     limit_row->addWidget(limit_type_, 1);
