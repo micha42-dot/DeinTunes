@@ -1017,8 +1017,8 @@ Window::Window(bool english) : english_(english) {
     sync_plan_ = devices_menu_->addAction(QString{}); sync_plan_->setObjectName("syncPlan");                // :103
     sync_plan_->setEnabled(false);
     connect(sync_plan_, &QAction::triggered, this, [this] {
-        setPage(kPageSync);
-        refreshSyncPlan();
+        QString error;
+        if (!showSyncSettingsDialog(&error) && !error.isEmpty()) statusBar()->showMessage(error);
     });
     backups_ = devices_menu_->addAction(QString{}); backups_->setObjectName("deviceBackups");               // :105
     // Plain file snapshots of the database files (backup_store.hpp); the
@@ -1242,8 +1242,8 @@ Window::Window(bool english) : english_(english) {
     sidebar_->select_device_activated = [this] { chooseDevice(); };
     sidebar_->rescan_device_activated = [this] { rescanDevice(); };
     sidebar_->sync_settings_activated = [this] {
-        setPage(kPageSync);
-        refreshSyncPlan();
+        QString error;
+        if (!showSyncSettingsDialog(&error) && !error.isEmpty()) statusBar()->showMessage(error);
     };
     sidebar_->eject_activated = [this] { ejectDevice(); };
     sidebar_->storage_manage_activated = [this] { showStorageManagement(); };
@@ -2495,7 +2495,7 @@ void Window::retranslate() {
     rescan_device_->setText(text("Neu einlesen", "Rescan"));
     manual_transfer_->setText(text("Medien manuell auswählen und übertragen…", "Select and transfer media manually…"));
     playlist_transfer_->setText(text("Ausgewählte Playlist übertragen…", "Transfer selected playlist…"));
-    sync_plan_->setText(text("Sync-Einstellungen und Vorschau…", "Sync settings and preview…"));
+    sync_plan_->setText(text("Sync-Einstellungen…", "Sync settings…"));
     backups_->setText(text("Geräte-Backups…", "Device backups…"));
     device_tools_menu_->setTitle(text("Verwaltung", "Management"));
     storage_manage_->setText(text("Speicherverwaltung…", "Storage management…"));
@@ -2639,9 +2639,9 @@ void Window::retranslate() {
     // Library sync row: the reference's modes and its "Sync-Vorschau".
     page_label("librarySyncModeLabel", "Bibliotheks-Sync", "Library sync");
     if (library_sync_mode_) {
-        library_sync_mode_->setItemText(0, text("Manuell", "Manual"));
-        library_sync_mode_->setItemText(1, text("Spiegel", "Mirror"));
-        library_sync_mode_->setItemText(2, text("Sitzung", "Session"));
+        library_sync_mode_->setItemText(0, sync_dialog_manual_mode(english_));
+        library_sync_mode_->setItemText(1, sync_dialog_mirror_mode(english_));
+        library_sync_mode_->setItemText(2, sync_dialog_session_mode(english_));
     }
     if (library_sync_button_)
         library_sync_button_->setText(text("Sync-Vorschau…", "Sync preview…"));
@@ -5625,10 +5625,13 @@ void Window::setPodcastPresentation(PodcastPresentation mode) {
         podcast_latest_->setChecked(true);
     }
     if (!podcast_tree_view_) return;
-    // "Ungespielt" and "Geladene Podcasts" are the card views: the three table columns
-    // would repeat what the card says.
+    // "Ungespielt", "Geladene Podcasts" and "Neueste Podcasts" are card lists:
+    // the row paints the show, the date/length line and the two-line preview
+    // itself, so the three table columns would repeat the card. Only
+    // "Podcastreihen" keeps the table columns.
     const bool card = mode == PodcastPresentation::unplayed ||
-                      mode == PodcastPresentation::loaded;
+                      mode == PodcastPresentation::loaded ||
+                      mode == PodcastPresentation::latest;
     for (int column = 1; column < 4; ++column)
         podcast_tree_view_->setColumnHidden(column, card);
     // "Neueste Podcasts" owns the range box; the flat lists have no episode page.
@@ -7998,7 +8001,6 @@ std::optional<LibrarySyncOutcome> Window::librarySyncPreview(QString* error) {
         return std::nullopt;
     }
     auto policy = store.get(key);
-    // The reference falls back to the scanned folders of the settings file.
     if (policy.folders.empty())
         policy.folders = normalize_media_folder_entries(settings_store_.mediaFolders());
     if (library_sync_mode_) {
@@ -8007,8 +8009,6 @@ std::optional<LibrarySyncOutcome> Window::librarySyncPreview(QString* error) {
                            : (library_sync_mode_->currentIndex() == 2 ? SyncMode::session
                                                                      : SyncMode::manual);
     }
-    // "session" starts with the first preview of this run; the baseline is kept
-    // for the rest of it (sync_policy.py:109-134).
     if (policy.music == SyncMode::session &&
         !library_session_.observe(policy.folders, true, key_error)) {
         if (error) *error = key_error;
@@ -8031,9 +8031,65 @@ std::optional<LibrarySyncOutcome> Window::librarySyncPreview(QString* error) {
     }
 }
 
+bool Window::showSyncSettingsDialog(QString* error) {
+    if (error) error->clear();
+    const auto root = deviceRoot();
+    if (!root || !snapshot_ || !snapshot_->database || snapshot_->host_index) {
+        if (error) *error = text("Kein Gerät geöffnet.", "No device open.");
+        return false;
+    }
+    QString key_error;
+    const auto key = device_policy_key(*root, key_error);
+    if (key.isEmpty()) {
+        if (error) *error = key_error;
+        return false;
+    }
+    SyncPolicyStore store(sync_policy_database_path(settings_store_.directory()));
+    if (!store.open(key_error)) {
+        if (error) *error = key_error;
+        return false;
+    }
+    auto policy = store.get(key);
+    if (policy.folders.empty())
+        policy.folders = normalize_media_folder_entries(settings_store_.mediaFolders());
+    SyncSettingsDialog dialog(policy, settings_store_.mediaFolders(), english_,
+                              [this] {
+                                  QString start = QDir::homePath();
+                                  for (const auto& value : settings_store_.mediaFolders()) {
+                                      const auto directory =
+                                          value.toObject().value(QStringLiteral("directory")).toString();
+                                      if (!directory.isEmpty() && QDir(directory).exists()) {
+                                          start = directory;
+                                          break;
+                                      }
+                                  }
+                                  return QFileDialog::getExistingDirectory(this, text("Ordner hinzufügen…", "Add folder…"), start);
+                              },
+                              this);
+    if (dialog.exec() != QDialog::Accepted) return false;
+    const auto accepted = dialog.policy();
+    QString save_error;
+    if (!store.save(key, accepted, save_error)) {
+        if (error) *error = save_error;
+        return false;
+    }
+    settings_store_.setMediaFolders(dialog.folders());
+    commitSettings();
+    // A "session" policy observes its folders from the moment it is saved
+    // (sync_policy.py:109-134); newly picked folders join the baseline now.
+    QString session_error;
+    const bool session_ok = library_session_.observe(
+        normalize_media_folder_entries(settings_store_.mediaFolders()), true, session_error);
+    if (!session_ok && (accepted.music == SyncMode::session || accepted.podcasts == PodcastMode::session)) {
+        if (error) *error = session_error;
+        return false;
+    }
+    refreshLibrarySyncControls();
+    refreshSyncPlan();
+    return true;
+}
+
 bool Window::showLibrarySyncDialog(const LibrarySyncOutcome& outcome) {
-    // The rows and the confirmation copy are the reference's (syncSummary.py,
-    // syncConfirmation.py); accepting the dialog runs Window::applyLibrarySync.
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("librarySyncDialog"));
     dialog.setWindowTitle(text("Sync-Vorschau", "Sync preview"));

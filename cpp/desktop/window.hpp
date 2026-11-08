@@ -184,6 +184,10 @@ public:
     // compares them with the open device and returns the review. Read-only;
     // std::nullopt plus `error` when no preview can be built.
     std::optional<LibrarySyncOutcome> librarySyncPreview(QString* error = nullptr);
+    // The full sync dialog (sync_plan.hpp): music mode, podcast mode, folder
+    // list and the mode explanation. Saves the policy and the folders, records
+    // the session baseline for "session" folders and refreshes the sync rows.
+    bool showSyncSettingsDialog(QString* error = nullptr);
     // Applies an approved review: removals through the guarded commit, then the
     // additions through the transfer controller (one database write, backup
     // included). Runs the removals synchronously and leaves the copy to the

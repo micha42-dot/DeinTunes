@@ -89,9 +89,57 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Shared sync dialog copy: the mode rows read like the settings page of the
+// reference (translations.json: Sync-Einstellungen, the three MODES of
+// sync_policy.py plus the podcast "rules", and the mode explanation that
+// names all four). "Playlists bleiben manuell" keeps the dialog to two mode
+// rows: playlists are always transferred by hand.
+QString sync_dialog_title(bool english);
+QString sync_dialog_music_label(bool english);
+QString sync_dialog_podcasts_label(bool english);
+QString sync_dialog_folders_label(bool english);
+QString sync_dialog_manual_mode(bool english);
+QString sync_dialog_mirror_mode(bool english);
+QString sync_dialog_session_mode(bool english);
+QString sync_dialog_rules_mode(bool english);
+QStringList sync_dialog_music_modes(bool english);
+QStringList sync_dialog_podcast_modes(bool english);
+// The folder row: one line per {directory, recurse} entry, like the entries of
+// media_folders.py, plus the empty hint and the playlist note of window.cpp.
+QString sync_dialog_folder_line(const MediaFolderEntry& entry, bool english);
+QString sync_dialog_no_folders_hint(bool english);
+QString sync_dialog_playlist_note(bool english);
+QString sync_dialog_explanation(bool english);
+QString sync_dialog_add_folder(bool english);
+QString sync_dialog_remove_folder(bool english);
+
 // The extensions sync/_formats.py counts as audio (native formats plus the ones
 // that need transcoding).
 QStringList audio_extensions();
+
+// Shared sync dialog copy: the mode rows read like the settings page of the
+// reference (translations.json: Sync-Einstellungen, the three MODES of
+// sync_policy.py plus the podcast "rules", and the mode explanation that
+// names all four). "Playlists bleiben manuell" keeps the dialog to two rows:
+// playlists are always transferred by hand.
+QString sync_dialog_title(bool english);
+QString sync_dialog_music_label(bool english);
+QString sync_dialog_podcasts_label(bool english);
+QString sync_dialog_folders_label(bool english);
+QStringList sync_dialog_music_modes(bool english);
+QStringList sync_dialog_podcast_modes(bool english);
+QString sync_dialog_manual_mode(bool english);
+QString sync_dialog_mirror_mode(bool english);
+QString sync_dialog_session_mode(bool english);
+QString sync_dialog_rules_mode(bool english);
+// The folder row: one line per {directory, recurse} entry, like the entries of
+// media_folders.py, plus the empty hint and the playlist note.
+QString sync_dialog_folder_line(const MediaFolderEntry& entry, bool english);
+QString sync_dialog_no_folders_hint(bool english);
+QString sync_dialog_playlist_note(bool english);
+QString sync_dialog_explanation(bool english);
+QString sync_dialog_add_folder(bool english);
+QString sync_dialog_remove_folder(bool english);
 
 // Every audio file of the given folders (sync_policy.py:82-106). An unreachable
 // folder is an error instead of an empty mirror, a linked folder or file is

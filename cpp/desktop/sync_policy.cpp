@@ -469,5 +469,102 @@ bool SessionInventory::observed(const QString& directory, bool recurse) const {
 
 void SessionInventory::clear() { baselines_.clear(); }
 
+QString sync_dialog_title(bool english) {
+    return english ? QStringLiteral("Sync settings") : QStringLiteral("Sync-Einstellungen");
+}
+
+QString sync_dialog_music_label(bool english) {
+    return english ? QStringLiteral("Music:") : QStringLiteral("Musik:");
+}
+
+QString sync_dialog_podcasts_label(bool english) {
+    return english ? QStringLiteral("Podcasts:") : QStringLiteral("Podcasts:");
+}
+
+QString sync_dialog_folders_label(bool english) {
+    return english ? QStringLiteral("Folders:") : QStringLiteral("Ordner:");
+}
+
+QString sync_dialog_manual_mode(bool english) {
+    return english ? QStringLiteral("Manual (default)") : QStringLiteral("Manuell (Standard)");
+}
+
+QString sync_dialog_mirror_mode(bool english) {
+    return english ? QStringLiteral("Mirror local library") : QStringLiteral("Lokale Mediathek spiegeln");
+}
+
+QString sync_dialog_session_mode(bool english) {
+    return english ? QStringLiteral("Only additions from this session")
+                   : QStringLiteral("Nur Neuzugänge dieser Sitzung");
+}
+
+QString sync_dialog_rules_mode(bool english) {
+    return english ? QStringLiteral("Apply podcast show rules")
+                   : QStringLiteral("Podcast-Reihenregeln anwenden");
+}
+
+QStringList sync_dialog_music_modes(bool english) {
+    return {sync_dialog_manual_mode(english), sync_dialog_mirror_mode(english),
+            sync_dialog_session_mode(english)};
+}
+
+QStringList sync_dialog_podcast_modes(bool english) {
+    return {sync_dialog_manual_mode(english), sync_dialog_mirror_mode(english),
+            sync_dialog_session_mode(english), sync_dialog_rules_mode(english)};
+}
+
+QString sync_dialog_folder_line(const MediaFolderEntry& entry, bool english) {
+    const auto path = QDir::toNativeSeparators(entry.directory);
+    if (entry.recurse) return path;
+    return english ? path + QStringLiteral(" (no subfolders)") : path + QStringLiteral(" (ohne Unterordner)");
+}
+
+QString sync_dialog_no_folders_hint(bool english) {
+    return english ? QStringLiteral("Please add at least one media folder.")
+                   : QStringLiteral("Bitte mindestens einen Medienordner hinzufügen.");
+}
+
+QString sync_dialog_playlist_note(bool english) {
+    return english ? QStringLiteral("Audiobooks, movies, photos and playlists remain manual. Local downloads are kept.\n"
+                                    "Every rule-based transfer requires a preview and confirmation. Deletions require additional consent.")
+                   : QStringLiteral("H\u00f6rb\u00fccher, Filme, Fotos und Playlists bleiben manuell. Lokale Downloads bleiben erhalten.\n"
+                                    "Vor jeder regelbasierten \u00dcbertragung: Vorschau und Best\u00e4tigung. L\u00f6schungen erfordern zus\u00e4tzliche Zustimmung.");
+}
+
+QString sync_dialog_explanation(bool english) {
+    // translations.json: the mode explanation that names all four.
+    return english ? QStringLiteral("Manual: transfer only media you explicitly select or drag to the device.\n"
+                                    "\n"
+                                    "Mirror: copy music from selected folders or all locally downloaded episodes. "
+                                    "Device content in that category that is missing locally is proposed for deletion, "
+                                    "including manually added items.\n"
+                                    "\n"
+                                    "This session: add only files added since the application started; never replace or delete anything. "
+                                    "Newly selected folders are monitored after saving.\n"
+                                    "\n"
+                                    "Podcast show rules: apply episode counts, order and optional rules such as "
+                                    "\u201cplayed \u2192 remove\u201d from show settings. These rules apply only in this mode.")
+                   : QStringLiteral("Manuell: nur ausdr\u00fccklich ausgew\u00e4hlte oder hineingezogene Medien \u00fcbertragen.\n"
+                                    "\n"
+                                    "Spiegeln: Musik aus den gew\u00e4hlten Ordnern bzw. alle lokal geladenen Folgen \u00fcbernehmen. "
+                                    "Ger\u00e4teinhalte der jeweiligen Kategorie, die lokal fehlen, werden zur L\u00f6schung vorgeschlagen "
+                                    "\u2013 auch manuell hinzugef\u00fcgte.\n"
+                                    "\n"
+                                    "Diese Sitzung: nur seit dem Programmstart neu hinzugekommene Dateien erg\u00e4nzen; "
+                                    "nichts ersetzen oder l\u00f6schen. Neu gew\u00e4hlte Ordner werden ab dem Speichern beobachtet.\n"
+                                    "\n"
+                                    "Podcast-Reihenregeln: Episodenanzahl, Reihenfolge und optionale Regeln wie "
+                                    "\u201egeh\u00f6rt \u2192 entfernen\u201c aus den Reiheneinstellungen anwenden. "
+                                    "Diese Regeln gelten ausschlie\u00dflich in diesem Modus.");
+}
+
+QString sync_dialog_add_folder(bool english) {
+    return english ? QStringLiteral("Add folder\u2026") : QStringLiteral("Ordner hinzuf\u00fcgen\u2026");
+}
+
+QString sync_dialog_remove_folder(bool english) {
+    return english ? QStringLiteral("Remove") : QStringLiteral("Entfernen");
+}
+
 } // namespace deintunes::desktop::qt
 

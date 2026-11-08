@@ -6,14 +6,20 @@
 // gui/syncSummary.py, gui/syncConfirmation.py.
 #include "library_sync.hpp"
 #include "library_sync_exec.hpp"
+#include "sync_plan.hpp"
 #include "sync_policy.hpp"
 #include "sync_review.hpp"
+#include <QApplication>
+#include <QComboBox>
 #include <QCoreApplication>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
+#include <QListWidget>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -722,11 +728,84 @@ void check_transfer_sources() {
     QDir(base).removeRecursively();
 }
 
+void check_dialog_copy() {
+    // The full dialog reads like the reference's settings page: music has the
+    // three MODES of sync_policy.py, podcasts add the "rules" mode
+    // (sync_policy.py:26) and the explanation names all four.
+    require(sync_dialog_title(false) == QStringLiteral("Sync-Einstellungen"),
+            "the German dialog title is wrong");
+    require(sync_dialog_title(true) == QStringLiteral("Sync settings"),
+            "the English dialog title is wrong");
+    const auto music = sync_dialog_music_modes(false);
+    require(music.size() == 3 && music[0].contains(QStringLiteral("Manuell")) &&
+                music[1].contains(QStringLiteral("spiegeln")) && music[2].contains(QStringLiteral("Sitzung")),
+            "the music modes differ from the reference");
+    require(sync_dialog_music_modes(true).size() == 3, "the English music modes are wrong");
+    const auto podcasts = sync_dialog_podcast_modes(false);
+    require(podcasts.size() == 4 && podcasts[3].contains(QStringLiteral("Reihenregeln")),
+            "the podcast modes miss the show rules");
+    require(sync_dialog_podcast_modes(true).size() == 4, "the English podcast modes are wrong");
+    const auto explanation = sync_dialog_explanation(false);
+    require(explanation.contains(QStringLiteral("Manuell")) && explanation.contains(QStringLiteral("Spiegeln")) &&
+                explanation.contains(QStringLiteral("Sitzung")) &&
+                explanation.contains(QStringLiteral("Reihenregeln")),
+            "the German explanation does not name every mode");
+    const auto english_explanation = sync_dialog_explanation(true);
+    require(english_explanation.contains(QStringLiteral("Manual")) &&
+                english_explanation.contains(QStringLiteral("show rules")),
+            "the English explanation does not name every mode");
+    // Only music and podcasts have a mode row: audiobooks, movies, photos and
+    // playlists stay manual and keep their local downloads.
+    const auto note = sync_dialog_playlist_note(false);
+    require(note.contains(QStringLiteral("Playlists bleiben manuell")),
+            "the playlist note does not keep playlists manual");
+    require(sync_dialog_playlist_note(true).contains(QStringLiteral("playlists remain manual")),
+            "the English playlist note does not keep playlists manual");
+    MediaFolderEntry flat;
+    flat.directory = QStringLiteral("D:/Musik");
+    flat.recurse = false;
+    require(sync_dialog_folder_line(flat, false).contains(QStringLiteral("ohne Unterordner")),
+            "a flat folder line hides its setting");
+    require(sync_dialog_no_folders_hint(false).contains(QStringLiteral("Medienordner")),
+            "the empty folder hint is wrong");
+}
+
+void check_dialog_widgets() {
+    // The dialog opens with the stored policy, keeps playlists out and edits
+    // the folder list in place.
+    QJsonObject stored;
+    stored.insert(QStringLiteral("directory"), QStringLiteral("/Musik"));
+    stored.insert(QStringLiteral("recurse"), true);
+    DeviceSyncPolicy policy;
+    policy.music = SyncMode::mirror;
+    policy.podcasts = PodcastMode::rules;
+    SyncSettingsDialog dialog(policy, QJsonArray{stored}, false);
+    require(dialog.objectName() == QStringLiteral("syncSettingsDialog"), "the dialog lost its name");
+    auto* music = dialog.findChild<QComboBox*>(QStringLiteral("syncMusicMode"));
+    auto* podcasts = dialog.findChild<QComboBox*>(QStringLiteral("syncPodcastMode"));
+    require(music != nullptr && podcasts != nullptr, "a mode combo is missing");
+    require(music->count() == 3 && podcasts->count() == 4, "a mode combo lost an entry");
+    require(music->currentIndex() == 1 && podcasts->currentIndex() == 3,
+            "the dialog did not open with the stored modes");
+    require(dialog.findChild<QComboBox*>(QStringLiteral("syncPlaylistMode")) == nullptr,
+            "playlists gained a mode row instead of staying manual");
+    auto* folders = dialog.findChild<QListWidget*>(QStringLiteral("syncFolders"));
+    require(folders != nullptr && folders->count() == 1, "the folder list is missing");
+    auto* explanation = dialog.findChild<QLabel*>(QStringLiteral("syncExplanation"));
+    require(explanation != nullptr && !explanation->text().isEmpty(), "the explanation is missing");
+    auto* note = dialog.findChild<QLabel*>(QStringLiteral("syncPlaylistNote"));
+    require(note != nullptr && note->text().contains(QStringLiteral("Playlists bleiben manuell")),
+            "the playlist note is missing");
+    require(dialog.policy().music == SyncMode::mirror && dialog.policy().podcasts == PodcastMode::rules,
+            "the dialog lost a stored mode");
+    require(dialog.folders().size() == 1, "the dialog lost a stored folder");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    // Qt SQL needs an application instance before it can resolve its driver.
-    QCoreApplication application(argc, argv);
+    // Widgets need an application instance; offscreen keeps the test headless.
+    QApplication application(argc, argv);
     try {
         check_modes();
         check_media_folders();
@@ -743,8 +822,10 @@ int main(int argc, char** argv) {
         check_pc_facts();
         check_actions();
         check_transfer_sources();
+        check_dialog_copy();
+        check_dialog_widgets();
         std::cout << "Validated the library sync policy, its store, the folder inventory, "
-                     "the PC facts and the review\n";
+                     "the PC facts, the review and the sync dialog\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
