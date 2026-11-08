@@ -5469,10 +5469,9 @@ void Window::placeFeedPoll() {
         row->addStretch(1);
         row->addWidget(button);
         row->addStretch(1);
-        // The row must not take the pane's spare height: without a cap it grew to
-        // the whole list box and the button filled it (measured 640x480).
+        // A vertical Fixed policy keeps the row at its hint; an explicit maximum
+        // clipped the button, because sizeHint ignores the sheet's padding.
         feed_poll_row_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-        feed_poll_row_->setMaximumHeight(button->sizeHint().height() + 12);
         target->addWidget(feed_poll_row_);
     }
     feed_poll_row_->show();
@@ -5533,11 +5532,19 @@ void Window::updatePodcastMode() {
                                             {Qt::DecorationRole});
     }
     if (podcast_tree_view_) podcast_tree_view_->viewport()->update();
-    // PC catalogue: subscribe + mode pills in one row. Device page: the whole
-    // toolbar row hides (its hidden pills kept a 640x480 ghost in the layout
-    // that covered the list); the device actions live in the context menu.
+    // The action row stays visible on both sources; only its contents change.
+    // PC catalogue: "Podcast abonnieren…" plus the three mode pills. Device page:
+    // "Vom iPod entfernen…" (podcastTree.py:216-218) and no subscribe button —
+    // nothing to subscribe to on a device.
     if (auto* bar = findChild<QWidget*>(QStringLiteral("podcastModeRow")))
-        bar->setVisible(podcast_local_);
+        bar->setVisible(true);
+    if (auto* sub = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
+        sub->setVisible(podcast_local_);
+    if (auto* remove = findChild<QPushButton*>(QStringLiteral("podcastPageDeviceRemove")))
+        remove->setVisible(!podcast_local_);
+    for (const char* name : {"podcastModeShows", "podcastModeLatest", "podcastModeLoaded"})
+        if (auto* pill = findChild<QWidget*>(QString::fromLatin1(name)))
+            pill->setVisible(podcast_local_);
     // The page size changed with the mode, so the "Mehr laden"/"Alle Folgen laden" row has
     // to follow right away: the limit alone does not hide the buttons (§95).
     updatePodcastEpisodeButtons();

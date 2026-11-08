@@ -52,6 +52,9 @@ public:
     void set_removable(bool removable);
     std::function<void()> changed;
     std::function<void(SmartRuleRowWidget*)> removed;
+    // iTunes puts "+" and "−" on every criterion row: "+" inserts a rule right
+    // below this one, "−" removes this row. The group owns the document order.
+    std::function<void(SmartRuleRowWidget*)> added;
     // The sentence the rule is shown as, for the editor's summary.
     QString describe() const;
 
@@ -76,6 +79,7 @@ private:
     QDateTimeEdit* date_from_ = nullptr;
     QDateTimeEdit* date_to_ = nullptr;
     QToolButton* remove_ = nullptr;
+    QToolButton* add_ = nullptr;
 };
 
 // A conjunction with its rows and nested groups, in document order.
@@ -101,6 +105,9 @@ public:
 private:
     void remove_self();
     void notify();
+    // iTunes' per-row "+": inserts a fresh criterion directly below `anchor`,
+    // both in the layout and in the document order.
+    void insert_rule_after(SmartRuleRowWidget* anchor);
 
     std::vector<PlaylistOption> playlists_;
     TextPair text_;
