@@ -66,9 +66,6 @@ public:
     void set_removable(bool removable);
     std::function<void()> changed;
     std::function<void(SmartRuleRowWidget*)> removed;
-    // The "+" of every row: adds another criterion directly beneath this one,
-    // like the examples of the requested layout show it.
-    std::function<void(SmartRuleRowWidget*)> add_after;
     // The sentence the rule is shown as, for the editor's summary.
     QString describe() const;
 
@@ -92,7 +89,6 @@ private:
     QSpinBox* to_ = nullptr;
     QDateTimeEdit* date_from_ = nullptr;
     QDateTimeEdit* date_to_ = nullptr;
-    QToolButton* add_ = nullptr;
     QToolButton* remove_ = nullptr;
 };
 
@@ -106,10 +102,6 @@ public:
     SmartRuleGroup group() const;
     // Adds an empty row; the editor calls it after a preset or on "add rule".
     SmartRuleRowWidget* add_rule(const SmartRule& rule = SmartRule{});
-    // The "+" of a row inserts the next criterion right beneath that row
-    // instead of at the end of the group.
-    SmartRuleRowWidget* add_rule_after(SmartRuleRowWidget* anchor,
-                                       const SmartRule& rule = SmartRule{});
     // The root group's conjunction sits in the dialog's "Einschränkung" line
     // (the examples show [Einschränkung] [alle (UND)] für die folgenden ...),
     // so the dialog takes the box over instead of a group header.
@@ -171,13 +163,10 @@ private:
     TextPair text_;
     QJsonObject extra_;
     PreviewLookup preview_lookup_;
-    // "Einschränkung" (playlistEditor.py:1413 "Regeln anwenden"): smart_playlist_
-    // data["check_rules"]. Switching it off keeps the membership as it is.
-    QCheckBox* rules_check_ = nullptr;
     QLineEdit* title_ = nullptr;
     SmartRuleGroupWidget* rules_ = nullptr;
-    QPushButton* add_rule_button_ = nullptr;
-    QPushButton* add_group_button_ = nullptr;
+    QToolButton* add_rule_button_ = nullptr;
+    QToolButton* add_group_button_ = nullptr;
     QCheckBox* limit_check_ = nullptr;
     QSpinBox* limit_value_ = nullptr;
     QComboBox* limit_type_ = nullptr;

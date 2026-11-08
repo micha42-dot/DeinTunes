@@ -16,6 +16,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QThread>
+#include <QToolButton>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -139,8 +140,9 @@ void editing_rows() {
     require(!payload.contains(QStringLiteral("playlist_id")),
             "a new playlist must not invent an id");
 
-    // "Add rule" adds a second row to the open group.
-    auto* add = dialog.findChild<QPushButton*>(QStringLiteral("smartRuleAdd"));
+    // "Add rule" adds a second row to the open group: iTunes' round "+" adds a
+    // criterion, the "…" button groups them.
+    auto* add = dialog.findChild<QToolButton*>(QStringLiteral("smartRuleAdd"));
     require(add != nullptr, "the editor has no add-rule button");
     add->click();
     settle();
@@ -149,7 +151,7 @@ void editing_rows() {
     require(rules.entries.size() == 2, "the second rule did not appear");
 
     // "Add group" adds a nested OR group.
-    auto* add_group = dialog.findChild<QPushButton*>(QStringLiteral("smartRuleAddGroup"));
+    auto* add_group = dialog.findChild<QToolButton*>(QStringLiteral("smartRuleAddGroup"));
     require(add_group != nullptr, "the editor has no add-group button");
     add_group->click();
     settle();
@@ -188,7 +190,7 @@ void field_conversion() {
 }
 
 void layout_and_preview() {
-    // The dialog reads like the reference: column captions over the criteria, an
+    // The dialog reads like iTunes: the match sentence over the criteria, an
     // "Optionen" rail beside them, the display order and a live preview underneath.
     int calls = 0;
     SmartPlaylistDialog dialog(
@@ -208,9 +210,12 @@ void layout_and_preview() {
     settle();
     require(dialog.findChildren<QLabel*>(QStringLiteral("smartRuleColumn")).size() == 3,
             "the criteria rows carry no column captions");
-    require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesSection"))->text() ==
-                QStringLiteral("Regeln"),
-            "the rules panel has no section title");
+    // iTunes' own head line, not a panel title: "Treffen zu [Alle|Beliebige]
+    // folgende Kriterien:" directly above the criteria list.
+    require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchLabel")) != nullptr &&
+                dialog.findChild<QComboBox*>(QStringLiteral("smartRuleGroupConjunction")) != nullptr &&
+                dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchTail")) != nullptr,
+            "the rules panel has no iTunes match sentence");
     auto* rail = dialog.findChild<QFrame*>(QStringLiteral("smartOptionsRail"));
     require(rail != nullptr &&
                 dialog.findChild<QCheckBox*>(QStringLiteral("smartLimitCheck"))->parentWidget() ==

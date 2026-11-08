@@ -81,25 +81,16 @@ SmartRuleRowWidget::SmartRuleRowWidget(const std::vector<PlaylistOption>& playli
 
     layout->addWidget(field_, 2);
     layout->addWidget(action_, 2);
-    layout->addWidget(value_, 2);
-    // The classic dialog carries "+" and "−" on every criterion row (the
-    // examples of the requested layout show both): "+" inserts the next
-    // criterion right beneath this row, "−" removes this one. The group hides
-    // "−" while this row is the last one of its conjunction, so no empty rule
-    // set selects every track.
-    add_ = new QToolButton(this);
-    add_->setObjectName(QStringLiteral("smartRuleAddRow"));
-    add_->setText(QStringLiteral("+"));
-    add_->setToolTip(text_("Kriterium darunter einfügen", "Insert criterion below"));
-    connect(add_, &QToolButton::clicked, this, [this] {
-        if (add_after) add_after(this);
-    });
-    layout->addWidget(add_, 0);
+    layout->addWidget(value_, 3);
+    // iTunes: one row = field/operator/value with a small round "-" at the right
+    // edge. No "+" per row — new rows come from the group's own "+" button.
     remove_ = new QToolButton(this);
     remove_->setObjectName(QStringLiteral("smartRuleRemove"));
     remove_->setText(QStringLiteral("\u2212"));
     remove_->setToolTip(text_("Regel entfernen", "Remove rule"));
     remove_->setVisible(removable);
+    remove_->setFixedSize(28, 28);
+    remove_->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
     connect(remove_, &QToolButton::clicked, this, [this] {
         if (removed) removed(this);
     });
@@ -393,13 +384,13 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
     conjunction_->setObjectName(QStringLiteral("smartRuleGroupConjunction"));
     conjunction_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     conjunction_->setMinimumContentsLength(16);
-    conjunction_->addItem(text_("alle (UND)", "all (AND)"), QStringLiteral("AND"));
-    conjunction_->addItem(text_("mindestens eine (ODER)", "any (OR)"), QStringLiteral("OR"));
+    conjunction_->addItem(text_("alle", "all"), QStringLiteral("AND"));
+    conjunction_->addItem(text_("einer", "any"), QStringLiteral("OR"));
     connect(conjunction_, &QComboBox::currentIndexChanged, this, [this] { notify(); });
 
     if (!root_) {
-        // playlistEditor.py:1267-1284: "Entspricht [allen/einer] der folgenden
-        // Regeln:" labels the conjunction of a nested group.
+        // iTunes nested group: "Entspricht [allen/einer] der folgenden Regeln:"
+        // with small round "+" (rule) and "−" (remove group) at the right edge.
         auto* header = new QHBoxLayout();
         auto* conjunction_lead = new QLabel(text_("Entspricht", "Match"), this);
         conjunction_lead->setObjectName(QStringLiteral("smartRuleGroupLead"));
@@ -411,10 +402,13 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
         header->addWidget(conjunction_trail);
         header->addStretch(1);
 
-        // A nested group owns its "add" control; the root's live in the dialog
-        // footer next to the list, so the list itself stays uncluttered.
-        auto* add_rule_button = make_dialog_button(text_("Regel hinzufügen", "Add rule"), this, "smartRuleAddNested");
-        connect(add_rule_button, &QPushButton::clicked, this, [this] {
+        auto* add_rule_button = new QToolButton(this);
+        add_rule_button->setObjectName(QStringLiteral("smartRuleAddNested"));
+        add_rule_button->setText(QStringLiteral("+"));
+        add_rule_button->setToolTip(text_("Regel hinzufügen", "Add rule"));
+        add_rule_button->setFixedSize(28, 28);
+        add_rule_button->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
+        connect(add_rule_button, &QToolButton::clicked, this, [this] {
             add_rule(SmartRule{});
             notify();
         });
@@ -424,6 +418,8 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
         remove->setObjectName(QStringLiteral("smartRuleRemoveGroup"));
         remove->setText(QStringLiteral("\u2212"));
         remove->setToolTip(text_("Gruppe entfernen", "Remove group"));
+        remove->setFixedSize(28, 28);
+        remove->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
         connect(remove, &QToolButton::clicked, this, [this] { remove_self(); });
         header->addWidget(remove);
         layout->addLayout(header);
@@ -459,7 +455,6 @@ SmartRuleRowWidget* SmartRuleGroupWidget::add_rule(const SmartRule& rule) {
     auto* row = new SmartRuleRowWidget(playlists_, text_, !root_);
     row->set_rule(rule);
     row->changed = [this] { notify(); };
-    row->add_after = [this](SmartRuleRowWidget* anchor) { add_rule_after(anchor); };
     row->removed = [this](SmartRuleRowWidget* gone) {
         // The row leaves both the layout and the document order.
         for (auto it = children_.begin(); it != children_.end(); ++it) {
@@ -473,41 +468,6 @@ SmartRuleRowWidget* SmartRuleGroupWidget::add_rule(const SmartRule& rule) {
     };
     items_->addWidget(row);
     children_.push_back(Child{false, row, nullptr});
-    notify();
-    return row;
-}
-
-SmartRuleRowWidget* SmartRuleGroupWidget::add_rule_after(SmartRuleRowWidget* anchor,
-                                                         const SmartRule& rule) {
-    // The "+" of a row inserts the next criterion right beneath that row, so a
-    // long conjunction reads in the order the user wrote it. The widget order
-    // and children_ order are identical, so the anchor's index is both.
-    std::size_t index = children_.size();
-    bool found = false;
-    for (std::size_t i = 0; i < children_.size(); ++i)
-        if (children_[i].row == anchor) {
-            index = i;
-            found = true;
-            break;
-        }
-    if (!found) return add_rule(rule);
-    auto* row = new SmartRuleRowWidget(playlists_, text_, !root_);
-    row->set_rule(rule);
-    row->changed = [this] { notify(); };
-    row->add_after = [this](SmartRuleRowWidget* from) { add_rule_after(from); };
-    row->removed = [this](SmartRuleRowWidget* gone) {
-        for (auto it = children_.begin(); it != children_.end(); ++it) {
-            if (it->row != gone) continue;
-            children_.erase(it);
-            break;
-        }
-        gone->setParent(nullptr);
-        gone->deleteLater();
-        notify();
-    };
-    items_->insertWidget(static_cast<int>(index + 1), row);
-    children_.insert(children_.begin() + static_cast<std::ptrdiff_t>(index + 1),
-                     Child{false, row, nullptr});
     notify();
     return row;
 }
@@ -554,9 +514,9 @@ void SmartRuleGroupWidget::set_group(const SmartRuleGroup& group) {
     {
         const QSignalBlocker block(conjunction_);
         conjunction_->setCurrentIndex(conjunction_->findText(
-            group.conjunction == QLatin1String("OR") ? text_("mindestens eine (ODER)",
-                                                             "any (OR)")
-                                                     : text_("alle (UND)", "all (AND)")));
+            group.conjunction == QLatin1String("OR") ? text_("einer",
+                                                             "any")
+                                                     : text_("alle", "all")));
     }
     for (const auto& entry : group.entries) {
         if (entry.is_group && entry.group) {
@@ -565,7 +525,6 @@ void SmartRuleGroupWidget::set_group(const SmartRuleGroup& group) {
             auto* row = new SmartRuleRowWidget(playlists_, text_, !root_);
             row->set_rule(entry.rule);
             row->changed = [this] { notify(); };
-            row->add_after = [this](SmartRuleRowWidget* from) { add_rule_after(from); };
             row->removed = [this](SmartRuleRowWidget* gone) {
                 for (auto it = children_.begin(); it != children_.end(); ++it) {
                     if (it->row != gone) continue;
@@ -644,21 +603,37 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     };
     scroll->setWidget(rules_);
 
-    // "Regeln" carries its own toolbar with both "add" buttons, the way the
-    // reference puts them beside the panel title instead of beneath the list.
+    // "Regeln" carries iTunes' own head line: "Entspricht [Alle|Beliebige]
+    // der folgenden Regeln:" — the match sentence directly above the criteria list,
+    // with small round "+" (rule) and grouping "+" at its right edge.
     auto* rules_header = new QHBoxLayout();
-    auto* rules_title = new QLabel(text_("Regeln", "Rules"), this);
-    rules_title->setObjectName(QStringLiteral("smartRulesSection"));
-    rules_header->addWidget(rules_title);
+    auto* match_lead = new QLabel(text_("Entspricht", "Match"), this);
+    match_lead->setObjectName(QStringLiteral("smartRulesMatchLabel"));
+    rules_header->addWidget(match_lead);
+    rules_header->addWidget(rules_->conjunction());
+    auto* match_tail =
+        new QLabel(text_("der folgenden Regeln:", "of the following rules:"), this);
+    match_tail->setObjectName(QStringLiteral("smartRulesMatchTail"));
+    rules_header->addWidget(match_tail);
     rules_header->addStretch(1);
-    add_rule_button_ = make_dialog_button(text_("Regel hinzufügen", "Add rule"), this, "smartRuleAdd");
-    connect(add_rule_button_, &QPushButton::clicked, this, [this] {
+    add_rule_button_ = new QToolButton(this);
+    add_rule_button_->setObjectName(QStringLiteral("smartRuleAdd"));
+    add_rule_button_->setText(QStringLiteral("+"));
+    add_rule_button_->setToolTip(text_("Regel hinzufügen", "Add rule"));
+    add_rule_button_->setFixedSize(28, 28);
+    add_rule_button_->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
+    connect(add_rule_button_, &QToolButton::clicked, this, [this] {
         rules_->add_rule(SmartRule{});
         refresh_summary();
         schedule_preview();
     });
-    add_group_button_ = make_dialog_button(text_("Gruppe hinzufügen", "Add group"), this, "smartRuleAddGroup");
-    connect(add_group_button_, &QPushButton::clicked, this, [this] {
+    add_group_button_ = new QToolButton(this);
+    add_group_button_->setObjectName(QStringLiteral("smartRuleAddGroup"));
+    add_group_button_->setText(QStringLiteral("…"));
+    add_group_button_->setToolTip(text_("Gruppe hinzufügen (Regeln gruppieren)", "Add group (nest rules)"));
+    add_group_button_->setFixedSize(28, 28);
+    add_group_button_->setStyleSheet(QStringLiteral("QToolButton { border-radius: 14px; }"));
+    connect(add_group_button_, &QToolButton::clicked, this, [this] {
         SmartRuleGroup group;
         group.conjunction = QStringLiteral("OR");
         rules_->add_group(group);
@@ -669,21 +644,9 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     rules_header->addWidget(add_group_button_);
     rules_column->addLayout(rules_header);
 
-    // The examples of the requested layout read
-    // [Einschränkung ☑] [alle (UND) ▾]  für die folgenden Kriterien:
-    // so the root conjunction lives in this line, not in a header of its own.
-    // "Einschränkung" (playlistEditor.py:1413 "Regeln anwenden") switches the
-    // criteria on and off.
-    auto* criteria_row = new QHBoxLayout();
-    rules_check_ = new QCheckBox(text_("Einschränkung", "Restriction"), this);
-    rules_check_->setObjectName(QStringLiteral("smartRulesEnabled"));
-    rules_check_->setChecked(true);
-    criteria_row->addWidget(rules_check_);
-    criteria_row->addWidget(rules_->conjunction());
-    criteria_row->addWidget(
-        new QLabel(text_("folgende Kriterien:", "the following criteria:"), this));
-    criteria_row->addStretch(1);
-    rules_column->addLayout(criteria_row);
+    // The head line already says what the conjunction means, so the extra
+    // criteria row with its invented "Einschränkung" label goes away. The
+    // reference's "Regeln anwenden" is the live-update switch below.
 
     // Column captions over the rows: "Titel · enthält · Rock" reads as a sentence
     // once the three fields are named.
@@ -720,7 +683,7 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     options_title->setObjectName(QStringLiteral("smartOptionsSection"));
     rail_layout->addWidget(options_title);
 
-    limit_check_ = new QCheckBox(text_("Manuell:", "Manually:"), rail);
+    limit_check_ = new QCheckBox(text_("Begrenzen auf:", "Limit to:"), rail);
     limit_check_->setObjectName(QStringLiteral("smartLimitCheck"));
     limit_value_ = new QSpinBox(rail);
     limit_value_->setObjectName(QStringLiteral("smartLimitValue"));
@@ -781,13 +744,13 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     connect(buttons_, &QDialogButtonBox::helpRequested, this, [this] {
         QMessageBox::information(
             this, text_("Intelligente Playlist", "Smart playlist"),
-            text_("Die Regeln schränken die Titel ein: \u201eEntspricht alle (UND)\u201c verlangt "
-                  "jede Regel, \u201emindestens eine (ODER)\u201c eine beliebige. \u201eManuell\u201c "
+            text_("Die Regeln schränken die Titel ein: \u201eEntspricht allen\u201c verlangt "
+                  "jede Regel, \u201eeiner\u201c eine beliebige. \u201eManuell\u201c "
                   "begrenzt die Trefferzahl und wählt aus, wie sortiert wird. "
                   "\u201eEinschränkung\u201c schaltet die Regeln aus, ohne die Mitgliedschaft zu "
                   "ändern.",
-                  "The rules restrict the tracks: \"Match all (AND)\" requires every rule, "
-                  "\"any (OR)\" at least one. \"Manually\" limits the number of matches and "
+                  "The rules restrict the tracks: \"Match all\" requires every rule, "
+                  "\"any\" at least one. \"Manually\" limits the number of matches and "
                   "picks how they are sorted. \"Restriction\" switches the rules off without "
                   "changing the membership."));
     });
@@ -804,12 +767,8 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
         refresh_summary();
         schedule_preview();
     };
-    // "Einschränkung" off: the criteria stay visible but stop accepting edits, so
-    // the dialog cannot look as if the rules were still in effect.
-    connect(rules_check_, &QCheckBox::toggled, this, [this, refresh](bool) {
-        sync_rules_state();
-        refresh();
-    });
+    // No rules on/off switch (iTunes has none either): the criteria are always
+    // editable; an empty rule set simply matches everything.
     connect(limit_check_, &QCheckBox::toggled, this, [this, refresh] {
         sync_limit_state();
         refresh();
@@ -835,13 +794,12 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
 }
 
 void SmartPlaylistDialog::sync_rules_state() {
-    // "Einschränkung" owns the criteria block: switching it off keeps the rules
-    // visible (the membership stays) but stops every edit, so the dialog never
-    // looks as if a disabled rule set were in effect.
-    const bool on = rules_check_->isChecked();
-    rules_->setEnabled(on);
-    if (add_rule_button_ != nullptr) add_rule_button_->setEnabled(on);
-    if (add_group_button_ != nullptr) add_group_button_->setEnabled(on);
+    // iTunes keeps the criteria always editable; there is no on/off switch.
+    // The payload's check_rules survives untouched in extra_ when this dialog
+    // did not show it (stored playlists from the reference keep their value).
+    rules_->setEnabled(true);
+    if (add_rule_button_ != nullptr) add_rule_button_->setEnabled(true);
+    if (add_group_button_ != nullptr) add_group_button_->setEnabled(true);
 }
 
 void SmartPlaylistDialog::sync_limit_state() {
@@ -874,8 +832,7 @@ void SmartPlaylistDialog::set_payload(const QJsonObject& payload) {
         parse_smart_preferences(data.isObject() ? data.toObject() : QJsonObject{});
     {
         const QSignalBlocker a(limit_check_), b(limit_value_), c(limit_type_), d(limit_sort_),
-            e(live_update_), f(checked_only_), g(rules_check_);
-        rules_check_->setChecked(prefs.check_rules);
+            e(live_update_), f(checked_only_);
         limit_check_->setChecked(prefs.check_limits);
         limit_value_->setValue(static_cast<int>(std::max<std::int64_t>(1, prefs.limit_value)));
         if (const auto index = limit_type_->findData(prefs.limit_type); index >= 0)
@@ -912,7 +869,9 @@ SmartPreferences SmartPlaylistDialog::preferences() const {
     prefs.limit_sort = static_cast<std::uint32_t>(limit_sort_->currentData().toLongLong());
     prefs.live_update = live_update_->isChecked();
     prefs.match_checked_only = checked_only_->isChecked();
-    prefs.check_rules = rules_check_->isChecked();
+    // check_rules is not edited here (iTunes has no such switch either); the
+    // stored value survives through extra_/set_payload.
+    prefs.check_rules = true;
     return prefs;
 }
 
@@ -969,11 +928,6 @@ void SmartPlaylistDialog::refresh_preview() {
 
 void SmartPlaylistDialog::refresh_summary() {
     auto lines = smart_rules_summary(rules_->group(), preferences());
-    // "Einschränkung" off: the rules do not restrict the playlist at all; the
-    // summary must say so, or it would suggest a filter that does not apply.
-    if (rules_check_ != nullptr && !rules_check_->isChecked())
-        lines << text_("Regeln sind aus — die Mitgliedschaft bleibt unverändert.",
-                       "Rules are off - the membership stays unchanged.");
     summary_->setText(lines.join(QLatin1Char('\n')));
     // A playlist without a title cannot be stored; the reference checks the same.
     if (buttons_ != nullptr)
