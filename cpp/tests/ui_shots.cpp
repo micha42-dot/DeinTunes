@@ -12,6 +12,8 @@
 #include "design.hpp"
 #include "playlist_rules_dialog.hpp"
 #include "smart_rules.hpp"
+#include "host_index_fixture.hpp"
+#include "playlist_store.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include "deintunes/ipod/record_codec.hpp"
 
@@ -351,6 +353,10 @@ bool write(const QString& directory) {
 
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
+    // Every render owns its profile; reviewing UI never reads or changes personal settings.
+    QTemporaryDir profile;
+    if (!profile.isValid()) return 1;
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
     QStringList arguments;
     for (int index = 1; index < argc; ++index)
         arguments << QString::fromLocal8Bit(argv[index]);
@@ -413,7 +419,7 @@ int main(int argc, char** argv) {
                 shoot(sidebar, QStringLiteral("mockup-%1-sidebar%2").arg(tag).arg(suffix));
             if (auto* table = window.findChild<QTableView*>(QStringLiteral("trackTable")))
                 shoot(table, QStringLiteral("mockup-%1-tracks%2").arg(tag).arg(suffix));
-            window.setPage(kPagePodcasts);
+            if (auto* podcasts = window.findChild<QPushButton*>(QStringLiteral("sidebarCategory1"))) podcasts->click();
             settle();
             grab(QStringLiteral("mockup-%1-podcasts").arg(tag));
             if (auto* playlists_row =
@@ -424,6 +430,31 @@ int main(int argc, char** argv) {
                 settle();
                 grab(QStringLiteral("mockup-%1-playlists").arg(tag));
             }
+            {
+                SmartPlaylistDialog editor({}, [english](const char* de, const char* en) { return QString::fromUtf8(english ? en : de); }, &window);
+                auto payload = smart_playlist_preset(QStringLiteral("Meistgehörte Titel"));
+                auto rules = parse_smart_rules(payload.value("smart_playlist_rules").toObject());
+                SmartRuleEntry media; media.rule.field_id = 0x3c; media.rule.action_id = 1;
+                media.rule.from_value = media.rule.to_value = 1; media.rule.from_units = media.rule.to_units = 1;
+                rules.entries.insert(rules.entries.begin(), media);
+                payload.insert("smart_playlist_rules", smart_rules_json(rules));
+                editor.set_payload(payload); editor.show(); settle();
+                shoot(&editor, QStringLiteral("mockup-final-smart-playlist") + suffix);
+            }
+            const auto index = profile.path() + QStringLiteral("/pc-index.sqlite3");
+            host_fixture::write(index);
+            {
+                PlaylistStore store; std::string error;
+                if (!store.open(error)) throw std::runtime_error(error);
+                const auto file = QFileInfo(index).absolutePath() + QStringLiteral("/Straße 1.mp3");
+                QJsonObject list{{"Title", "Unterwegs"}, {"local_paths", QJsonArray{file}}, {"sort_order", 1}};
+                if (!store.save(QJsonDocument(list).toJson(QJsonDocument::Compact).toStdString(), error)) throw std::runtime_error(error);
+            }
+            window.openHostIndex(index); settle(1200);
+            if (auto* playlists = window.findChild<QPushButton*>(QStringLiteral("libraryLocal6"))) playlists->click();
+            settle();
+            if (light) style::apply_theme(&window, style::Theme::light);
+            grab(QStringLiteral("mockup-final-local-playlists"));
             return 0;
         }
     }
@@ -527,12 +558,17 @@ int main(int argc, char** argv) {
         };
         SmartPlaylistDialog dialog(
             {{900, QStringLiteral("Manuell")}, {901, QStringLiteral("Favoriten")}}, text_pair);
-        dialog.set_payload(smart_playlist_preset(QStringLiteral("Meistgehörte Titel")));
+        auto payload = smart_playlist_preset(QStringLiteral("Meistgehörte Titel"));
+        auto group = parse_smart_rules(payload.value("smart_playlist_rules").toObject());
+        SmartRuleEntry media; media.rule.field_id = 0x3c; media.rule.action_id = 1;
+        media.rule.from_value = media.rule.to_value = 1; media.rule.from_units = media.rule.to_units = 1;
+        group.entries.insert(group.entries.begin(), media);
+        payload.insert("smart_playlist_rules", smart_rules_json(group));
+        dialog.set_payload(payload);
         // Eine Medienart-Regel wie im Original: die Werteliste muss "Musik",
         // "Podcast", "Hörbuch" … heißen (iTunes de.lproj), nicht englisch.
         // Choice-Felder nutzen die Playlist-Aktionen 0x1 (ist) / 0x2000001
         // (ist nicht); 0x1000001 gehört zu Textfeldern und zeigte als "0x..".
-        dialog.add_rule(SmartRule{0x3Cu, 0x00000001u, QString{}});
         dialog.show();
         settle();
         shoot(&dialog, QStringLiteral("10-playlist-rules"));

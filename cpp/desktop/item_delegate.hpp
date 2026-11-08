@@ -9,8 +9,21 @@
 #pragma once
 #include <QIcon>
 #include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
+#include <QPainter>
+#include "design.hpp"
 
 namespace deintunes::desktop::qt {
+
+class TrackRowDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        QStyledItemDelegate::paint(painter, option, index);
+        if (index.column() == 0 && (option.state & QStyle::State_Selected))
+            painter->fillRect(QRect(option.rect.left(), option.rect.top(), 2, option.rect.height()), QColor(style::accent()));
+    }
+};
 
 // Clears text and decoration from the option and returns the artwork for the caller to
 // paint. The selection, hover and background stay with the style. The focus bit

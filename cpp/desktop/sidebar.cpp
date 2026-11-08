@@ -188,7 +188,7 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
         auto* button = new QPushButton;
         button->setObjectName(name);
         button->setFocusPolicy(Qt::NoFocus);
-        button->setMinimumHeight(36);
+        button->setFixedHeight(32);
         button->setCursor(Qt::PointingHandCursor);
         return button;
     };
@@ -202,6 +202,8 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     // missing row can never be dereferenced by accident.
     for (int index = 0; index < kSidebarCategoryCount; ++index) {
         auto* button = make_row_button(QStringLiteral("sidebarCategory%1").arg(index));
+        button->setIcon(style::category_icon(index));
+        button->setIconSize(QSize(16, 16));
         button->setCheckable(true);
         button->setAutoExclusive(false);
         connect(button, &QPushButton::clicked, this, [this, index] { selectCategory(index); });
@@ -317,6 +319,7 @@ void Sidebar::buildCapacityBlock(QVBoxLayout* device_layout) {
     storage_bar_->setFixedHeight(6);
     storage_bar_->setRange(0, 100);
     storage_bar_->setTextVisible(false);
+    storage_bar_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     meter_layout->addWidget(storage_bar_);
     database_storage_widget_ = new QWidget;                                 // :279-316
     database_storage_widget_->setObjectName(QStringLiteral("sidebarDatabaseStorage"));
@@ -336,9 +339,10 @@ void Sidebar::buildCapacityBlock(QVBoxLayout* device_layout) {
     database_layout->addLayout(database_heading);
     database_bar_ = new QProgressBar;                                       // :302-313
     database_bar_->setObjectName(QStringLiteral("sidebarDatabaseBar"));
-    database_bar_->setFixedHeight(5);
+    database_bar_->setFixedHeight(6);
     database_bar_->setRange(0, 100);
     database_bar_->setTextVisible(false);
+    database_bar_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     database_bar_->hide();
     database_layout->addWidget(database_bar_);
     database_storage_widget_->hide();
@@ -457,7 +461,7 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
     // the wider button, not both equally.
     select_device_button_ = new QPushButton;                        // sidebar.py:988
     select_device_button_->setObjectName(QStringLiteral("sidebarSelectDevice"));
-    select_device_button_->setProperty("primary", true); // Variante C: Geräte wählen
+    select_device_button_->setProperty("primary", false);
     select_device_button_->setCursor(Qt::PointingHandCursor);
     connect(select_device_button_, &QPushButton::clicked, this, [this] {
         if (select_device_activated) select_device_activated();

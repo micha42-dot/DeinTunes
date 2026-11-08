@@ -246,6 +246,8 @@ private:
     // reference's widget also carries its own heading with a "new" button; the port's
     // Datei > Neu entries create the playlists that appear here.
     void refreshLocalPlaylists();
+    void renameLocalPlaylist();
+    void addFilesToLocalPlaylist();
     void applyLocalPlaylist();
     // The page's navigation pane shows the album/artist list and/or the playlists and
     // stays hidden while both are empty (localPlaylists.py:165).
@@ -544,6 +546,9 @@ private:
     void stopPlayback();
     void pollPlayback();
     void finishPlayback();
+    // DeinTunes 2026 playback bar: presentation of the existing player state.
+    void refreshPlaybackBar();
+    void seekPlayback(int per_mille);
     void updatePlaybackActions();
     // Ejects the volume behind the open device after confirmation; the view is
     // closed afterwards because the source path is gone.
@@ -775,6 +780,20 @@ private:
     // The bar lives in the header, not in QMainWindow's menu area
     // (podsyncHeader.py:31-33, window_layout.py:16).
     QMenuBar* header_menus_ = nullptr;
+    // DeinTunes 2026 playback bar: the heart of the header. Artwork + title
+    // + timeline in the middle, transport on its left, volume on its right.
+    // Uses the existing LocalPlayer/PlaybackStore — UI only, no new engine.
+    QWidget* playback_bar_ = nullptr;
+    QLabel* playback_artwork_ = nullptr;
+    QLabel* playback_title_ = nullptr;
+    QLabel* playback_artist_ = nullptr;
+    QLabel* playback_position_ = nullptr;
+    QLabel* playback_duration_ = nullptr;
+    QSlider* playback_timeline_ = nullptr;
+    QSlider* playback_volume_ = nullptr;
+    QToolButton* playback_previous_ = nullptr;
+    QToolButton* playback_toggle_ = nullptr;
+    QToolButton* playback_next_ = nullptr;
     // Reference entries whose feature is not ported: visible, never enabled.
     QAction *new_playlist_ = nullptr, *new_smart_playlist_ = nullptr, *add_files_ = nullptr,
         *music_folders_ = nullptr, *library_maintenance_ = nullptr, *delete_selection_ = nullptr,
@@ -977,5 +996,6 @@ private:
     // The queue of the last playback request and the position inside it.
     std::vector<int> playback_queue_;
     int playback_index_ = -1;
+    std::optional<LibraryTrack> playback_current_;
 };
 } // namespace deintunes::desktop::qt

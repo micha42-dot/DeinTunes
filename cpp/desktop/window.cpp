@@ -99,7 +99,9 @@
 #include <QSortFilterProxyModel>
 #include <QStandardPaths>
 #include <QSplitter>
+#include <QSlider>
 #include <QStackedWidget>
+#include <QToolButton>
 #include <QStatusBar>
 #include <QStyle>
 #include <QStyleHints>
@@ -119,7 +121,8 @@ inline QPushButton* make_button(QWidget* parent = nullptr, const QString& text =
     auto* button = new QPushButton(text, parent);
     button->setFocusPolicy(Qt::NoFocus);
     button->setMinimumHeight(style::design::BUTTON_MIN_HEIGHT);
-    button->setMinimumWidth(96);
+    // No forced min-width: long German labels ("Podcast-Abos aus Datei
+    // wiederherstellen…") elide instead of clipping; short ones stay compact.
     button->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
     return button;
 }
@@ -275,8 +278,9 @@ class FeedPollButton final : public QPushButton {
 public:
     explicit FeedPollButton(QWidget* parent = nullptr) : QPushButton(parent) {
         setProperty(kProgressProperty, -1);
-        // Compact like the mode pills, never full-width: the row centres it
-        // with stretches on both sides.
+        // Same compact height as every other button on the page (28px via the
+        // sheet's compact rule); the row centres it with stretches on both sides.
+        setProperty("compact", true);
         setFocusPolicy(Qt::NoFocus);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     }
@@ -1104,6 +1108,91 @@ Window::Window(bool english) : english_(english) {
     // the header layout, window_layout.py:16 makes the header the menu widget).
     header_menus_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     header_layout->addWidget(header_menus_);
+    // The player belongs below the content and only exists while a file is active.
+    playback_bar_ = new QWidget(header);
+    playback_bar_->setObjectName(QStringLiteral("playbackBar"));
+    auto* playback_layout = new QHBoxLayout(playback_bar_);
+    playback_layout->setContentsMargins(20, 8, 20, 8);
+    playback_bar_->setFixedHeight(56);
+    playback_layout->setSpacing(8);
+    const auto make_transport = [&](const char* name, style::Symbol symbol) {
+        auto* button = new QToolButton(playback_bar_);
+        button->setObjectName(QString::fromLatin1(name));
+        button->setIcon(style::symbol_icon(symbol));
+        button->setIconSize(QSize(16, 16));
+        button->setAccessibleName(QString::fromLatin1(name));
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setCursor(Qt::PointingHandCursor);
+        return button;
+    };
+    playback_previous_ = make_transport("playbackPrevious", style::Symbol::previous);
+    playback_toggle_ = make_transport("playbackToggle", style::Symbol::play);
+    playback_next_ = make_transport("playbackNext", style::Symbol::next);
+    playback_layout->addWidget(playback_previous_);
+    playback_layout->addWidget(playback_toggle_);
+    playback_layout->addWidget(playback_next_);
+    playback_artwork_ = new QLabel(playback_bar_);
+    playback_artwork_->setObjectName(QStringLiteral("playbackArtwork"));
+    playback_artwork_->setFixedSize(40, 40);
+    playback_artwork_->setAlignment(Qt::AlignCenter);
+    playback_layout->addWidget(playback_artwork_);
+    auto* playback_meta = new QWidget(playback_bar_);
+    auto* playback_meta_layout = new QVBoxLayout(playback_meta);
+    playback_meta_layout->setContentsMargins(0, 0, 0, 0);
+    playback_meta_layout->setSpacing(1);
+    playback_meta->setMinimumWidth(160);
+    playback_meta->setMaximumWidth(280);
+    playback_meta->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    playback_title_ = new QLabel(playback_meta);
+    playback_title_->setObjectName(QStringLiteral("playbackTitle"));
+    playback_title_->setTextFormat(Qt::PlainText);
+    playback_artist_ = new QLabel(playback_meta);
+    playback_artist_->setObjectName(QStringLiteral("playbackArtist"));
+    playback_artist_->setTextFormat(Qt::PlainText);
+    playback_meta_layout->addWidget(playback_title_);
+    playback_meta_layout->addWidget(playback_artist_);
+    playback_title_->setMinimumWidth(0);
+    playback_title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    playback_artist_->setMinimumWidth(0);
+    playback_artist_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    playback_layout->addWidget(playback_meta, 1);
+    playback_position_ = new QLabel(playback_bar_);
+    playback_position_->setObjectName(QStringLiteral("playbackPosition"));
+    playback_position_->setTextFormat(Qt::PlainText);
+    playback_position_->setText(QStringLiteral("–:––"));
+    playback_layout->addWidget(playback_position_);
+    playback_timeline_ = new QSlider(Qt::Horizontal, playback_bar_);
+    playback_timeline_->setObjectName(QStringLiteral("playbackTimeline"));
+    playback_timeline_->setRange(0, 1000);
+    playback_timeline_->setValue(0);
+    playback_timeline_->setMinimumWidth(80);
+    playback_timeline_->setMaximumWidth(560);
+    playback_timeline_->setFocusPolicy(Qt::NoFocus);
+    playback_layout->addWidget(playback_timeline_, 1);
+    playback_duration_ = new QLabel(playback_bar_);
+    playback_duration_->setObjectName(QStringLiteral("playbackDuration"));
+    playback_duration_->setTextFormat(Qt::PlainText);
+    playback_duration_->setText(QStringLiteral("–:––"));
+    playback_layout->addWidget(playback_duration_);
+    playback_volume_ = new QSlider(Qt::Horizontal, playback_bar_);
+    playback_volume_->setObjectName(QStringLiteral("playbackVolume"));
+    playback_volume_->setRange(0, 100);
+    playback_volume_->setValue(0);
+    playback_volume_->setEnabled(false);
+    playback_volume_->setAccessibleName(text("Lautstärke", "Volume"));
+    playback_volume_->setFixedWidth(60);
+    playback_volume_->setFocusPolicy(Qt::NoFocus);
+    playback_layout->addWidget(playback_volume_);
+    connect(playback_toggle_, &QToolButton::clicked, this, [this] {
+        if (player_ && player_->active()) togglePlaybackPause();
+        else playSelected();
+    });
+    connect(playback_previous_, &QToolButton::clicked, this, &Window::playPrevious);
+    connect(playback_next_, &QToolButton::clicked, this, &Window::playNext);
+    connect(playback_timeline_, &QSlider::sliderReleased, this, [this] {
+        if (playback_timeline_) seekPlayback(playback_timeline_->value());
+    });
+    playback_bar_->hide();
     header_layout->addStretch(1);
     // Connection indicator, right aligned (podsyncHeader.py:127-132).
     header_connection_ = new QLabel(header);
@@ -1144,8 +1233,10 @@ Window::Window(bool english) : english_(english) {
     for (int index = 0; index < kMediaCategoryCount; ++index) {
         auto* row = new QPushButton;
         row->setObjectName(QStringLiteral("libraryLocal%1").arg(index));
-        row->setFlat(true); row->setCursor(Qt::PointingHandCursor); row->setEnabled(false);
-        connect(row, &QPushButton::clicked, this, [this, index] { openLibraryCategory(index); });
+        row->setFlat(true); row->setCheckable(true); row->setFixedHeight(32);
+        row->setIcon(style::category_icon(index)); row->setIconSize(QSize(16, 16));
+        row->setCursor(Qt::PointingHandCursor); row->setEnabled(false);
+        connect(row, &QPushButton::clicked, this, [this, index] { openLibraryCategory(index); updateDeviceActions(); });
         categories_layout->addWidget(row);
     }
     categories_layout->addStretch(1);
@@ -1263,6 +1354,7 @@ Window::Window(bool english) : english_(english) {
     content_layout->addWidget(central_, 1);
     layout->addWidget(content_pane, 1);
     layout->addWidget(device_pane_);
+    shell->addWidget(playback_bar_);
 
     // ── page 0: the device view (tree, table, filter, cover) ───────────────
     auto device_page = new QWidget; device_page->setObjectName(QStringLiteral("pageDevice"));
@@ -1272,7 +1364,7 @@ Window::Window(bool english) : english_(english) {
     auto toolbar = new QWidget; auto top = new QHBoxLayout(toolbar); top->setContentsMargins(12, 8, 12, 8); top->setSpacing(12);
     heading_ = new QLabel; heading_->setObjectName("viewTitle"); heading_->setTextFormat(Qt::PlainText); heading_->setMinimumWidth(0); heading_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred); top->addWidget(heading_, 1);
     search_ = new QLineEdit; search_->setObjectName("librarySearch"); search_->setClearButtonEnabled(true); search_->setMinimumWidth(220); top->addWidget(search_); device_layout->addWidget(toolbar);
-    table_ = new QTableView; table_->setObjectName("trackTable"); tracks_ = new TrackModel(this); table_->setModel(tracks_);
+    table_ = new QTableView; table_->setObjectName("trackTable"); tracks_ = new TrackModel(this); table_->setModel(tracks_); table_->setItemDelegate(new TrackRowDelegate(table_));
     table_->setSelectionBehavior(QAbstractItemView::SelectRows); table_->setSelectionMode(QAbstractItemView::ExtendedSelection); table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setFocusPolicy(Qt::NoFocus);
     table_->setAlternatingRowColors(false); table_->setShowGrid(false); table_->setWordWrap(false); table_->verticalHeader()->hide(); table_->verticalHeader()->setDefaultSectionSize(style::design::TEXT_ROW_HEIGHT);
@@ -1371,10 +1463,11 @@ Window::Window(bool english) : english_(english) {
     library_proxy_->setSourceModel(tracks_);
     library_proxy_->setFilterCaseSensitivity(Qt::CaseSensitive);
     library_table->setModel(library_proxy_);
+    library_table->setItemDelegate(new TrackRowDelegate(library_table));
     library_table->setSelectionBehavior(QAbstractItemView::SelectRows); library_table->setSelectionMode(QAbstractItemView::SingleSelection);
     library_table->setEditTriggers(QAbstractItemView::NoEditTriggers); library_table->setAlternatingRowColors(false);
     library_table->setShowGrid(false); library_table->setWordWrap(false); library_table->verticalHeader()->hide();
-    library_table->verticalHeader()->setDefaultSectionSize(24);
+    library_table->verticalHeader()->setDefaultSectionSize(style::design::TEXT_ROW_HEIGHT);
     // One model serves both lists, so the PC list carries the same artwork column - and
     // the same thumbnail size; the default would be the icon's own pixmap, taller than
     // the row (window.cpp §99 for the device list).
@@ -1468,7 +1561,7 @@ Window::Window(bool english) : english_(english) {
     auto* group_pane = new QWidget; group_pane->setObjectName(QStringLiteral("libraryGroupPane"));
     group_pane->setMinimumWidth(180);
     auto* group_layout = new QVBoxLayout(group_pane);
-    group_layout->setContentsMargins(0, 0, style::design::CONTENT_GAP, 0); group_layout->setSpacing(style::design::CONTROL_GAP);
+    group_layout->setContentsMargins(12, 12, 12, 12); group_layout->setSpacing(style::design::CONTROL_GAP);
     library_groups_ = new QListWidget; library_groups_->setObjectName(QStringLiteral("libraryGroups"));
     group_layout->addWidget(library_groups_, 1);
     // localPlaylists.py:183-191: the reference's list carries its own "new" button in the
@@ -1484,6 +1577,25 @@ Window::Window(bool english) : english_(english) {
     group_layout->addLayout(playlist_header_row);
     library_playlists_ = new QListWidget; library_playlists_->setObjectName(QStringLiteral("libraryPlaylists"));
     group_layout->addWidget(library_playlists_, 1);
+    library_playlists_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    library_playlists_->setTextElideMode(Qt::ElideRight);
+    library_playlists_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(library_playlists_, &QWidget::customContextMenuRequested, this, [this](const QPoint& point) {
+        auto* item = library_playlists_->itemAt(point);
+        if (!item) return;
+        library_playlists_->setCurrentItem(item);
+        QMenu menu(this);
+        menu.addAction(text("Umbenennen", "Rename"), this, &Window::renameLocalPlaylist);
+        if (item->data(Qt::UserRole + 2).toBool())
+            menu.addAction(text("Regeln bearbeiten", "Edit Rules"), this, &Window::editPlaylistRules);
+        else
+            menu.addAction(text("Dateien hinzufügen…", "Add Files…"), this, &Window::addFilesToLocalPlaylist);
+        menu.exec(library_playlists_->viewport()->mapToGlobal(point));
+    });
+    connect(library_playlists_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        if (item && item->data(Qt::UserRole + 2).toBool()) editPlaylistRules();
+    });
+
     library_playlists_header_->hide();
     playlist_new->hide();
     library_playlists_new_ = playlist_new;
@@ -1523,10 +1635,8 @@ Window::Window(bool english) : english_(english) {
     connect(tracks_, &QAbstractItemModel::modelReset, this, [this] {
         // A new library makes the queue's row numbers meaningless; a running
         // title keeps its place until it ends.
-        if (!player_ || !player_->active()) {
-            playback_queue_.clear();
-            playback_index_ = -1;
-        }
+        playback_queue_.clear();
+        playback_index_ = -1;
         refreshLibraryGroups();
         applyLibraryGroup();
     });
@@ -1542,11 +1652,11 @@ Window::Window(bool english) : english_(english) {
     podcast_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::CONTENT_GAP, style::design::PAGE_MARGIN, style::design::CONTENT_GAP); podcast_layout->setSpacing(style::design::CONTROL_GAP);
     auto* podcast_title = new QLabel; podcast_title->setObjectName(QStringLiteral("podcastPageTitle"));
     podcast_title->setTextFormat(Qt::PlainText); podcast_layout->addWidget(podcast_title);
-    auto* podcast_hint = new QLabel; podcast_hint->setObjectName(QStringLiteral("podcastPageHint"));
+    auto* podcast_hint = new QLabel(podcast_page); podcast_hint->setObjectName(QStringLiteral("podcastPageHint"));
     podcast_hint->setTextFormat(Qt::PlainText);
     podcast_hint->setWordWrap(true);
     podcast_hint->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    podcast_layout->addWidget(podcast_hint);
+    podcast_hint->hide(); // The selected sidebar already identifies the source.
     // Manual feed poll (podcastBrowser toolbar): the automatic timer must not be
     // the only way to query an RSS feed. Same slot as the dock button, so both
     // entries behave identically. It sits directly under the subscription list of the
@@ -1750,8 +1860,10 @@ Window::Window(bool english) : english_(english) {
     auto* episode_actions_row = new QWidget;
     episode_actions_row->setObjectName(QStringLiteral("podcastEpisodeActions"));
     episode_actions_row->setLayout(episode_actions);
-    podcast_more_ = new QPushButton;
+    podcast_more_ = make_button(episode_actions_row);
     podcast_more_->setObjectName(QStringLiteral("podcastMoreEpisodes"));
+    podcast_more_->setProperty("compact", true);
+    podcast_more_->setFocusPolicy(Qt::NoFocus);
     podcast_more_->setProperty("compact", true);
     podcast_more_->setFocusPolicy(Qt::NoFocus);
     connect(podcast_more_, &QPushButton::clicked, this, [this] {
@@ -1763,8 +1875,10 @@ Window::Window(bool english) : english_(english) {
         updatePodcastEpisodeButtons();
     });
     episode_actions->addWidget(podcast_more_);
-    podcast_all_ = new QPushButton;
+    podcast_all_ = make_button(episode_actions_row);
     podcast_all_->setObjectName(QStringLiteral("podcastAllEpisodes"));
+    podcast_all_->setProperty("compact", true);
+    podcast_all_->setFocusPolicy(Qt::NoFocus);
     podcast_all_->setProperty("compact", true);
     podcast_all_->setFocusPolicy(Qt::NoFocus);
     connect(podcast_all_, &QPushButton::clicked, this, [this] {
@@ -2388,6 +2502,14 @@ void Window::applyTheme(int index) {
     // dark sheet in place, so \"Hell\" did nothing visible.
     const bool light = index == 1 || (index == 0 && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light);
     style::apply_theme(this, light ? style::Theme::light : style::Theme::dark);
+    for (int category = 0; category < kMediaCategoryCount; ++category) {
+        for (const auto& prefix : {QStringLiteral("libraryLocal"), QStringLiteral("sidebarCategory")})
+            if (auto* button = findChild<QPushButton*>(prefix + QString::number(category)))
+                button->setIcon(style::category_icon(category));
+    }
+    if (playback_previous_) playback_previous_->setIcon(style::symbol_icon(style::Symbol::previous));
+    if (playback_next_) playback_next_->setIcon(style::symbol_icon(style::Symbol::next));
+    refreshPlaybackBar();
 }
 void Window::setEnglish(bool english) {
     QCoreApplication::removeTranslator(&translation_);
@@ -2620,7 +2742,7 @@ void Window::retranslate() {
         for (int index = 0; index < 4 && index < library_group_->count(); ++index)
             library_group_->setItemText(index, text(view_de[index], view_en[index]));
     }
-    page_label("podcastPageTitle", "Podcast-Abos", "Podcast subscriptions");
+    page_label("podcastPageTitle", "Podcasts", "Podcasts");
     // The page's empty state offers the two ways to add a subscription; the title and
     // hint follow the catalogue state (updatePodcastEmptyState).
     if (podcast_empty_subscribe_)
@@ -2639,7 +2761,8 @@ void Window::retranslate() {
     // 248 px wide, so the back entry keeps a short label and the full word in its
     // tooltip (a clipped button fails the layout walk).
     if (library_podcast_back_) {
-        library_podcast_back_->setText(text("↩ Übersicht", "↩ Overview"));
+        library_podcast_back_->setText(text("Übersicht", "Overview"));
+        library_podcast_back_->setIcon(style::symbol_icon(style::Symbol::back));
         library_podcast_back_->setToolTip(text("Bibliotheksübersicht", "Library overview"));
     }
     page_label("libraryPodcastSection", "PODCAST-REIHEN", "PODCAST SHOWS");
@@ -2834,7 +2957,7 @@ QWidget* Window::createLibraryEmptyState(QWidget* parent) {
     library_empty_hint_->setTextFormat(Qt::PlainText);
     library_empty_hint_->setWordWrap(true);
     library_empty_hint_->setAlignment(Qt::AlignHCenter);
-    layout->addWidget(library_empty_hint_);
+    library_empty_hint_->hide();
     auto* actions = new QVBoxLayout;
     actions->setSpacing(6);
     const auto add_button = [this, panel, actions](const char* name) {
@@ -2994,6 +3117,10 @@ void Window::updateLibraryStatus() {
     // so a selected album or artist shows how many titles it leaves.
     auto* label = findChild<QLabel*>(QStringLiteral("libraryStatus"));
     if (!label) return;
+    if (auto* title = findChild<QLabel*>(QStringLiteral("libraryPageTitle")))
+        title->setText(library_category_ == kPlaylistCategoryRow ? text("Playlists", "Playlists")
+            : text(categories_de[std::clamp(library_category_, 0, kMediaCategoryCount - 1)], categories_en[std::clamp(library_category_, 0, kMediaCategoryCount - 1)]));
+    if (library_group_) library_group_->setVisible(library_category_ == 0);
     if (!snapshot_) {
         label->setText(text("Keine PC-Mediathek geöffnet.", "No PC library is open."));
         label->setToolTip(QString{});
@@ -3042,17 +3169,20 @@ void Window::applyColumnLayout() {
     const auto& columns = tracks_->columns();
     for (auto* table : {table_, findChild<QTableView*>(QStringLiteral("libraryTable"))}) {
         if (table == nullptr || table->model() == nullptr) continue;
-        std::vector<int> widths;
-        widths.reserve(columns.size());
+        std::vector<int> widths, floors;
+        widths.reserve(columns.size()); floors.reserve(columns.size());
         for (int index = 0; index < static_cast<int>(columns.size()) &&
                             index < table->model()->columnCount(); ++index) {
             const auto& column = columns[static_cast<std::size_t>(index)];
             // The thumbnail column has a fixed width (MBListView.py:647-649); a stored
             // layout never stretches it.
-            widths.push_back(column.column == TrackModel::Column::artwork
+            const int floor = column.column == TrackModel::Column::artwork ? 44
+                : std::max(56, table->horizontalHeader()->fontMetrics().horizontalAdvance(
+                    table->model()->headerData(index, Qt::Horizontal).toString()) + 24);
+            floors.push_back(column.column == TrackModel::Column::length ? std::max(72, floor) : floor);
+            widths.push_back(std::max(floors.back(), column.column == TrackModel::Column::artwork
                                  ? default_column_width(column.column)
-                                 : stored.value(QString::fromLatin1(column.key),
-                                                default_column_width(column.column)));
+                                 : stored.value(QString::fromLatin1(column.key), default_column_width(column.column))));
         }
         // The stored layout was measured in the reference's wider window. The port scales
         // it down so the columns fill the visible list instead of ending under a
@@ -3062,7 +3192,8 @@ void Window::applyColumnLayout() {
         const auto available = table->viewport()->width();
         if (available > 0 && total > available && !widths.empty()) {
             const auto factor = static_cast<double>(available) / static_cast<double>(total);
-            for (auto& width : widths) width = std::max(44, static_cast<int>(width * factor));
+            for (std::size_t index = 0; index < widths.size(); ++index)
+                widths[index] = std::max(floors[index], static_cast<int>(widths[index] * factor));
         }
         if (available > 0 && !widths.empty()) {
             // The last column absorbs the spare room, exactly like the reference's
@@ -3075,7 +3206,7 @@ void Window::applyColumnLayout() {
             while (sum > available) {
                 auto widest = widths.end();
                 for (auto it = widths.begin(); it != widths.end(); ++it) {
-                    if (*it <= 44) continue;
+                    if (*it <= floors[static_cast<std::size_t>(it - widths.begin())]) continue;
                     if (widest == widths.end() || *it > *widest) widest = it;
                 }
                 if (widest == widths.end()) break; // every column sits on the floor
@@ -3163,8 +3294,7 @@ void Window::updateLibraryNavigation() {
 void Window::refreshLocalPlaylists() {
     if (!library_playlists_) return;
     const auto previous = library_playlists_->currentItem()
-                              ? library_playlists_->currentItem()->text()
-                              : QString{};
+                              ? library_playlists_->currentItem()->data(Qt::UserRole).toLongLong() : 0;
     {
         QSignalBlocker block(library_playlists_);
         library_playlists_->clear();
@@ -3197,8 +3327,10 @@ void Window::refreshLocalPlaylists() {
                                  QStringLiteral(" · ") + title);
                 item->setData(Qt::UserRole, static_cast<qlonglong>(playlist.id));
                 item->setData(Qt::UserRole + 1, paths);
+                item->setData(Qt::UserRole + 2, smart);
+                item->setIcon(style::category_icon(6));
                 library_playlists_->addItem(item);
-                if (title == previous) library_playlists_->setCurrentItem(item);
+                if (playlist.id == previous) library_playlists_->setCurrentItem(item);
             }
         }
     }
@@ -3210,10 +3342,61 @@ void Window::refreshLocalPlaylists() {
         library_playlists_header_->setToolTip(text("Wiedergabelisten", "Playlists"));
     }
     if (library_playlists_new_) library_playlists_new_->setText(text("Neu…", "New…"));
+    applyLocalPlaylist();
     updateLibraryNavigation();
     // A rebuilt list changes the empty state of the playlists category ("Noch keine
     // Playlists" vs. the stored ones).
     updateLibraryStatus();
+}
+
+void Window::renameLocalPlaylist() {
+    const auto* item = library_playlists_ ? library_playlists_->currentItem() : nullptr;
+    if (!item) return;
+    const auto id = item->data(Qt::UserRole).toLongLong();
+    PlaylistStore store; std::string error;
+    if (!store.open(error)) { QMessageBox::warning(this, text("Playlist", "Playlist"), QString::fromStdString(error)); return; }
+    for (const auto& playlist : store.all()) if (playlist.id == id) {
+        bool accepted = false;
+        const auto name = QInputDialog::getText(this, text("Umbenennen", "Rename"), text("Name:", "Name:"),
+            QLineEdit::Normal, QString::fromStdString(playlist.title), &accepted).trimmed();
+        if (!accepted || name.isEmpty()) return;
+        auto document = QJsonDocument::fromJson(QByteArray::fromStdString(playlist.payload)).object();
+        document.insert(QStringLiteral("Title"), name);
+        document.insert(QStringLiteral("playlist_id"), static_cast<qint64>(id));
+        if (!store.save(QJsonDocument(document).toJson(QJsonDocument::Compact).toStdString(), error))
+            QMessageBox::warning(this, text("Playlist", "Playlist"), QString::fromStdString(error));
+        refreshLocalPlaylists(); return;
+    }
+}
+
+void Window::addFilesToLocalPlaylist() {
+    const auto* item = library_playlists_ ? library_playlists_->currentItem() : nullptr;
+    if (!item || item->data(Qt::UserRole + 2).toBool()) return;
+    const auto id = item->data(Qt::UserRole).toLongLong();
+    const auto files = QFileDialog::getOpenFileNames(this, text("Dateien hinzufügen…", "Add Files…"), {},
+        text("Audiodateien (*.mp3 *.m4a *.m4b *.aac *.wav *.aiff *.flac *.ogg *.opus)", "Audio files (*.mp3 *.m4a *.m4b *.aac *.wav *.aiff *.flac *.ogg *.opus)"));
+    if (files.isEmpty()) return;
+    std::set<std::string> known;
+    const auto source = host_snapshot_ ? host_snapshot_ : snapshot_;
+    if (source && source->host_index) for (const auto& track : source->tracks)
+        if (track.local_path) known.insert(PlaybackStore::key(*track.local_path));
+    for (const auto& file : files) if (!known.contains(PlaybackStore::key(fs_path(file)))) {
+        QMessageBox::information(this, text("Playlist", "Playlist"),
+            text("Füge diese Dateien zuerst zur Mediathek hinzu.", "Add these files to the library first."));
+        return;
+    }
+    PlaylistStore store; std::string error;
+    if (!store.open(error)) { QMessageBox::warning(this, text("Playlist", "Playlist"), QString::fromStdString(error)); return; }
+    for (const auto& playlist : store.all()) if (playlist.id == id) {
+        auto document = QJsonDocument::fromJson(QByteArray::fromStdString(playlist.payload)).object();
+        auto paths = document.value(QStringLiteral("local_paths")).toArray();
+        for (const auto& file : files) if (!paths.contains(file)) paths.append(file);
+        document.insert(QStringLiteral("local_paths"), paths);
+        document.insert(QStringLiteral("playlist_id"), static_cast<qint64>(id));
+        if (!store.save(QJsonDocument(document).toJson(QJsonDocument::Compact).toStdString(), error))
+            QMessageBox::warning(this, text("Playlist", "Playlist"), QString::fromStdString(error));
+        refreshLocalPlaylists(); return;
+    }
 }
 
 void Window::applyLocalPlaylist() {
@@ -3493,6 +3676,10 @@ void Window::updateDeviceActions() {
     // The "Auf diesem iPod" rows belong to the mounted iPod (library_navigation.py:33-39
     // checks device_path), so they also work while a PC folder is shown - the click then
     // switches to the device library.
+    for (int category = 0; category < kMediaCategoryCount; ++category)
+        if (auto* button = findChild<QPushButton*>(QStringLiteral("libraryLocal%1").arg(category)))
+            button->setChecked(currentPage() == kPagePodcasts ? podcast_local_ && category == 1
+                                  : snapshot_ && snapshot_->host_index && category == library_category_);
     const bool device_present = deviceRootOf(device_snapshot_).has_value() && !busy_;
     for (QAction* action : view_device_actions_) if (action) action->setEnabled(device_present);
     // The right sidebar's music and video rows belong to the device browser:
@@ -3581,7 +3768,7 @@ int Window::sidebarCategoryMask() const {
 void Window::updateConnectionLabel() {
     // podsyncHeader.py:313-317 set_connected()
     if (!header_connection_) return;
-    const bool connected = deviceRoot().has_value() && !busy_;
+    const bool connected = deviceRootOf(device_snapshot_).has_value();
     header_connection_->setText(connected ? text("● VERBUNDEN", "● CONNECTED") : text("● GETRENNT", "● DISCONNECTED"));
     header_connection_->setStyleSheet(style::connection_style(connected));
 }
@@ -3923,6 +4110,16 @@ void Window::editPlaylistRules() {
         QMessageBox::warning(this, text("Regeln nicht bearbeitet", "Rules were not edited"),
                              QString::fromStdString(error));
         return;
+    }
+    if (library_playlists_ && library_playlists_->isVisible() && library_playlists_->currentItem()) {
+        const auto* item = library_playlists_->currentItem();
+        const auto id = item->data(Qt::UserRole).toLongLong();
+        if (item->data(Qt::UserRole + 2).toBool()) {
+            for (const auto& playlist : store.all()) if (playlist.id == id) {
+                openSmartPlaylistEditor(QJsonDocument::fromJson(QByteArray::fromStdString(playlist.payload)).object());
+                return;
+            }
+        }
     }
     QStringList titles;
     std::vector<LocalPlaylist> smart;
@@ -4873,30 +5070,30 @@ void Window::applyPageState() {
 }
 void Window::updateSidebarInfo() {
     if (!sidebar_) return;
-    if (!snapshot_ || snapshot_->host_index) {
+    if (!device_snapshot_) {
         // A saved PC index is not a device: the card stays empty (app.py:1346).
         sidebar_->clearDeviceInfo();
         return;
     }
     // app.py:1456-1487 fills the card from the loaded device library.
     QString name;
-    for (const auto& playlist : snapshot_->playlists)
+    for (const auto& playlist : device_snapshot_->playlists)
         if (playlist.master && playlist.title) { name = QString::fromStdString(*playlist.title); break; }
     // app.py:1456 falls back to the identity name and then to "Unk iPod".
-    if (name.isEmpty()) name = device_label_.isEmpty() ? QStringLiteral("Unk iPod") : device_label_;
+    if (name.isEmpty()) name = device_label_.isEmpty() ? QStringLiteral("iPod") : device_label_;
     std::set<std::string> albums; // build_album_list (app.py:1438)
     std::int64_t duration = 0;
-    for (const auto& track : snapshot_->tracks) {
+    for (const auto& track : device_snapshot_->tracks) {
         if (track.duration_ms) duration += static_cast<std::int64_t>(*track.duration_ms);
         if (track.album && !track.album->empty()) albums.insert(*track.album);
     }
     // app.py:1456-1487 fills the card from the loaded device library; the summary's
     // size argument stays 0 because the card quotes the free space instead.
-    sidebar_->updateDeviceInfo(name, device_label_, static_cast<int>(snapshot_->tracks.size()),
+    sidebar_->updateDeviceInfo(name, device_label_, static_cast<int>(device_snapshot_->tracks.size()),
                                static_cast<int>(albums.size()), 0, duration);
     // sidebar.py:713-745: the two meters and the technical rows come from the device
     // inspection, never from the library rows, so a large library costs nothing here.
-    if (const auto root = deviceRoot()) {
+    if (const auto root = deviceRootOf(device_snapshot_)) {
         // The meters need no SysInfo: a device with a broken identity still has a disk.
         std::error_code space_error;
         const auto space = std::filesystem::space(*root, space_error);
@@ -4921,7 +5118,7 @@ void Window::updateSidebarInfo() {
             const auto database_size = std::filesystem::file_size(info.database_path, size_error);
             if (!size_error) database_bytes = database_size;
             sidebar_->setDatabaseStorage(database_bytes,
-                                         snapshot_ && snapshot_->database ? limit : 0,
+                                         device_snapshot_ && device_snapshot_->database ? limit : 0,
                                          path(info.database_path));
             sidebar_->clearTechnicalDetails();
             const auto or_dash = [](const std::string& value) {
@@ -4973,7 +5170,7 @@ void Window::updateSidebarInfo() {
     // The photo page of the reference is a View entry, not a sidebar row; the entry
     // follows the device's photo database (library_navigation.py:9-11).
     bool photo_database = false;
-    if (const auto device = deviceRoot(); device) {
+    if (const auto device = deviceRootOf(device_snapshot_); device) {
         const auto photos = ipod::read_photo_database(*device);
         photo_database = photos.present && photos.valid;
     }
@@ -4983,8 +5180,8 @@ void Window::updateSidebarInfo() {
     // app.py:1456-1487: the tag-fix row shows what the normalizer would change.
     // The port has the scanner, the suggestion and the dialog, so the row is live
     // instead of permanently disabled.
-    if (snapshot_ && snapshot_->database) {
-        const auto scanned = read_tag_scan_tracks(*snapshot_->database);
+    if (device_snapshot_ && device_snapshot_->database) {
+        const auto scanned = read_tag_scan_tracks(*device_snapshot_->database);
         const auto suggestion = suggest_ipod_library_tag_fixes(scanned, ipodProfile());
         sidebar_->setTagFixesAvailable(!scanned.empty());
         sidebar_->setTagFixCount(static_cast<int>(suggestion.changed_field_count()),
@@ -5874,7 +6071,7 @@ QWidget* Window::createPodcastEmptyState(QWidget* parent) {
     hint->setTextFormat(Qt::PlainText);
     hint->setWordWrap(true);
     hint->setAlignment(Qt::AlignHCenter);
-    layout->addWidget(hint);
+    hint->hide();
     auto* actions = new QVBoxLayout;
     actions->setSpacing(6);
     podcast_empty_subscribe_ = new QPushButton(panel);
@@ -5882,7 +6079,7 @@ QWidget* Window::createPodcastEmptyState(QWidget* parent) {
     connect(podcast_empty_subscribe_, &QPushButton::clicked, this, &Window::subscribePodcast);
     // One action per line: the import label is wider than a narrow page's half row, and
     // a squeezed button cuts its text (the layout walk of qt-window-tests fails on it).
-    actions->addWidget(podcast_empty_subscribe_, 0, Qt::AlignHCenter);
+    podcast_empty_subscribe_->hide();
     podcast_empty_restore_ = new QPushButton(panel);
     podcast_empty_restore_->setObjectName(QStringLiteral("podcastEmptyRestore"));
     connect(podcast_empty_restore_, &QPushButton::clicked, this,
@@ -8688,6 +8885,82 @@ void Window::updatePlaybackActions() {
     const auto count = static_cast<int>(playback_queue_.size());
     if (previous_track_) previous_track_->setEnabled(playback_index_ > 0);
     if (next_track_) next_track_->setEnabled(playback_index_ >= 0 && playback_index_ + 1 < count);
+    refreshPlaybackBar();
+}
+
+namespace {
+
+QString playback_time_label(std::int64_t ms) {
+    if (ms < 0) return QStringLiteral("–:––");
+    const auto total = ms / 1000;
+    if (total >= 3600)
+        return QStringLiteral("%1:%2:%3").arg(total / 3600).arg((total / 60) % 60, 2, 10, QLatin1Char('0')).arg(total % 60, 2, 10, QLatin1Char('0'));
+    return QStringLiteral("%1:%2").arg(total / 60).arg(total % 60, 2, 10, QLatin1Char('0'));
+}
+
+} // namespace
+
+void Window::refreshPlaybackBar() {
+    if (!playback_bar_) return;
+    const bool active = player_ && player_->active();
+    playback_bar_->setVisible(active);
+    const bool playing = active && player_->playing() && !playback_paused_;
+    if (playback_toggle_) {
+        playback_toggle_->setIcon(style::symbol_icon(playing ? style::Symbol::pause : style::Symbol::play));
+        playback_toggle_->setToolTip(playing ? text("Pause", "Pause") : text("Wiedergabe", "Play"));
+        playback_toggle_->setEnabled(active || (playback_play_ && playback_play_->isEnabled()));
+    }
+    if (playback_previous_) playback_previous_->setEnabled(playback_index_ > 0);
+    if (playback_next_)
+        playback_next_->setEnabled(playback_index_ >= 0 &&
+                                   playback_index_ + 1 < static_cast<int>(playback_queue_.size()));
+    // Keep the current title independent of a filtered/replaced library model.
+    const LibraryTrack* current = active && playback_current_ ? &*playback_current_ : nullptr;
+    const auto label_text = [](QLabel* label, const QString& value) {
+        if (!label) return;
+        label->setAccessibleName(value);
+        label->setText(label->fontMetrics().elidedText(value, Qt::ElideRight, std::max(1, label->contentsRect().width())));
+    };
+    label_text(playback_title_, current && current->title ? QString::fromStdString(*current->title) : text("Bereit", "Ready"));
+    if (playback_artist_) {
+        QString artist = current && current->artist ? QString::fromStdString(*current->artist) : QString{};
+        if (current && current->album) {
+            if (!artist.isEmpty()) artist += QStringLiteral(" — ");
+            artist += QString::fromStdString(*current->album);
+        }
+        label_text(playback_artist_, artist);
+        playback_artist_->setVisible(!artist.isEmpty());
+    }
+    std::int64_t position = -1, duration = -1;
+    if (active) {
+        position = player_->position_ms();
+        duration = player_->duration_ms();
+    }
+    if (playback_position_ && (!playback_timeline_ || !playback_timeline_->isSliderDown()))
+        playback_position_->setText(active ? playback_time_label(position) : QStringLiteral("–:––"));
+    if (playback_duration_) playback_duration_->setText(active && duration > 0 ? playback_time_label(duration) : QStringLiteral("–:––"));
+    if (playback_timeline_) {
+        QSignalBlocker block(playback_timeline_);
+        if (active && duration > 0) {
+            playback_timeline_->setEnabled(true);
+            if (!playback_timeline_->isSliderDown())
+                playback_timeline_->setValue(static_cast<int>(std::clamp<std::int64_t>(position * 1000 / duration, 0, 1000)));
+        } else {
+            playback_timeline_->setEnabled(false);
+            playback_timeline_->setValue(0);
+        }
+    }
+    if (playback_artwork_) {
+        QIcon cover;
+        if (current && tracks_) cover = tracks_->artwork_for ? tracks_->artwork_for(*current) : QIcon{};
+        if (!cover.isNull()) {
+            playback_artwork_->setPixmap(cover.pixmap(40, 40));
+            playback_artwork_->setText(QString{});
+        } else {
+            playback_artwork_->setPixmap(QPixmap{});
+            playback_artwork_->setText(QStringLiteral("♪"));
+        }
+    }
 }
 int Window::visibleRow() const {
     // The row the user is looking at, mapped into the model (-1 when none).
@@ -8801,12 +9074,15 @@ void Window::playAtIndex(int index) {
     const auto position = playback_journal_->start(*track->local_path, true);
     if (!player_->start(*track->local_path, position)) {
         playback_journal_->stop();
+        playback_current_.reset(); playback_queue_.clear(); playback_index_ = -1;
+        updatePlaybackActions();
         QMessageBox::warning(this, text("Wiedergabe", "Playback"),
                              text("Die Datei konnte nicht geöffnet werden.",
                                   "The file could not be opened."));
         return;
     }
     playback_index_ = index;
+    playback_current_ = *track;
     if (track->title)
         statusBar()->showMessage(QString(text("Wiedergabe: %1", "Playing: %1"))
                                      .arg(QString::fromStdString(*track->title)), 5000);
@@ -8827,6 +9103,7 @@ void Window::stopPlayback() {
     playback_poll_.stop();
     playback_paused_ = false;
     playback_pause_->setText(text("Pause", "Pause"));
+    playback_current_.reset(); playback_queue_.clear(); playback_index_ = -1;
     updatePlaybackActions();
     statusBar()->showMessage(text("Wiedergabe gestoppt", "Playback stopped"), 4000);
 }
@@ -8843,10 +9120,10 @@ void Window::finishPlayback() {
     // title ends the queue.
     if (playback_index_ >= 0 && playback_index_ + 1 < static_cast<int>(playback_queue_.size())) {
         const auto next = playback_index_ + 1;
-        updatePlaybackActions();
         playAtIndex(next);
         return;
     }
+    playback_current_.reset(); playback_queue_.clear(); playback_index_ = -1;
     updatePlaybackActions();
     statusBar()->showMessage(text("Wiedergabe beendet", "Playback finished"), 4000);
 }
@@ -8860,8 +9137,26 @@ void Window::pollPlayback() {
     const auto duration = player_->duration_ms();
     const bool playing = player_->playing();
     playback_journal_->update(position, duration, playing);
+    refreshPlaybackBar();
     // The device reports "stopped" once the file reached its end.
     if (!playing && !playback_paused_ && duration > 0 && position + 750 >= duration) finishPlayback();
+}
+
+void Window::seekPlayback(int per_mille) {
+    if (!player_ || !player_->active() || !playback_current_ || !playback_current_->local_path) return;
+    const auto duration = player_->duration_ms();
+    if (duration <= 0) return;
+    const auto target = std::min(duration - 1, std::clamp<std::int64_t>(per_mille, 0, 1000) * duration / 1000);
+    const bool paused = playback_paused_;
+    if (!player_->start(*playback_current_->local_path, target)) {
+        stopPlayback();
+        statusBar()->showMessage(text("Die Datei konnte nicht geöffnet werden.", "The file could not be opened."), 5000);
+        return;
+    }
+    if (paused) player_->pause(true);
+    if (playback_journal_) playback_journal_->seek(target);
+    playback_poll_.start();
+    refreshPlaybackBar();
 }
 void Window::updatePlaylistActions() {
     const bool local = snapshot_ && snapshot_->host_index && !busy_;
@@ -8964,6 +9259,35 @@ void Window::removeFromPlaylist() {
     if (files.empty()) {
         statusBar()->showMessage(text("Die Auswahl enthält keine lokalen Dateien.",
                                       "The selection has no local files."), 5000);
+        return;
+    }
+    // A stored local playlist is edited directly; the file chooser below is
+    // reserved for an external M3U. Never redirect a local edit to another list.
+    const auto* selected = library_playlists_ && library_playlists_->isVisible()
+                               ? library_playlists_->currentItem() : nullptr;
+    if (selected) {
+        if (selected->data(Qt::UserRole + 2).toBool()) {
+            editPlaylistRules(); return;
+        }
+        const auto id = selected->data(Qt::UserRole).toLongLong();
+        if (QMessageBox::question(this, text("Playlist", "Playlist"),
+                text("Ausgewählte Titel aus „%1“ entfernen?", "Remove selected tracks from “%1”?").arg(selected->text()),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+        PlaylistStore store; std::string error;
+        if (!store.open(error)) { QMessageBox::warning(this, text("Playlist", "Playlist"), QString::fromStdString(error)); return; }
+        std::set<std::string> removed;
+        for (const auto& file : files) removed.insert(PlaybackStore::key(file));
+        for (const auto& playlist : store.all()) if (playlist.id == id) {
+            auto document = QJsonDocument::fromJson(QByteArray::fromStdString(playlist.payload)).object();
+            QJsonArray kept;
+            for (const auto& file : document.value(QStringLiteral("local_paths")).toArray())
+                if (!removed.contains(PlaybackStore::key(fs_path(file.toString())))) kept.append(file);
+            document.insert(QStringLiteral("local_paths"), kept);
+            document.insert(QStringLiteral("playlist_id"), static_cast<qint64>(id));
+            if (!store.save(QJsonDocument(document).toJson(QJsonDocument::Compact).toStdString(), error))
+                QMessageBox::warning(this, text("Playlist", "Playlist"), QString::fromStdString(error));
+            refreshLocalPlaylists(); return;
+        }
         return;
     }
     const auto chosen = QFileDialog::getOpenFileName(this, text("Playlist wählen", "Choose playlist"), start,
@@ -9419,11 +9743,17 @@ void Window::playPodcastEpisode(const PodcastRow& row) {
     const auto position = playback_journal_->start(file, true);
     if (!player_->start(file, position)) {
         playback_journal_->stop();
+        playback_current_.reset(); playback_queue_.clear(); playback_index_ = -1;
+        updatePlaybackActions();
         QMessageBox::warning(this, text("Wiedergabe", "Playback"),
                              text("Die Datei konnte nicht geöffnet werden.",
                                   "The file could not be opened."));
         return;
     }
+    LibraryTrack current{}; current.category = MediaCategory::podcasts;
+    current.title = episode.title; current.artist = feed->author;
+    current.album = feed->title; current.local_path = file;
+    playback_current_ = std::move(current);
     playback_poll_.start();
     updatePlaybackActions();
     statusBar()->showMessage(text("Wiedergabe: ", "Playing: ") + title, 5000);

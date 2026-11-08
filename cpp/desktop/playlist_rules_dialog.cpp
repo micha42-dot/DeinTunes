@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "playlist_rules_dialog.hpp"
+#include "design.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -37,6 +38,19 @@ QDateTime utc_date(std::uint64_t mac_seconds) {
     return QDateTime::fromSecsSinceEpoch(unix_seconds.value_or(0), QTimeZone::UTC);
 }
 
+QString choice_label(std::uint32_t field, const SmartChoiceInfo& choice, const TextPair& text) {
+    if (field == 0x3c) {
+        switch (choice.value) {
+        case 1: return text("Musik", "Music");
+        case 2: return text("Film", "Movie");
+        case 4: return text("Podcast", "Podcast");
+        case 8: return text("Hörbuch", "Audiobook");
+        case 0x40: return text("TV-Sendung", "TV Show");
+        }
+    }
+    return choice.label;
+}
+
 } // namespace
 
 SmartRuleRowWidget::SmartRuleRowWidget(const std::vector<PlaylistOption>& playlists,
@@ -48,7 +62,7 @@ SmartRuleRowWidget::SmartRuleRowWidget(const std::vector<PlaylistOption>& playli
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(6);
+    layout->setSpacing(8);
     field_ = new QComboBox(this);
     field_->setObjectName(QStringLiteral("smartRuleField"));
     // The dropdowns would otherwise take the width of their widest entry ("Zuletzt
@@ -64,6 +78,7 @@ SmartRuleRowWidget::SmartRuleRowWidget(const std::vector<PlaylistOption>& playli
     value_ = new QFrame(this);
     value_->setLayout(new QHBoxLayout());
     value_->layout()->setContentsMargins(0, 0, 0, 0);
+    value_->layout()->setSpacing(8);
     range_label_ = nullptr;
 
     layout->addWidget(field_, 2);
@@ -120,7 +135,7 @@ void SmartRuleRowWidget::populate_fields() {
     field_->clear();
     auto* model = qobject_cast<QStandardItemModel*>(field_->model());
     for (const auto& info : smart_fields()) {
-        field_->addItem(info.label_de.isEmpty() ? info.name : info.label_de,
+        field_->addItem(info.label_de.isEmpty() ? info.name : text_(info.label_de.toUtf8().constData(), info.name.toUtf8().constData()),
                         static_cast<uint>(info.id));
         // A field the port cannot evaluate stays visible but not selectable.
         if (!info.authorable && model != nullptr) {
@@ -134,7 +149,7 @@ void SmartRuleRowWidget::populate_actions() {
     action_->clear();
     const auto field_id = static_cast<std::uint32_t>(field_->currentData().toUInt());
     for (const auto& action : smart_actions(field_id))
-        action_->addItem(action.label_de, static_cast<uint>(action.id));
+        action_->addItem(text_(action.label_de.toUtf8().constData(), action.label_en.toUtf8().constData()), static_cast<uint>(action.id));
 }
 void SmartRuleRowWidget::set_field(std::uint32_t field_id, std::uint32_t action_id,
                                    const SmartRule& rule) {
@@ -145,6 +160,10 @@ void SmartRuleRowWidget::set_field(std::uint32_t field_id, std::uint32_t action_
         const QSignalBlocker block(field_);
         const auto index = field_->findData(static_cast<uint>(field_id));
         if (index >= 0) field_->setCurrentIndex(index);
+        else {
+            field_->addItem(QStringLiteral("0x") + QString::number(field_id, 16), static_cast<uint>(field_id));
+            field_->setCurrentIndex(field_->count() - 1);
+        }
     }
     populate_actions();
     {
@@ -185,7 +204,7 @@ void SmartRuleRowWidget::rebuild() {
         widget->setObjectName(QLatin1String(k_value_name));
         // The value slot keeps a third of the row; a rule with two number fields
         // must not widen the dialog beyond the pane it lives in.
-        widget->setMaximumWidth(140);
+        widget->setMinimumWidth(0);
         layout->addWidget(widget, 1);
     };
     const auto notify = [this] {
@@ -203,11 +222,14 @@ void SmartRuleRowWidget::rebuild() {
                                  static_cast<qlonglong>(playlist.id));
         } else {
             for (const auto& value : smart_field_choices(field_id))
-                choice_->addItem(value.label, static_cast<qlonglong>(value.value));
+                choice_->addItem(choice_label(field_id, value, text_), static_cast<qlonglong>(value.value));
         }
-        if (const auto index = choice_->findData(static_cast<qlonglong>(rule_.from_value));
-            index >= 0)
-            choice_->setCurrentIndex(index);
+        const auto index = choice_->findData(static_cast<qlonglong>(rule_.from_value));
+        if (index >= 0) choice_->setCurrentIndex(index);
+        else if (rule_.from_value != 0) {
+            choice_->addItem(QStringLiteral("0x") + QString::number(rule_.from_value, 16), static_cast<qlonglong>(rule_.from_value));
+            choice_->setCurrentIndex(choice_->count() - 1);
+        }
         add_value(choice_);
         connect(choice_, &QComboBox::currentIndexChanged, this, notify);
         return;
@@ -234,7 +256,7 @@ void SmartRuleRowWidget::rebuild() {
             add_value(from_);
             unit_ = new QComboBox(value_);
             for (const auto& unit : smart_date_units())
-                unit_->addItem(unit.label_de, static_cast<qlonglong>(unit.seconds));
+                unit_->addItem(text_(unit.label_de.toUtf8().constData(), unit.label_en.toUtf8().constData()), static_cast<qlonglong>(unit.seconds));
             if (const auto index = unit_->findData(static_cast<qlonglong>(rule_.from_units));
                 index >= 0)
                 unit_->setCurrentIndex(index);
@@ -265,7 +287,7 @@ void SmartRuleRowWidget::rebuild() {
         if (type == SmartFieldType::binary_and) {
             choice_ = new QComboBox(value_);
             for (const auto& value : smart_field_choices(field_id))
-                choice_->addItem(value.label, static_cast<qlonglong>(value.value));
+                choice_->addItem(choice_label(field_id, value, text_), static_cast<qlonglong>(value.value));
             if (const auto index = choice_->findData(static_cast<qlonglong>(rule_.from_value));
                 index >= 0)
                 choice_->setCurrentIndex(index);
@@ -370,8 +392,8 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
     // A nested group hugs its rules; only the root fills the scroll viewport.
     if (!root) setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
+    layout->setContentsMargins(root ? 0 : 12, root ? 0 : 8, 0, root ? 0 : 8);
+    layout->setSpacing(8);
 
     // The conjunction box lives in the group's own layout only for nested
     // groups. The root group always matches ALL (AND) and owns no box at all.
@@ -427,8 +449,8 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
     // up 90 px apart with empty space above them.
     frame->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     items_ = new QVBoxLayout(frame);
-    items_->setContentsMargins(6, 0, 0, 0);
-    items_->setSpacing(4);
+    items_->setContentsMargins(0, 0, 0, 0);
+    items_->setSpacing(8);
     layout->addWidget(frame);
     // Keep the entries at the top: without the stretch a QBoxLayout spreads its
     // surplus height over the gaps and the first rule starts halfway down.
@@ -532,6 +554,7 @@ void SmartRuleGroupWidget::set_group(const SmartRuleGroup& group) {
         widget->deleteLater();
     }
     children_.clear();
+    extra_ = group.extra;
     // Only nested groups own a box; the root always matches ALL (AND).
     if (conjunction_ != nullptr) {
         const QSignalBlocker block(conjunction_);
@@ -543,21 +566,7 @@ void SmartRuleGroupWidget::set_group(const SmartRuleGroup& group) {
         if (entry.is_group && entry.group) {
             add_group(*entry.group);
         } else {
-            auto* row = new SmartRuleRowWidget(playlists_, text_, !root_);
-            row->set_rule(entry.rule);
-            row->changed = [this] { notify(); };
-            row->removed = [this](SmartRuleRowWidget* gone) {
-                for (auto it = children_.begin(); it != children_.end(); ++it) {
-                    if (it->row != gone) continue;
-                    children_.erase(it);
-                    break;
-                }
-                gone->setParent(nullptr);
-                gone->deleteLater();
-                notify();
-            };
-            items_->addWidget(row);
-            children_.push_back(Child{false, row, nullptr});
+            add_rule(entry.rule);
         }
     }
     notify();
@@ -567,6 +576,7 @@ void SmartRuleGroupWidget::set_group(const SmartRuleGroup& group) {
 
 SmartRuleGroup SmartRuleGroupWidget::group() const {
     SmartRuleGroup group;
+    group.extra = extra_;
     // Root owns no box and always matches ALL (AND).
     group.conjunction = conjunction_ != nullptr ? conjunction_->currentData().toString()
                                                : QStringLiteral("AND");
@@ -596,7 +606,11 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     // iTunes' dialog is wide enough for field + operator + value + the two row
     // buttons in one line; below that the "+"/"−" get clipped.
     auto* layout = new QVBoxLayout(this);
-    setMinimumWidth(600);
+    setMinimumWidth(720);
+    resize(760, 410);
+    layout->setContentsMargins(20, 20, 20, 16);
+    layout->setSpacing(16);
+    if (!parent) style::apply_theme(this, style::active_theme);
     // Single column like iTunes: name, match sentence, criteria, limit, switches.
     auto* name_row = new QHBoxLayout();
     auto* title_lead = new QLabel(text_("Intelligente Playlist:", "Smart Playlist:"), this);
@@ -630,7 +644,7 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     // Values stay device codes; labels are exactly iTunes'.
     media_kind_->addItem(text_("Alle Medien", "All Media"), static_cast<qulonglong>(0));
     for (const auto& choice : smart_field_choices(0x3Cu))
-        media_kind_->addItem(choice.label, static_cast<qulonglong>(choice.value));
+        media_kind_->addItem(choice_label(0x3c, choice, text_), static_cast<qulonglong>(choice.value));
     connect(media_kind_, &QComboBox::currentIndexChanged, this,
             [this](int) { apply_media_kind(); });
     rules_header->addWidget(media_kind_);
@@ -666,6 +680,8 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidget(rules_);
+    scroll->setMinimumHeight(112);
+    rules_->layout()->setContentsMargins(12, 12, 12, 12);
 
     // The head line already says what the conjunction means, so the extra
     // criteria row with its invented "Einschränkung" label goes away. The
@@ -677,7 +693,9 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     // de.lproj 2846/2847: "Maximal ... sortiert nach ...".
     limit_check_ = new QCheckBox(text_("Maximal", "Limit to"), this);
     limit_check_->setObjectName(QStringLiteral("smartLimitCheck"));
-    rail_layout->addWidget(limit_check_);
+    auto* limit_row = new QHBoxLayout();
+    limit_row->setSpacing(8);
+    limit_row->addWidget(limit_check_);
     limit_value_ = new QSpinBox(this);
     limit_value_->setObjectName(QStringLiteral("smartLimitValue"));
     limit_value_->setRange(1, 1000000);
@@ -685,26 +703,26 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     limit_type_ = new QComboBox(this);
     limit_type_->setObjectName(QStringLiteral("smartLimitType"));
     for (const auto& kind : smart_limit_types())
-        limit_type_->addItem(kind.label_de, kind.id);
-    auto* limit_row = new QHBoxLayout();
-    limit_value_->setFixedWidth(72);
+        limit_type_->addItem(text_(kind.label_de.toUtf8().constData(), kind.label_en.toUtf8().constData()), kind.id);
+    limit_value_->setFixedWidth(88);
     limit_row->addWidget(limit_value_);
-    limit_row->addWidget(limit_type_, 1);
-    rail_layout->addLayout(limit_row);
+    limit_type_->setFixedWidth(120);
+    limit_row->addWidget(limit_type_);
 
     limit_sort_ = new QComboBox(this);
     limit_sort_->setObjectName(QStringLiteral("smartLimitSort"));
     limit_sort_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     limit_sort_->setMinimumContentsLength(20);
     for (const auto& sort : smart_limit_sorts())
-        limit_sort_->addItem(sort.label_de, static_cast<qlonglong>(sort.id));
+        limit_sort_->addItem(text_(sort.label_de.toUtf8().constData(), sort.label_en.toUtf8().constData()), static_cast<qlonglong>(sort.id));
     // de.lproj 2847 "sortiert nach".
-    auto* sort_row = new QHBoxLayout();
+
     auto* sort_label = new QLabel(text_("sortiert nach", "selected by"), this);
     sort_label->setObjectName(QStringLiteral("smartLimitSortLabel"));
-    sort_row->addWidget(sort_label);
-    sort_row->addWidget(limit_sort_, 1);
-    rail_layout->addLayout(sort_row);
+    limit_row->addWidget(sort_label);
+    limit_row->addWidget(limit_sort_, 1);
+    rail_layout->addLayout(limit_row);
+    rail_layout->setSpacing(10);
 
     // de.lproj 2867 "Automatisch aktualisieren" (Live-Schalter), 2866 "Nur ...".
     live_update_ = new QCheckBox(text_("Automatisch aktualisieren", "Live updating"), this);
@@ -716,7 +734,7 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     checked_only_->setObjectName(QStringLiteral("smartCheckedOnly"));
     rail_layout->addWidget(checked_only_);
 
-    rail_layout->addStretch(1);
+
     layout->addLayout(rail_layout);
     // No "?" (the old Help explained invented switches); iTunes has OK/Cancel.
     buttons_ = new QDialogButtonBox(
@@ -742,33 +760,20 @@ void SmartPlaylistDialog::sync_limit_state() {
     const bool limited = limit_check_->isChecked();
     limit_value_->setEnabled(limited);
     limit_type_->setEnabled(limited);
+    limit_sort_->setEnabled(limited);
+    if (auto* label = findChild<QLabel*>(QStringLiteral("smartLimitSortLabel"))) label->setEnabled(limited);
     checked_only_->setEnabled(limited || checked_only_->isChecked());
 }
 
 void SmartPlaylistDialog::apply_media_kind() {
-    // Second box of "Entspricht [Alle] [Musik|..] ...": writes a 0x3C "ist"
-    // rule at the top; "Alle" removes it again. Everything else stays.
-    if (rules_ == nullptr || media_kind_ == nullptr) return;
+    if (!media_kind_) return;
     const auto kind = media_kind_->currentData().toULongLong();
-    auto group = rules_->group();
-    std::vector<SmartRuleEntry> kept;
-    kept.reserve(group.entries.size());
-    for (auto& entry : group.entries) {
-        if (!entry.is_group && entry.rule.field_id == 0x3Cu) continue;
-        kept.push_back(std::move(entry));
+    if (kind == 0) media_rule_.reset();
+    else if (!media_rule_ || media_rule_->from_value != kind) {
+        SmartRule rule; rule.field_id = 0x3Cu; rule.action_id = 1;
+        rule.from_value = rule.to_value = kind; rule.from_units = rule.to_units = 1;
+        media_rule_ = std::move(rule);
     }
-    group.entries = std::move(kept);
-    if (kind != 0) {
-        SmartRuleEntry entry;
-        entry.rule.field_id = 0x3Cu;
-        entry.rule.action_id = 0x00000001u;
-        entry.rule.from_value = kind;
-        entry.rule.to_value = kind;
-        entry.rule.from_units = 1;
-        entry.rule.to_units = 1;
-        group.entries.insert(group.entries.begin(), std::move(entry));
-    }
-    rules_->set_group(group);
     update_ok();
 }
 
@@ -785,20 +790,30 @@ void SmartPlaylistDialog::set_payload(const QJsonObject& payload) {
     set_extra(payload);
     title_->setText(payload.value(QStringLiteral("Title")).toString());
     const auto rules = payload.value(QStringLiteral("smart_playlist_rules"));
-    rules_->set_group(rules.isObject() ? parse_smart_rules(rules.toObject())
-                                       : SmartRuleGroup{});
-    // A stored Medienart rule shows up in the head line's second box.
-    if (media_kind_ != nullptr) {
-        qulonglong kind = 0;
-        for (const auto& entry : rules_->group().entries)
-            if (!entry.is_group && entry.rule.field_id == 0x3Cu) kind = entry.rule.from_value;
+    auto group = rules.isObject() ? parse_smart_rules(rules.toObject()) : SmartRuleGroup{};
+    // Keep an imported OR document equivalent under the required AND root.
+    if (group.conjunction == QLatin1String("OR")) {
+        SmartRuleEntry nested; nested.is_group = true;
+        nested.group = std::make_shared<SmartRuleGroup>(std::move(group));
+        group = SmartRuleGroup{}; group.entries.push_back(std::move(nested));
+    }
+    media_rule_.reset();
+    // Only one supported positive root filter can be represented in the header.
+    // Negative/combined/unknown filters remain explicit, editable criteria.
+    auto candidate = group.entries.end(); std::size_t media_count = 0;
+    for (auto it = group.entries.begin(); it != group.entries.end(); ++it)
+        if (!it->is_group && it->rule.field_id == 0x3Cu) { candidate = it; ++media_count; }
+    if (media_count == 1 && candidate->rule.action_id == 1 && media_kind_->findData(static_cast<qulonglong>(candidate->rule.from_value)) > 0) {
+        media_rule_ = candidate->rule; group.entries.erase(candidate);
+    }
+    rules_->set_group(group);
+    {
         const QSignalBlocker block(media_kind_);
-        const auto index = media_kind_->findData(kind);
-        media_kind_->setCurrentIndex(index >= 0 ? index : 0);
+        media_kind_->setCurrentIndex(media_rule_ ? media_kind_->findData(static_cast<qulonglong>(media_rule_->from_value)) : 0);
     }
     const auto data = payload.value(QStringLiteral("smart_playlist_data"));
-    const auto prefs =
-        parse_smart_preferences(data.isObject() ? data.toObject() : QJsonObject{});
+    stored_preferences_ = parse_smart_preferences(data.isObject() ? data.toObject() : QJsonObject{});
+    const auto& prefs = stored_preferences_;
     {
         const QSignalBlocker a(limit_check_), b(limit_value_), c(limit_type_), d(limit_sort_),
             e(live_update_), f(checked_only_);
@@ -829,7 +844,7 @@ void SmartPlaylistDialog::add_rule(const SmartRule& rule) {
 }
 
 SmartPreferences SmartPlaylistDialog::preferences() const {
-    SmartPreferences prefs;
+    auto prefs = stored_preferences_;
     prefs.check_limits = limit_check_->isChecked();
     prefs.limit_value = limit_value_->value();
     prefs.limit_type = limit_type_->currentData().toInt();
@@ -838,14 +853,15 @@ SmartPreferences SmartPlaylistDialog::preferences() const {
     prefs.match_checked_only = checked_only_->isChecked();
     // check_rules is not edited here (iTunes has no such switch either); the
     // stored value survives through extra_/set_payload.
-    prefs.check_rules = true;
     return prefs;
 }
 
 QJsonObject SmartPlaylistDialog::payload() const {
     QJsonObject payload = extra_;
     payload.insert(QStringLiteral("Title"), title_->text().trimmed());
-    payload.insert(QStringLiteral("smart_playlist_rules"), smart_rules_json(rules_->group()));
+    auto group = rules_->group();
+    if (media_rule_) { SmartRuleEntry entry; entry.rule = *media_rule_; group.entries.insert(group.entries.begin(), std::move(entry)); }
+    payload.insert(QStringLiteral("smart_playlist_rules"), smart_rules_json(group));
     payload.insert(QStringLiteral("smart_playlist_data"), smart_preferences_json(preferences()));
     // No display order in iTunes; sort_order stays 1 ("Manuell") like a stored
     // regular playlist (localPlaylists.py:375).

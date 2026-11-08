@@ -118,6 +118,7 @@ private:
         SmartRuleGroupWidget* group = nullptr;
     };
     std::vector<Child> children_;
+    QJsonObject extra_;
 };
 
 // The editor of one smart playlist: title, rules, limits and options.
@@ -151,6 +152,8 @@ private:
 
     TextPair text_;
     QJsonObject extra_;
+    SmartPreferences stored_preferences_;
+    std::optional<SmartRule> media_rule_;
     QLineEdit* title_ = nullptr;
     SmartRuleGroupWidget* rules_ = nullptr;
     QToolButton* add_rule_button_ = nullptr;

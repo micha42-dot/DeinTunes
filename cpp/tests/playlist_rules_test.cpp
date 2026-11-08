@@ -292,6 +292,56 @@ void single_column_dialog() {
     std::cout << "single column ok\n";
 }
 
+void loaded_rule_controls_and_preferences() {
+    auto payload = stored();
+    auto prefs = payload.value("smart_playlist_data").toObject();
+    prefs.insert("check_rules", false); prefs.insert("future_preference", 47);
+    payload.insert("smart_playlist_data", prefs);
+    auto rules = payload.value("smart_playlist_rules").toObject();
+    rules.insert("future_group", 29); payload.insert("smart_playlist_rules", rules);
+    SmartPlaylistDialog dialog(options(), german()); dialog.set_payload(payload); dialog.show(); settle();
+    auto* add = dialog.findChild<QToolButton*>("smartRuleAddRow");
+    require(add != nullptr, "A loaded rule has no + control"); add->click(); settle();
+    const auto result = dialog.payload();
+    require(parse_smart_rules(result.value("smart_playlist_rules").toObject()).entries.size() == 2,
+            "The + on a stored rule does not insert a rule");
+    require(!result.value("smart_playlist_data").toObject().value("check_rules").toBool() &&
+            result.value("smart_playlist_data").toObject().value("future_preference").toInt() == 47 &&
+            result.value("smart_playlist_rules").toObject().value("future_group").toInt() == 29,
+            "Editing discarded stored rule policy or future fields");
+    auto* limited = dialog.findChild<QCheckBox*>("smartLimitCheck"); limited->setChecked(false);
+    require(!dialog.findChild<QComboBox*>("smartLimitSort")->isEnabled(), "Unlimited playlists keep their limit sorting enabled");
+    limited->setChecked(true);
+    require(dialog.findChild<QComboBox*>("smartLimitSort")->isEnabled(), "Limit sorting does not follow its checkbox");
+}
+
+void media_header_roundtrip() {
+    auto payload = stored();
+    auto group = parse_smart_rules(payload.value("smart_playlist_rules").toObject());
+    SmartRuleEntry media; media.rule.field_id = 0x3c; media.rule.action_id = 1;
+    media.rule.from_value = media.rule.to_value = 4; media.rule.from_units = media.rule.to_units = 1;
+    group.entries.insert(group.entries.begin(), media);
+    payload.insert("smart_playlist_rules", smart_rules_json(group));
+    SmartPlaylistDialog dialog(options(), german()); dialog.set_payload(payload); dialog.show(); settle();
+    auto* header = dialog.findChild<QComboBox*>("smartMediaKind");
+    require(header && header->currentData().toULongLong() == 4 && header->count() == 6,
+            "The media header has missing or unsupported kinds");
+    require(dialog.findChildren<QComboBox*>("smartRuleField").size() == 1,
+            "The media filter is redundantly shown as a criterion");
+    auto restored = parse_smart_rules(dialog.payload().value("smart_playlist_rules").toObject());
+    require(restored.conjunction == "AND" && restored.entries.size() == 2 && restored.entries.front().rule.from_value == 4,
+            "The media header lost its actual device criterion");
+    header->setCurrentIndex(0); settle();
+    restored = parse_smart_rules(dialog.payload().value("smart_playlist_rules").toObject());
+    require(restored.entries.size() == 1 && restored.entries.front().rule.string_value == "Live", "All media removed an unrelated criterion");
+    // Imported OR remains logically OR inside the required AND root.
+    group.conjunction = "OR"; payload.insert("smart_playlist_rules", smart_rules_json(group));
+    dialog.set_payload(payload); settle();
+    restored = parse_smart_rules(dialog.payload().value("smart_playlist_rules").toObject());
+    require(restored.conjunction == "AND" && restored.entries.size() == 1 && restored.entries.front().is_group &&
+        restored.entries.front().group->conjunction == "OR", "Imported OR rules changed their matching semantics");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -301,6 +351,8 @@ int main(int argc, char** argv) {
         editing_rows();
         field_conversion();
         single_column_dialog();
+        loaded_rule_controls_and_preferences();
+        media_header_roundtrip();
         std::cout << "Validated the smart playlist editor: stored payloads, rule rows, a nested "
                      "group, the limits, the star conversion and the single-column dialog\n";
         return 0;

@@ -51,6 +51,8 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QSlider>
+#include <QToolButton>
 #include <QTreeView>
 #include <algorithm>
 #include <iostream>
@@ -262,7 +264,8 @@ void checks() {
     // export of an iTunes library).
     window.setPage(kPagePodcasts);
     require(window.findChild<QWidget*>("podcastEmpty")->isVisible() &&
-                window.findChild<QPushButton*>("podcastEmptySubscribe")->isVisible() &&
+                window.findChild<QPushButton*>("podcastPageSubscribe")->isVisible() &&
+                !window.findChild<QPushButton*>("podcastEmptySubscribe")->isVisible() &&
                 window.findChild<QPushButton*>("podcastEmptyRestore")->isVisible() &&
                 !window.findChild<QTreeView*>("podcastPageTree")->isVisible(),
             "The empty podcast page does not offer adding a subscription");
@@ -483,7 +486,7 @@ void checks() {
     window.findChild<QPushButton*>("libraryLocal1")->click(); settle(window);
     require(window.currentPage() == kPagePodcasts,
             "The PC podcast row did not open the podcast page");
-    require(window.findChild<QLabel*>("podcastPageTitle")->text() == "Podcast subscriptions",
+    require(window.findChild<QLabel*>("podcastPageTitle")->text() == "Podcasts",
             "The podcast page is not labelled in the active language");
     // The feed poll sits directly under the subscription list of the left pane - that is
     // where the feeds it refreshes are listed. It keeps its own row, so the button stays at
@@ -1124,6 +1127,19 @@ void checks() {
     require(header && header->height() == 48 && window.findChild<QLabel*>("headerBrand") &&
                 window.findChild<QLabel*>("headerBrand")->text() == "DeinTunes",
             "The header does not follow podsyncHeader.py");
+    const auto* player_bar = window.findChild<QWidget*>("playbackBar");
+    require(player_bar && player_bar->parentWidget() != header && !player_bar->isVisible(),
+            "An idle player occupies the header or remains visible");
+    const auto* volume = window.findChild<QSlider*>("playbackVolume");
+    require(volume && !volume->isEnabled(), "The unimplemented volume control is interactive");
+    for (const auto* name : {"playbackPrevious", "playbackToggle", "playbackNext"}) {
+        const auto* transport = window.findChild<QToolButton*>(name);
+        require(transport && !transport->icon().isNull(), "A transport button depends on a missing font glyph");
+    }
+    for (int category = 0; category < 7; ++category) {
+        const auto* button = window.findChild<QPushButton*>(QStringLiteral("libraryLocal%1").arg(category));
+        require(button && !button->icon().isNull(), "A PC navigation category has no vector icon");
+    }
     // Both sections of the library pane carry the same seven media categories as
     // the View menu (podsyncHeader.py:66-71), not the sidebar's device categories.
     require(window.findChild<QWidget*>("podsyncLibrary") &&

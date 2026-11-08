@@ -1,29 +1,33 @@
 ﻿// SPDX-License-Identifier: MIT
 #pragma once
-// Token layer of the desktop shell.
-//
-// Every measurement and colour the port draws with comes from one place here
-// instead of a literal at the call site: gui/styles.py owns ``Metrics`` and
-// ``Design``, the palette comes from themes/podsync-dark.json. Nothing in this
-// header invents a value; each constant keeps the reference location it was
-// taken from so a later reference change can be traced.
+// Shared desktop typography, geometry, palette and vector symbols.
 #include <QChar>
 #include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLatin1String>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPalette>
+#include <QPolygonF>
+#include <QStyle>
 #include <QPixmap>
 #include <QString>
 #include <QStyleHints>
 #include <QWidget>
+#include <QVariant>
 #include <utility>
+#include <algorithm>
+#include <map>
+
 
 namespace deintunes::desktop::qt::style {
 
 // ── type and control scale (native/src/iopenpod/gui/styles.py:376-442) ──────
 namespace metrics {
 // Text roles use points consistently (styles.py:420-434).
+// DeinTunes 2026 type scale: Display for empty states, Page for page titles,
+// Section for caps headers, Body for rows, Caption for meta.
 inline constexpr int FONT_XS = 9;
 inline constexpr int FONT_SM = 9;
 inline constexpr int FONT_MD = 10;
@@ -31,7 +35,9 @@ inline constexpr int FONT_LG = 11;
 inline constexpr int FONT_XL = 11;
 inline constexpr int FONT_XXL = 12;
 inline constexpr int FONT_TITLE = 13;
-inline constexpr int FONT_PAGE_TITLE = 14;
+inline constexpr int FONT_PAGE_TITLE = 16;
+inline constexpr int FONT_DISPLAY = 20;
+inline constexpr int FONT_SECTION = 11;
 inline constexpr int FONT_SIDEBAR = 10;
 inline constexpr int FONT_SIDEBAR_SECTION = 9;
 inline constexpr int FONT_BROWSER_TITLE = 12;
@@ -43,46 +49,52 @@ inline constexpr int BTN_PADDING_H = 16;    // styles.py:424
 } // namespace metrics
 
 // ── design primitives (styles.py:498-533) ───────────────────────────────────
+// DeinTunes 2026 rhythm: generous air on a 4 px grid. Page 24 for breathing
+// room, sections 20, cards 16, gaps 12/8. One control radius (8), one card
+// radius (12), small chips (6) — each with exactly one job.
 namespace design {
 inline constexpr int GRID = 4;                // styles.py:505
-inline constexpr int PAGE_MARGIN = 20;        // styles.py:506 (port: 16 -> 20)
+inline constexpr int PAGE_MARGIN = 24;        // styles.py:506 (port: 16 -> 20 -> 24)
+inline constexpr int SECTION_GAP = 20;        // breathing room between sections
+inline constexpr int CARD_PADDING = 16;        // inner padding of cards
 inline constexpr int CONTENT_GAP = 12;        // styles.py:507
 inline constexpr int CONTROL_GAP = 8;         // styles.py:508
-// One radius for the whole shell: every button, row, field, menu and bar uses
-// CONTROL_RADIUS (styles.py:510, port: 6 -> 8). No second family, no pills.
+// One radius for controls, one for cards, one for chips.
 inline constexpr int CONTROL_RADIUS = 8;      // styles.py:510 (port: 6 -> 8)
-inline constexpr int PANEL_RADIUS = 8;        // styles.py:511 (port: 8 -> 8, one radius)
-inline constexpr int CONTROL_HEIGHT_SM = 32;  // styles.py:514
-inline constexpr int CONTROL_HEIGHT_MD = 32;  // styles.py:515
-inline constexpr int CONTROL_HEIGHT_LG = 36;  // styles.py:516
+inline constexpr int PANEL_RADIUS = 12;       // styles.py:511 (port: 8 -> 12, cards)
+inline constexpr int CHIP_RADIUS = 6;         // small pills, meters, badges
+inline constexpr int CONTROL_HEIGHT_SM = 28;  // styles.py:514
+inline constexpr int CONTROL_HEIGHT_MD = 28;  // styles.py:515
+inline constexpr int CONTROL_HEIGHT_LG = 28;  // styles.py:516
 inline constexpr int ICON_BUTTON_SIZE = 32;   // styles.py:517
 inline constexpr int FIELD_PADDING_V = 6;     // styles.py:519 (port: 4 -> 6)
 inline constexpr int FIELD_PADDING_H = 12;    // styles.py:520
 inline constexpr int BUTTON_WEIGHT = 500;         // styles.py:524
 inline constexpr int BUTTON_WEIGHT_STRONG = 600;  // styles.py:525
-inline constexpr int SIDEBAR_ROW_HEIGHT = 36;     // styles.py:528 (port: 32 -> 36)
+inline constexpr int SIDEBAR_ROW_HEIGHT = 34;     // styles.py:528 (port: 32 -> 36 -> 34)
 inline constexpr int SIDEBAR_ICON_SIZE = 18;      // styles.py:529
-inline constexpr int SIDEBAR_OUTER_MARGIN = 12;   // styles.py:530
-inline constexpr int SIDEBAR_ROW_RADIUS = 8;      // styles.py:531 (port: 3 -> 8, one radius)
+inline constexpr int SIDEBAR_OUTER_MARGIN = 16;   // styles.py:530 (port: 12 -> 16)
+inline constexpr int SIDEBAR_ROW_RADIUS = 8;      // styles.py:531 (port: 3 -> 8)
 inline constexpr int SIDEBAR_ROW_PADDING = 12;    // styles.py:532
-inline constexpr int SIDEBAR_SECTION_GAP = 8;     // styles.py:533
+inline constexpr int SIDEBAR_SECTION_GAP = 12;    // styles.py:533 (port: 8 -> 12)
 // The port's own quieter rhythm on a 4 px grid: a little more air than the
 // reference tokens (page 16 -> 20, rows 32 -> 36), one radius family, text roles
 // that separate titles from body at a glance. The list tokens retire the zebra
 // stripes: the reference's table_css() has no alternate rows either.
 // Buttons and list rows of the port (not reference tokens).
-inline constexpr int BUTTON_MIN_HEIGHT = 32;
-inline constexpr int BUTTON_PADDING_V = 6;
-inline constexpr int BUTTON_PADDING_H = 16;
+inline constexpr int BUTTON_MIN_HEIGHT = 28;
+inline constexpr int BUTTON_PADDING_V = 4;
+inline constexpr int BUTTON_PADDING_H = 10;
 inline constexpr int BUTTON_FONT_SIZE = 10;   // metrics::FONT_MD
 inline constexpr int LIST_ROW_HEIGHT = 28;
 inline constexpr int LIST_ITEM_PADDING_V = 6;
 inline constexpr int LIST_ITEM_PADDING_H = 12;
-// Shell geometry the reference fixes at the widget instead of in styles.py.
-inline constexpr int HEADER_HEIGHT = 48;         // podsyncHeader.py:19
-inline constexpr int HEADER_MARGIN_H = 16;       // podsyncHeader.py:22
-inline constexpr int HEADER_MARGIN_V = 6;        // podsyncHeader.py:22
-inline constexpr int HEADER_SPACING = 12;        // podsyncHeader.py:23
+// Shell geometry: calm iTunes bar with air to breathe. Header 60 for
+// playback (artwork + timeline), panes 248/288, artwork as centre.
+inline constexpr int HEADER_HEIGHT = 48;
+inline constexpr int HEADER_MARGIN_H = 20;       // podsyncHeader.py:22 (port: 16 -> 20)
+inline constexpr int HEADER_MARGIN_V = 8;        // podsyncHeader.py:22 (port: 6 -> 8)
+inline constexpr int HEADER_SPACING = 16;        // podsyncHeader.py:23 (port: 12 -> 16)
 inline constexpr int LIBRARY_PANE_WIDTH = 248;   // podsyncShell.py:15
 inline constexpr int CONNECTION_PADDING_V = 5;   // podsyncHeader.py:317
 inline constexpr int CONNECTION_PADDING_H = 10;  // podsyncHeader.py:317
@@ -99,25 +111,26 @@ inline constexpr int PODCAST_FEED_ICON = 36;    // podcastBrowser.py:1837 (show 
 inline constexpr int PODCAST_FEED_ROW_HEIGHT = 48;  // the port's two-line show row (§89)
 } // namespace design
 
-// -- palette: two restrained sets, dark and light ──────────────────────────
-// One dusty blue-grey accent per mode, no pure white, no pure black. Primary
-// actions stay quiet: muted fills in both modes, the accent only for focus,
-// hover and selection - never a glaring full-bleed button.
+// -- palette: calm, premium, restrained ─────────────────────────────────────
+// DeinTunes 2026: layered neutrals with air between them, one dusty blue-grey
+// accent, never glaring. Light mode is paper-like, dark mode is ink-like —
+// both with the same attention to separation and quiet borders.
 enum class Theme { dark, light };
 inline Theme active_theme = Theme::dark;
-inline const char* canvas_dark = "#1C1D20";          inline const char* canvas_light = "#EDEEF0";
-inline const char* background_alt_dark = "#222428";  inline const char* background_alt_light = "#E2E4E8";
-inline const char* surface_dark = "#292C31";         inline const char* surface_light = "#D8DBDF";
-inline const char* surface_raised_dark = "#33373D";  inline const char* surface_raised_light = "#CCCFD4";
-inline const char* surface_hover_dark = "#454C57";   inline const char* surface_hover_light = "#BFC4CB";
-inline const char* border_default_dark = "#454C57";  inline const char* border_default_light = "#A9B0B9";
-inline const char* border_subtle_dark = "#33373D";   inline const char* border_subtle_light = "#C6CBD1";
-inline const char* text_primary_dark = "#F1F2F4";    inline const char* text_primary_light = "#24272B";
-inline const char* text_secondary_dark = "#C3C8D0";  inline const char* text_secondary_light = "#4A5058";
-inline const char* text_tertiary_dark = "#A0A8B4";   inline const char* text_tertiary_light = "#6B7280";
-inline const char* text_disabled_dark = "#7D8794";   inline const char* text_disabled_light = "#9AA1AB";
-inline const char* accent_dark = "#6E9BD8";          inline const char* accent_light = "#4A7196";
-inline const char* accent_soft_dark = "#8FB4E2";     inline const char* accent_soft_light = "#7FA0BC";
+inline const char* canvas_dark = "#191C22";          inline const char* canvas_light = "#FFFFFF";
+inline const char* background_alt_dark = "#22262E";  inline const char* background_alt_light = "#F1F3F6";
+inline const char* surface_dark = "#252A33";         inline const char* surface_light = "#FFFFFF";
+inline const char* surface_raised_dark = "#2C323D";  inline const char* surface_raised_light = "#F7F8FA";
+inline const char* surface_hover_dark = "#303743";   inline const char* surface_hover_light = "#E9EDF3";
+inline const char* border_default_dark = "#404957";  inline const char* border_default_light = "#CDD3DD";
+inline const char* border_subtle_dark = "#333B48";   inline const char* border_subtle_light = "#DDE2E9";
+inline const char* text_primary_dark = "#FFFFFF";    inline const char* text_primary_light = "#1E2126";
+inline const char* text_secondary_dark = "#B9C0CA";  inline const char* text_secondary_light = "#4D545E";
+inline const char* text_tertiary_dark = "#8E97A3";   inline const char* text_tertiary_light = "#6E7681";
+inline const char* text_disabled_dark = "#6B7480";   inline const char* text_disabled_light = "#A6ADB6";
+inline const char* accent_dark = "#8DB4F4";          inline const char* accent_light = "#2865BA";
+inline const char* accent_soft_dark = "#A7C8FF";     inline const char* accent_soft_light = "#4B7ED0";
+inline const char* selection_dark = "#2B3B53"; inline const char* selection_light = "#E3EDFC";
 inline const char* success_dark = "#5FAE85";         inline const char* success_light = "#4A7F62";
 inline const char* danger_dark = "#D97A84";          inline const char* danger_light = "#9E4F58";
 inline const char* warning_dark = "#D3A85E";         inline const char* warning_light = "#8A6E33";
@@ -138,6 +151,8 @@ inline const char* danger() { return active_theme == Theme::light ? danger_light
 inline const char* success() { return active_theme == Theme::light ? success_light : success_dark; }         // success         → status.success.text
 inline const char* warning() { return active_theme == Theme::light ? warning_light : warning_dark; }         // warning
 
+inline const char* selection() { return active_theme == Theme::light ? selection_light : selection_dark; }
+
 // One table for the {token} placeholders of the sheet below: colours call the
 // theme functions, measurements their constant, so the sheet cannot drift away
 // from the two lists above and follows the active theme.
@@ -148,6 +163,10 @@ inline QString expand_tokens(QString css) {
         {"surface", QLatin1String(surface())},
         {"surface_raised", QLatin1String(surface_raised())},
         {"surface_hover", QLatin1String(surface_hover())},
+        {"selection", QLatin1String(selection())},
+        {"arrow_down", active_theme == Theme::light ? QStringLiteral(":/controls/chevron-light-down.png") : QStringLiteral(":/controls/chevron-dark-down.png")},
+        {"arrow_up", active_theme == Theme::light ? QStringLiteral(":/controls/chevron-light-up.png") : QStringLiteral(":/controls/chevron-dark-up.png")},
+        {"primary_text", active_theme == Theme::light ? QStringLiteral("#FFFFFF") : QStringLiteral("#101C2E")},
         {"border_default", QLatin1String(border_default())},
         {"border_subtle", QLatin1String(border_subtle())},
         {"text_primary", QLatin1String(text_primary())},
@@ -185,136 +204,78 @@ inline QString expand_tokens(QString css) {
 
 
 
-// The application sheet. Only standard widgets are styled; nothing paints
-// itself in this port.
-inline QString style_sheet() {
-    return expand_tokens(QStringLiteral(R"qss(
-QMainWindow, QDialog { background: {canvas}; }
-QWidget { color: {text_primary}; }
-/* Disabled controls must read as disabled: the sheet's QWidget colour would
-   otherwise keep their text at the normal colour. Menu items are drawn by the
-   style, so they need their own disabled rule. */
-QWidget:disabled { color: {text_disabled}; }
-#podsyncHeader { background: {canvas}; border-bottom: 1px solid {border_subtle}; }
-#headerBrand { color: {text_primary}; font-size: {font_xl}pt; font-weight: 700; }
-#headerConnection { color: {text_tertiary}; font-size: {font_xs}pt; font-weight: 600; padding: 5px 10px; }
-#podsyncLibrary { background: {background_alt}; border: none; border-right: 1px solid {border_subtle}; }
-#librarySectionLocal { color: {text_secondary}; font-size: 9pt; font-weight: 600; background: transparent; border: none; padding: 0 4px 2px 4px; }
-#podsyncLibrary QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: 1px solid transparent; border-radius: {control_radius}px; background: transparent; color: {text_primary}; font-size: 10pt; }
-#podsyncLibrary QPushButton:hover { background: {surface_hover}; border-color: transparent; }
-#podsyncLibrary QPushButton:pressed { background: {surface}; border-color: transparent; }
-#podsyncLibrary QPushButton:checked { background: {surface_hover}; color: {text_primary}; border-color: {accent}; }
-#podsyncLibrary QPushButton:disabled { color: {text_disabled}; background: transparent; border-color: transparent; }
-#sidebar { background: {canvas}; border: none; border-left: 1px solid {border_subtle}; }
-/* device pane: transparent frame that turns accent while a drop is over it
-   (window_layout.py:72-81 podsyncDropActive) */
-QScrollArea#podsyncDevicePane { background: {canvas}; border: 2px solid transparent; }
-QScrollArea#podsyncDevicePane[podsyncDropActive="true"] { border: 2px solid {accent}; }
-#sidebar QPushButton { text-align: left; padding: 0px 12px; min-height: 36px; border: 1px solid transparent; border-radius: {control_radius}px; background: transparent; color: {text_primary}; font-size: 10pt; font-weight: 400; }
-#sidebar QPushButton:hover { background: {surface_hover}; border-color: transparent; }
-#sidebar QPushButton:checked { background: {surface_hover}; color: {text_primary}; border-color: {accent}; }
-#sidebar QPushButton:disabled { color: {text_disabled}; background: transparent; border-color: transparent; }
-/* a drop over a category row marks that row (podcastDrag.py:31-36) */
-#sidebar QPushButton[podsyncDropActive="true"] { border: 2px solid {accent}; }
-#sidebar QLabel { background: transparent; border: none; }
-/* Empty states of the local pages: a page without content names what it lacks and
-   offers the action that fills it instead of staying a blank list. */
-#libraryEmpty, #podcastEmpty { background: transparent; }
-#libraryEmptyTitle, #podcastEmptyTitle { color: {text_primary}; font-size: {font_browser_title}pt; font-weight: 600; }
-#libraryEmptyHint, #podcastEmptyHint { color: {text_secondary}; }
-QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px 8px; color: {text_primary}; selection-background-color: {surface_hover}; selection-color: {text_primary}; }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid {accent}; padding: 3px 7px; }
-QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background: {background_alt}; color: {text_disabled}; border-color: {border_subtle}; }
-QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_subtle}; selection-background-color: {surface_hover}; selection-color: {text_primary}; }
-/* The port's buttons stay native: the sheet only fixes their geometry (min-height,
-   padding, size), the style paints the surface, hover, pressed and focus states.
-   Reference: styles.py:643 keeps layout hints and leaves painting to Qt. */
-/* Buttons keep the sheet's geometry (padding, size); the style paints the surface,
-   hover and pressed states. The sync rows of pageSync shrink their action to 9 pt
-   so their long labels fit; the two compact rows of the command group below the
-   device card shrink to 9 pt with a slimmer frame so their labels fit side by side.
-   Focus never paints a hard dotted rectangle: buttons keep NoFocus and show the
-   hover wash instead; inputs get a calm 2 px accent ring. Views never paint a
-   focus frame either — selection is the state, not a dotted outline. */
-QWidget { outline: 0; }
-QTreeView:focus, QTableView:focus, QListView:focus { outline: 0; }
-/* One focus language, no hard rectangles: no outline anywhere, keyboard focus
-   shows only the soft accent ring on inputs, mouse users see hover only. */
-* { outline: 0; }
-QWidget:focus { outline: 0; border: none; }
-QPushButton:focus, QToolButton:focus { outline: 0; border: none; }
-QPushButton { padding: 6px 16px; font-size: 10pt; text-align: center; min-height: 32px; min-width: 96px; border-radius: {control_radius}px; }
-QPushButton[compact="true"] { min-width: 0; min-height: 28px; padding: 4px 12px; border-radius: {control_radius}px; }
-QPushButton[compact="true"]:checked { background: {surface_hover}; border-color: {accent}; color: {text_primary}; }
-QToolButton { border-radius: {control_radius}px; }
-QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
-QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
-QPushButton:checked { background: {surface_hover}; }
-#pageSync QPushButton { font-size: 9pt; min-width: 88px; }
-#sidebarDeviceActions QPushButton { font-size: 9pt; padding: 3px 4px; min-height: 28px; min-width: 0; }
-/* Primary buttons stay calm: muted surface fill plus accent text/border, never a
-   glaring full-bleed face. Hover deepens the wash, pressed stays put. */
-QPushButton[primary="true"] { background: {surface_raised}; color: {text_primary}; border: 1px solid {accent}; font-weight: 600; }
-QPushButton[primary="true"]:hover { background: {surface_hover}; border-color: {accent_light}; color: {text_primary}; }
-QPushButton[primary="true"]:pressed { background: {surface}; border-color: {accent}; color: {text_primary}; }
-QPushButton[primary="true"]:checked { background: {surface_hover}; border-color: {accent_light}; }
-QPushButton[primary="true"]:disabled { background: {surface}; border-color: {border_subtle}; color: {text_disabled}; }
-QPushButton[danger="true"] { background: {surface}; color: {danger}; border: 1px solid {border_default}; font-weight: 600; }
-QPushButton[danger="true"]:hover { border-color: {danger}; color: {danger}; background: {surface_hover}; }
-QPushButton[danger="true"]:disabled { background: {surface}; border-color: {border_subtle}; color: {text_disabled}; }
-#sidebarSelectDevice { min-width: 0; }
-#sidebarEject { min-width: 0; }
-QDialogButtonBox QPushButton { min-width: 96px; }
-QPushButton:disabled { color: {text_disabled}; background: {background_alt}; border-color: {border_subtle}; }
-/* The feed poll under the subscription list is the pane's one action, so it carries
-   the calm primary treatment (muted fill, accent border) instead of a glaring
-   face (control.primary.fill, styles.py:517).
-   The pane's `#podsyncLibrary QPushButton` rule sets text-align: left; the selector here
-   repeats that ID so the label really sits in the middle of the button. */
-#podsyncLibrary #podcastPageRefresh { background: {surface_raised}; border: 1px solid {accent}; border-radius: {control_radius}px; color: {text_primary}; padding: 6px 16px; min-width: 128px; font-weight: 600; text-align: center; }
-#podsyncLibrary #podcastPageRefresh:hover { background: {surface_hover}; border-color: {accent_light}; color: {text_primary}; }
-#podsyncLibrary #podcastPageRefresh:pressed { background: {surface}; border-color: {accent}; }
-#podsyncLibrary #podcastPageRefresh:disabled { background: {background_alt}; border-color: {border_subtle}; color: {text_disabled}; }
-/* A calm list instead of zebra stripes: no alternate rows, generous item padding,
-   hover as a light wash, selection as a wash plus accent border - never a hard
-   full-bleed face (the reference table_css() paints its selection with
-   control.primary.fill too). */
-QTableView, QTreeView, QListView, QListWidget { background: {canvas}; border: none; color: {text_primary}; selection-background-color: {surface_hover}; selection-color: {text_primary}; }
-QTableView::item, QListView::item, QListWidget::item, QTreeView::item { padding: 6px 12px; border: none; }
-QTableView::item:hover, QListView::item:hover, QListWidget::item:hover, QTreeView::item:hover { background: {surface_hover}; }
-QTableView::item:selected, QListView::item:selected, QListWidget::item:selected, QTreeView::item:selected { background: {surface_hover}; color: {text_primary}; border: none; }
-QTableView::item:selected:!active, QListView::item:selected:!active, QListWidget::item:selected:!active, QTreeView::item:selected:!active { background: {surface}; color: {text_primary}; }
-QHeaderView::section { background: {canvas}; color: {text_secondary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 8px 12px; font-size: {font_sm}pt; font-weight: 600; }
-QTableCornerButton::section { background: {background_alt}; border: none; }
-QMenuBar { background: transparent; color: {text_secondary}; }
-QMenuBar::item { background: transparent; padding: 8px 12px; border-radius: {control_radius}px; }
-QMenuBar::item:selected { background: {surface_hover}; color: {text_primary}; }
-QMenuBar::item:disabled { color: {text_disabled}; }
-QMenu { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px; }
-QMenu::item { padding: 6px 24px 6px 28px; border-radius: {control_radius}px; }
-QMenu::icon { width: 16px; height: 16px; }
-QMenu::item:selected { background: {surface_hover}; color: {text_primary}; }
-QMenu::item:disabled { color: {text_disabled}; }
-QMenu::item:disabled:selected { background: transparent; color: {text_disabled}; }
-QMenu::separator { height: 1px; background: {border_subtle}; margin: 4px 8px; }
-QSplitter::handle { background: {border_subtle}; }
-QSplitter::handle:hover { background: {surface_hover}; }
-#browserTrack { background: {background_alt}; border-left: 1px solid {border_subtle}; }
-#browserTrack QLabel { color: {text_secondary}; }
-QStatusBar { background: {background_alt}; color: {text_tertiary}; }
-QStatusBar::item { border: none; }
-QScrollBar:vertical { background: transparent; width: {scrollbar_w}px; margin: 0; }
-QScrollBar::handle:vertical { background: {surface_raised}; border-radius: {control_radius}px; min-height: {scrollbar_min_h}px; }
-QScrollBar::handle:vertical:hover { background: {surface_hover}; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar:horizontal { background: transparent; height: {scrollbar_w}px; margin: 0; }
-QScrollBar::handle:horizontal { background: {surface_raised}; border-radius: {control_radius}px; min-width: {scrollbar_min_h}px; }
-QScrollBar::handle:horizontal:hover { background: {surface_hover}; }
-QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
-QTabBar::tab { background: {background_alt}; color: {text_tertiary}; padding: 6px 12px; border: none; }
-QTabBar::tab:selected { background: {surface}; color: {text_primary}; }
-)qss"));
+// The application sheet. One calm system: layered neutrals, quiet borders,
+// clear type hierarchy, generous list air, one control language.
+// DeinTunes 2026 — minimal yet expressive, familiar yet fresh.
+QString style_sheet();
+
+enum class Symbol { music, podcast, audiobook, series, film, video, playlist,
+                    play, pause, previous, next, back, eject };
+
+// Geometry rather than font glyphs: identical strokes at every Windows DPI.
+inline QIcon symbol_icon(Symbol symbol) {
+    static std::map<std::pair<Symbol, Theme>, QIcon> cache;
+    const auto key = std::pair{symbol, active_theme};
+    if (const auto found = cache.find(key); found != cache.end()) return found->second;
+    QIcon icon;
+    for (const auto mode : {QIcon::Normal, QIcon::Disabled, QIcon::Selected}) {
+        QPixmap pixmap(32, 32); pixmap.setDevicePixelRatio(2); pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap); p.setRenderHint(QPainter::Antialiasing);
+        const QColor ink(mode == QIcon::Disabled ? text_disabled() : mode == QIcon::Selected ? accent() : text_secondary());
+        p.setPen(QPen(ink, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        switch (symbol) {
+        case Symbol::music:
+            p.drawLine(QPointF(6, 11), QPointF(6, 4)); p.drawLine(QPointF(6, 4), QPointF(13, 2.5));
+            p.drawLine(QPointF(13, 2.5), QPointF(13, 9.5));
+            p.drawEllipse(QRectF(2, 10, 4, 3)); p.drawEllipse(QRectF(9, 8.5, 4, 3)); break;
+        case Symbol::podcast:
+            p.drawEllipse(QRectF(6.5, 5, 3, 3)); p.drawRoundedRect(QRectF(6, 9.5, 4, 5), 2, 2);
+            p.drawArc(QRectF(2, 1.5, 12, 12), 35 * 16, 110 * 16);
+            p.drawArc(QRectF(2, 1.5, 12, 12), 145 * 16, 90 * 16);
+            p.drawArc(QRectF(2, 1.5, 12, 12), -55 * 16, 90 * 16); break;
+        case Symbol::audiobook: {
+            QPainterPath path; path.moveTo(8, 4); path.cubicTo(5, 2, 3, 2.5, 1.5, 3);
+            path.lineTo(1.5, 13); path.cubicTo(4, 12, 6, 12.5, 8, 14);
+            path.cubicTo(10, 12.5, 12, 12, 14.5, 13); path.lineTo(14.5, 3);
+            path.cubicTo(12, 2.5, 10, 2, 8, 4); p.drawPath(path); p.drawLine(QPointF(8, 4), QPointF(8, 14)); break;
+        }
+        case Symbol::series:
+            p.drawRoundedRect(QRectF(1.5, 2.5, 13, 9), 1.5, 1.5);
+            p.drawLine(QPointF(8, 12), QPointF(8, 14)); p.drawLine(QPointF(5, 14), QPointF(11, 14)); break;
+        case Symbol::film:
+            p.drawRoundedRect(QRectF(2, 2, 12, 12), 1, 1);
+            for (const int x : {5, 11}) p.drawLine(QPointF(x, 2), QPointF(x, 14));
+            for (const int y : {6, 10}) { p.drawLine(QPointF(2, y), QPointF(5, y)); p.drawLine(QPointF(11, y), QPointF(14, y)); } break;
+        case Symbol::video:
+            p.drawRoundedRect(QRectF(1.5, 2.5, 13, 11), 1.5, 1.5);
+            p.drawPolygon(QPolygonF{QPointF(6.5, 5), QPointF(11, 8), QPointF(6.5, 11)}); break;
+        case Symbol::playlist:
+            for (const int y : {3, 7, 11}) p.drawLine(QPointF(2, y), QPointF(y == 11 ? 6 : 11, y));
+            p.drawLine(QPointF(12, 8), QPointF(12, 13)); p.drawLine(QPointF(12, 8), QPointF(15, 7));
+            p.drawEllipse(QRectF(8.5, 12, 3.5, 2.5)); break;
+        case Symbol::play: case Symbol::previous: case Symbol::next: {
+            p.setPen(Qt::NoPen); p.setBrush(ink);
+            if (symbol == Symbol::previous) {
+                p.drawRect(QRectF(3, 3, 2, 10)); p.drawPolygon(QPolygonF{QPointF(12, 3), QPointF(5, 8), QPointF(12, 13)});
+            } else {
+                p.drawPolygon(QPolygonF{QPointF(4, 3), QPointF(12, 8), QPointF(4, 13)});
+                if (symbol == Symbol::next) p.drawRect(QRectF(12, 3, 2, 10));
+            } break;
+        }
+        case Symbol::pause:
+            p.setPen(Qt::NoPen); p.setBrush(ink); p.drawRect(QRectF(4, 3, 3, 10)); p.drawRect(QRectF(10, 3, 3, 10)); break;
+        case Symbol::back:
+            p.drawLine(QPointF(12, 8), QPointF(3, 8)); p.drawPolyline(QPolygonF{QPointF(7, 4), QPointF(3, 8), QPointF(7, 12)}); break;
+        case Symbol::eject:
+            p.drawPolygon(QPolygonF{QPointF(3, 9), QPointF(8, 3), QPointF(13, 9)}); p.drawLine(QPointF(3, 13), QPointF(13, 13)); break;
+        }
+        p.end(); icon.addPixmap(pixmap, mode);
+    }
+    cache.emplace(key, icon);
+    return icon;
 }
+inline QIcon category_icon(int category) { return symbol_icon(static_cast<Symbol>(std::clamp(category, 0, 6))); }
 
 // Menu and button icons: first the desktop theme, then a painted glyph so no menu
 // ever ships a blank slot. The theme path checks the actual pixels: on Windows
@@ -355,7 +316,25 @@ inline QString connection_style(bool connected) {
 // The theme switch: pick the palette, then repaint the whole window from it.
 inline void apply_theme(QWidget* window, Theme theme) {
     active_theme = theme;
-    if (window) window->setStyleSheet(style_sheet());
+    // Catalogue/language refreshes must not repolish the entire widget tree.
+    if (window && window->property("deintunesTheme").isValid() &&
+        window->property("deintunesTheme").toInt() == static_cast<int>(theme)) return;
+    if (window) {
+        auto palette = window->palette();
+        palette.setColor(QPalette::Window, QColor(canvas()));
+        palette.setColor(QPalette::WindowText, QColor(text_primary()));
+        palette.setColor(QPalette::Base, QColor(surface()));
+        palette.setColor(QPalette::Text, QColor(text_primary()));
+        palette.setColor(QPalette::Button, QColor(surface()));
+        palette.setColor(QPalette::ButtonText, QColor(text_primary()));
+        palette.setColor(QPalette::Highlight, QColor(selection()));
+        palette.setColor(QPalette::HighlightedText, QColor(text_primary()));
+        palette.setColor(QPalette::ToolTipBase, QColor(surface()));
+        palette.setColor(QPalette::ToolTipText, QColor(text_primary()));
+        window->setPalette(palette);
+        window->setStyleSheet(style_sheet());
+        window->setProperty("deintunesTheme", static_cast<int>(theme));
+    }
     if (window) {
         for (auto* list : window->findChildren<QWidget*>()) {
             if (list) list->update();

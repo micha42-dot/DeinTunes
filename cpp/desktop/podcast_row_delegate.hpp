@@ -574,11 +574,12 @@ private:
         auto accent = option.palette.color(QPalette::Link);
         auto track = accent;
         track.setAlphaF(0.22f);
-        // A small disc keeps the ring readable when a long title runs beneath it.
+        // Same footprint as the play glyph (no 1px growth on download start):
+        // pale disc, thin track, progress arc from 12 o'clock.
         painter->setPen(Qt::NoPen);
         painter->setBrush(option.palette.color(QPalette::Base));
-        painter->drawEllipse(circle.adjusted(-1, -1, 1, 1));
-        const auto ring = circle.adjusted(2, 2, -2, -2);
+        painter->drawEllipse(circle);
+        const auto ring = circle.adjusted(3, 3, -3, -3);
         painter->setBrush(Qt::NoBrush);
         painter->setPen(QPen(track, 3.0));
         painter->drawEllipse(ring);
