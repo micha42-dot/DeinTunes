@@ -92,9 +92,10 @@ public:
     SmartRuleGroup group() const;
     // Adds an empty row; the editor calls it after a preset or on "add rule".
     SmartRuleRowWidget* add_rule(const SmartRule& rule = SmartRule{});
-    // The root group's conjunction sits in the dialog's "Einschränkung" line
-    // (the examples show [Einschränkung] [alle (UND)] für die folgenden ...),
-    // so the dialog takes the box over instead of a group header.
+    // The dialog's head line owns the root "Entspricht [Alle|Beliebige] ..."
+    // box; nested groups own their own. The setter pushes the dialog's box
+    // into the root so group() reads the visible choice instead of a default.
+    void set_conjunction(QComboBox* conjunction) { conjunction_ = conjunction; }
     QComboBox* conjunction() const { return conjunction_; }
     // Adds a nested group; the dialog's "Gruppe hinzufügen" calls it on the root.
     void add_group(const SmartRuleGroup& group);
@@ -143,10 +144,6 @@ private:
     // No preview/summary/display-order: iTunes shows none of them; the payload
     // keeps its values untouched in extra_ (see set_extra).
     void update_ok();
-    // "Entspricht [Musik|Podcast|…] der folgenden Kriterien:": the choice writes a
-    // Medienart rule (field 0x3C, action "ist") at the top of the criteria list —
-    // "Alle" removes it again.
-    void apply_media_kind();
     // The "Begrenzen auf" switch owns the value, unit and sort fields; "Nur
     // markierte Titel" belongs to the same block and stays greyed while the
     // limit is off and it is not already active.
@@ -160,9 +157,6 @@ private:
     QToolButton* add_rule_button_ = nullptr;
     QToolButton* add_group_button_ = nullptr;
     QCheckBox* limit_check_ = nullptr;
-    // "Entspricht [Musik|Podcast|…] der folgenden Kriterien:" — the media-kind
-    // choice of the head line (0 = Alle, no Medienart rule).
-    QComboBox* media_kind_ = nullptr;
     QSpinBox* limit_value_ = nullptr;
     QComboBox* limit_type_ = nullptr;
     QComboBox* limit_sort_ = nullptr;

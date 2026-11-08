@@ -1,0 +1,750 @@
+%1$S Objekt
+%1$S Objekte
+%1$S Objekte konnte nicht zu %2$S hinzugefügt werden
+%1$S Objekte konnten nicht zur Mediathek hinzugefügt werden
+%1$S Objekte zu %2$S hinzufügen
+%1$S Objekte zu %2$S hinzugefügt
+%1$S Objekte zur Mediathek hinzufügen
+%1$S Objekte zur Mediathek hinzugefügt
+%1$S kann dieses Objekt nicht wiedergeben.
+%1$S neue Objekte (%2$S insgesamt)
+%1$S neues Objekt (%2$S insgesamt)
+%1$S von %2$S Objekten
+%S Objekt
+%S Objekte
+%S Objekte ausgewählt
+%S Objekte laden
+%S neue Objekte
+%S neues Objekt
+&Alle Objekte
+&Doppelte Objekte einblenden
+&Erhalte %d Wochen kostenlos …
+&Gehe zum aktuellen Objekt
+&Genius aktualisieren
+&Nach 15 Minuten erforderlich
+&Wertung
+&Zufällige Wiedergabe
+&Zufällige Wiedergabe ausschalten
+&Zufällige Wiedergabe einschalten
+(Zuletzt gespielt: %S)
+*Bücher* nach Wertung
+*Genres*, TV-Sendungen nach Wertung
+*Hörbücher* nach Wertung
+*PDFs* nach Wertung
+1 Objekt kopieren
+1 Objekt laden
+1 von 1 Objekten
+2 Wochen
+Akt&uelles Objekt
+Aktualisiere auf die neueste Version von iTunes, um deine Käufe verfügbar zu machen.
+Aktualisiere auf die neueste Version von iTunes, um deine iCloud-Musikmediathek verfügbar zu machen.
+Aktualisieren
+Aktualisieren der Kategorienliste
+Aktualisieren von „%S“
+Aktualisieren …
+Aktualisiert: %1$S
+Aktualisiert: %1$S, %2$S Uhr
+Aktualisierte Apple TV-Software überprüfen …
+Aktualisierte Apple Watch-Software überprüfen …
+Aktualisierte HomePod-Software überprüfen …
+Aktualisierte iPad-Software überprüfen …
+Aktualisierte iPhone-Software überprüfen …
+Aktualisierte iPod-Software überprüfen …
+Aktuell ausgewähltes Objekt kaufen oder laden###B#shift
+Alle 6 Stunden
+Alle Medien
+Alle Medienplaylists
+Alle Objekte
+Alle Objekte e&inblenden
+Alle Objekte müssen den gleichen Typ besitzen, um gemeinsam angezeigt oder bearbeitet werden zu können.
+Apple TV aktualisieren …
+Apple TV mit IPSW aktualisieren …
+Apple TV-Firmware aktualisieren …
+Apple TV-Software aktualisieren …
+Apple Watch aktualisieren …
+Apple Watch mit IPSW aktualisieren …
+Apple Watch-Firmware aktualisieren …
+Apple Watch-Software aktualisieren …
+Auf dem iPad „^1“ ist nicht genügend freier Speicherplatz für alle Objekte deiner iTunes-Mediathek vorhanden.
+Auf dem iPhone „^1“ ist nicht genügend freier Speicherplatz für alle Objekte deiner iTunes-Mediathek vorhanden.
+Auf dem iPod „^1“ ist nicht genügend freier Speicherplatz vorhanden, um alle Objekte der iTunes-Mediathek aufzunehmen.
+Auf „Hinzufügen“ klicken, um\nObjekte zur Playlist hinzuzufügen.
+Aufheben der Markierung des Objekts widerrufen
+Aufheben der Markierung des Objekts wiederholen
+Aufheben der Markierung von %S Objekten widerrufen
+Aufheben der Markierung von %S Objekten wiederholen
+Ausgewählte Objekte
+Automatisch aktualisieren
+Autor importierten
+Autorisiere diesen Rechner zur Wiedergabe dieser Objekte, um sie auf CD/DVD brennen zu können.
+Beim Aktualisieren des Standardprogramms für die Wiedergabe von Audiodateien ist ein Fehler aufgetreten.
+Beim Kopieren einiger Objekte sind Fehler aufgetreten.
+Beliebige
+Bereich „Buch“
+Bereich „Eigene Videos“
+Bereich „Film“
+Bereich „Hörbuch“
+Bereich „LCD“
+Bereich „Podcast“
+Bereich „TV-Sendung“
+Bereich „Titel“
+Bereich „Video-Podcast“
+Bewegen des Objekts widerrufen
+Bewegen des Objekts wiederholen
+Bewegen von %S Objekten widerrufen
+Bewegen von %S Objekten wiederholen
+Bitte aktualisiere auf die neueste Version von iTunes.
+Cover für „%S“ aktualisieren
+Coverbild aktualisieren …
+Dabei werden %1$S Objekte, einschließlich „%2$S“, vom iPad entfernt.
+Dabei werden %1$S Objekte, einschließlich „%2$S“, vom iPhone entfernt.
+Dabei werden %1$S Objekte, einschließlich „%2$S“, vom iPod entfernt.
+Dabei werden einige Objekte vom iPad entfernt.
+Dabei werden einige Objekte vom iPhone entfernt.
+Dabei werden einige Objekte vom iPod entfernt.
+Dabei wird das Objekt „%1$S“ vom iPad entfernt.
+Dabei wird das Objekt „%1$S“ vom iPhone entfernt.
+Dabei wird das Objekt „%1$S“ vom iPod entfernt.
+Dadurch werden diese Objekte von all deinen Geräten, die die iCloud-Musikmediathek verwenden, gelöscht.
+Dadurch wird dieses Objekt von all deinen Geräten, die die iCloud-Musikmediathek verwenden, gelöscht.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden, da die Aktualisierungssoftware gerade verwendet wird.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei beschädigt ist.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei nicht gefunden wurde.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei nicht kompatibel ist.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden, da es gerade verwendet wird.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden, da es möglicherweise beschädigt ist.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden, da es nicht deaktiviert werden konnte.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden, da es nicht gefunden wurde.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden, da es über ein USB-Kabel angeschlossen sein muss.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden.
+Das Apple TV „^FILENAME“ konnte nicht aktualisiert werden. ^0
+Das Apple TV „^FILENAME“ konnte nicht wiederhergestellt werden, da die Aktualisierungssoftware gerade verwendet wird.
+Das Leihobjekt „^0“ konnte nicht auf das iPad „^1“ übertragen werden, da die Leihdauer abgelaufen ist.
+Das Leihobjekt „^0“ konnte nicht auf das iPhone „^1“ übertragen werden, da die Leihdauer abgelaufen ist.
+Das Leihobjekt „^0“ konnte nicht auf den iPod „^1“ übertragen werden, da die Leihdauer abgelaufen ist.
+Das Leihobjekt „^0“ konnte nicht vom iPad „^1“ übertragen werden, da die Leihdauer abgelaufen ist.
+Das Leihobjekt „^0“ konnte nicht vom iPhone „^1“ übertragen werden, da die Leihdauer abgelaufen ist.
+Das Leihobjekt „^0“ konnte nicht vom iPod „^1“ übertragen werden, da die Leihdauer abgelaufen ist.
+Das Objekt „%1$S“ kann nicht wiedergegeben werden, da du nicht bei Apple Music angemeldet bist.
+Das Objekt „%1$S“ kann nicht wiedergegeben werden, da du nicht mit dem Internet verbunden bist.
+Das Objekt „%1$S“ kann nicht wiedergegeben werden, da es nicht mehr auf Apple Music verfügbar ist.
+Das Objekt „%1$S“ konnte nicht verwendet werden, da das Original nicht gefunden wurde. Möchtest du es suchen?
+Das angeforderte Objekt ist derzeit nicht verfügbar.
+Das angeschlossene Apple TV muss aktualisiert oder wiederhergestellt werden. Folge den angezeigten Anleitungen.
+Das angeschlossene iPad muss aktualisiert oder wiederhergestellt werden. Folge den angezeigten Anleitungen.
+Das angeschlossene iPhone muss aktualisiert oder wiederhergestellt werden. Folge den angezeigten Anleitungen.
+Das iPad „%S“ enthält neue Sprachmemos. Möchtest du diese Sprachmemos in deine iTunes-Mediathek bewegen?
+Das iPad „%S“ enthält neue Sprachmemos. Möchtest du diese Sprachmemos in deine iTunes-Mediathek kopieren?
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden, da die Aktualisierungssoftware gerade verwendet wird.
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei beschädigt ist.
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei nicht gefunden wurde.
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei nicht kompatibel ist.
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden, da es gerade verwendet wird.
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden, da es möglicherweise beschädigt ist.
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden, da es nicht deaktiviert werden konnte.
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden, da es nicht gefunden wurde.
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden.
+Das iPad „^FILENAME“ konnte nicht aktualisiert werden. ^0
+Das iPad „^FILENAME“ konnte nicht wiederhergestellt werden, da die Aktualisierungssoftware gerade verwendet wird.
+Das iPhone „%S“ enthält neue Sprachmemos. Möchtest du diese Sprachmemos in deine iTunes-Mediathek bewegen?
+Das iPhone „%S“ enthält neue Sprachmemos. Möchtest du diese Sprachmemos in deine iTunes-Mediathek kopieren?
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden, da die Aktualisierungssoftware gerade verwendet wird.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei beschädigt ist.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei nicht gefunden wurde.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden, da die Firmwaredatei nicht kompatibel ist.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden, da es gerade verwendet wird.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden, da es möglicherweise beschädigt ist.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden, da es nicht deaktiviert werden konnte.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden, da es nicht gefunden wurde.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden, da es über ein USB-Kabel angeschlossen sein muss.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden.
+Das iPhone „^FILENAME“ konnte nicht aktualisiert werden. ^0
+Das iPhone „^FILENAME“ konnte nicht wiederhergestellt werden, da die Aktualisierungssoftware gerade verwendet wird.
+Datei aktualisieren
+Dateien aktualisieren auf „%S“
+Dein Apple TV kann nicht aktualisiert werden. Du musst es auf die Werkseinstellungen zurücksetzen.
+Dein HomePod kann nicht aktualisiert werden. Du musst ihn auf die Werkseinstellungen zurücksetzen.
+Dein HomePod wurde aktualisiert. Trenne die Verbindung deines HomePod zu deinem Computer.
+Dein iPad kann nicht aktualisiert werden. Du musst es auf die Werkseinstellungen zurücksetzen.
+Dein iPhone kann nicht aktualisiert werden. Du musst es auf die Werkseinstellungen zurücksetzen.
+Dein iPod kann nicht aktualisiert werden. Du musst ihn auf die Werkseinstellungen zurücksetzen.
+Deine Apple Watch kann nicht aktualisiert werden. Du musst sie auf die Werkseinstellungen zurücksetzen.
+Deine Auswahl enthält mehr als eine Medienart.
+Deine iPad-Netzbetreiber-Einstellungen wurden erfolgreich aktualisiert.
+Deine iPhone-Netzbetreiber-Einstellungen wurden erfolgreich aktualisiert.
+Deine iTunes Media-Dateien sind bereits in Unterordner sortiert (Musik, Filme, TV-Sendungen, Podcasts, Hörbücher usw.).
+Den letzten ungesehenen
+Der Aufbau einer Verbindung zum Firmware-Aktualisierungsserver ist fehlgeschlagen.
+Der Aufbau einer Verbindung zum Firmware-Aktualisierungsserver war erfolgreich.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden, da die Aktualisierungssoftware gerade verwendet wird.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden, da die Firmwaredatei beschädigt ist.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden, da die Firmwaredatei nicht gefunden wurde.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden, da die Firmwaredatei nicht kompatibel ist.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden, da er gerade verwendet wird.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden, da er möglicherweise beschädigt ist.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden, da er nicht deaktiviert werden konnte.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden, da er nicht gefunden wurde.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden, da er über ein USB-Kabel angeschlossen sein muss.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden.
+Der HomePod „^FILENAME“ konnte nicht aktualisiert werden. ^0
+Der HomePod „^FILENAME“ konnte nicht wiederhergestellt werden, da die Aktualisierungssoftware gerade verwendet wird.
+Der Liedtext dieses Titels enthält anstößige Sprache.
+Der Titel „^FILENAME“ kann nicht in der öffentlichen Playlist enthalten sein, da er nur lokal verfügbar ist.
+Der angeschlossene HomePod muss aktualisiert oder wiederhergestellt werden. Folge der angezeigten Anleitung.
+Der angeschlossene iPod muss aktualisiert oder wiederhergestellt werden. Folge den angezeigten Anleitungen.
+Der iPod „%1$S“ kann nicht aktualisiert werden, da er Dateien enthält, die von einem anderen Programm verwendet werden.
+Der iPod „%1$S“ kann nicht ausgeworfen werden, da er Dateien enthält, die von einem anderen Programm verwendet werden.
+Der iPod „%S“ enthält neue Sprachmemos. Möchtest du diese Sprachmemos in deine iTunes-Mediathek bewegen?
+Der iPod „%S“ enthält neue Sprachmemos. Möchtest du diese Sprachmemos in deine iTunes-Mediathek kopieren?
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden, da die Aktualisierungssoftware gerade verwendet wird.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei beschädigt ist.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden, da die Firmwaredatei nicht gefunden wurde.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden, da die Firmwaredatei nicht kompatibel ist.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden, da er gerade verwendet wird.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden, da er möglicherweise beschädigt ist.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden, da er nicht deaktiviert werden konnte.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden, da er nicht gefunden wurde.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden, da er über ein USB-Kabel angeschlossen sein muss.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden.
+Der iPod „^FILENAME“ konnte nicht aktualisiert werden. ^0
+Der iPod „^FILENAME“ konnte nicht wiederhergestellt werden, da die Aktualisierungssoftware gerade verwendet wird.
+Die 10 letzten
+Die 10 letzten neuen
+Die 10 letzten ungesehenen
+Die 10 letzten ungespielten
+Die 3 letzten
+Die 3 letzten neuen
+Die 3 letzten ungesehenen
+Die 3 letzten ungespielten
+Die 5 letzten
+Die 5 letzten neuen
+Die 5 letzten ungesehenen
+Die 5 letzten ungespielten
+Die Aktualisierung der Genius-Ergebnisse wurde abgebrochen.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden, da die Aktualisierungssoftware gerade verwendet wird.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei beschädigt ist.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei nicht gefunden wurde.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden, da die Firmware-Datei nicht kompatibel ist.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden, da sie gerade verwendet wird.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden, da sie möglicherweise beschädigt ist.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden, da sie nicht deaktiviert werden konnte.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden, da sie nicht gefunden wurde.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden, da sie über ein USB-Kabel angeschlossen sein muss.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden.
+Die Apple Watch „^FILENAME“ konnte nicht aktualisiert werden. ^0
+Die CD „%S“ konnte nicht ausgeworfen werden, da sie Dateien enthält, die von einem anderen Programm verwendet werden.
+Die Datei „%S“ kann nicht importiert werden, da sie anscheinend nicht korrekt exportiert wurde.
+Die Datei „^FILENAME“ kann nicht importiert werden.
+Die Genius-Ergebnisse können jetzt nicht aktualisiert werden, da der Server ausgelastet ist.
+Die Genius-Ergebnisse können jetzt nicht aktualisiert werden.
+Die Genius-Ergebnisse können nicht aktualisiert werden, da der iTunes Store deine iTunes-Mediathek nicht erkennt.
+Die Genius-Ergebnisse können nicht aktualisiert werden, da du eine neuere Version von iTunes benötigst.
+Die Leihdauer für einige Objekte läuft demnächst ab, einschl. der Leihdauer für „%1$S“, die in %2$S Minute endet.
+Die Leihdauer für einige Objekte läuft demnächst ab, einschl. der Leihdauer für „%1$S“, die in %2$S Minuten endet.
+Die Leihdauer für einige Objekte läuft demnächst ab, einschl. der Leihdauer für „%1$S“, die in %2$S Stunde endet.
+Die Leihdauer für einige Objekte läuft demnächst ab, einschl. der Leihdauer für „%1$S“, die in %2$S Stunden endet.
+Die Leihdauer für einige Objekte läuft demnächst ab, einschl. der Leihdauer für „%1$S“, die in %2$S Tag endet.
+Die Leihdauer für einige Objekte läuft demnächst ab, einschl. der Leihdauer für „%1$S“, die in %2$S Tagen endet.
+Die Leihdauer für „%1$S“ läuft in %2$S Minuten ab.
+Die Leihdauer für „%1$S“ läuft in %2$S Minuten ab. Wenn du Platz sparen willst, kannst du den Download entfernen.
+Die Leihdauer für „%1$S“ läuft in %2$S Stunden ab.
+Die Leihdauer für „%1$S“ läuft in %2$S Stunden ab. Wenn du Platz sparen willst, kannst du den Download entfernen.
+Die Leihdauer für „%1$S“ läuft in %2$S Tagen ab.
+Die Leihdauer für „%1$S“ läuft in %2$S Tagen ab. Wenn du Platz sparen willst, kannst du den Download entfernen.
+Die Objekte werden nach Ablauf der Leihdauer automatisch aus deiner iTunes-Mediathek entfernt.
+Die Software auf dem iPad „^FILENAME“ ist abgelaufen und muss auf eine neuere Version aktualisiert werden.
+Die Software auf dem iPhone „^FILENAME“ ist abgelaufen und muss auf eine neuere Version aktualisiert werden.
+Die Software auf dem iPod „^FILENAME“ ist abgelaufen und muss auf eine neuere Version aktualisiert werden.
+Die angeschlossene Apple Watch muss aktualisiert oder wiederhergestellt werden. Folge den angezeigten Anleitungen.
+Die iCloud-Musikmediathek kann jetzt nicht aktualisiert werden.
+Die iCloud-Musikmediathek-Ergebnisse können nicht aktualisiert werden, da du eine neuere Version von iTunes benötigst.
+Die iTunes-Mediathek wird aktualisiert …
+Die letzten 10 Ereignisse
+Die letzten 10 Folgen
+Die letzten 10 Projekte
+Die letzten 2 Folgen
+Die letzten 20 Ereignisse
+Die letzten 20 Projekte
+Die letzten 3 Ereignisse
+Die letzten 3 Folgen
+Die letzten 3 Projekte
+Die letzten 5 Ereignisse
+Die letzten 5 Folgen
+Die letzten 5 Projekte
+Diese Intelligente Playlist beruht auf Kriterien, die dieser Version von iTunes nicht bekannt sind.
+Diese Intelligente Playlist beruht auf einer anderen Intelligenten Playlist, die nicht aktualisiert werden kann.
+Diese Mitteilung wird in %S Minuten nicht mehr angezeigt.
+Diese Objekte auch ausblenden
+Diese Objekte werden aus deinen iTunes-Käufen ausgeblendet.
+Diese Objekte werden von all deinen angemeldeten Geräten gelöscht.
+Diese Objekte werden von allen Geräten gelöscht, die deine iCloud-Mediathek verwenden.
+Diese Objekte werden von deinem Computer gelöscht.
+Diese Objekte wurden möglicherweise bereits auf einen anderen Computer geladen.
+Diese Playlist kann nicht gekauft werden, da sie anstößige Inhalte enthält.
+Diese Playlist kann nicht wiedergegeben werden, da sie anstößige Inhalte enthält.
+Dieser Sender kann nicht wiedergegeben werden, da er anstößige Inhalte enthält.
+Dieser Titel enthält anstößige Inhalte.
+Dieser Titel kann nicht gekauft werden, da er anstößige Inhalte enthält.
+Dieser Titel kann nicht wiedergegeben werden, da er anstößige Inhalte enthält.
+Dieses Album kann nicht gekauft werden, da es anstößige Inhalte enthält.
+Dieses Album kann nicht wiedergegeben werden, da es anstößige Inhalte enthält.
+Dieses Musikvideo enthält anstößige Inhalte.
+Dieses Musikvideo kann nicht abgespielt werden, da es anstößige Inhalte enthält.
+Dieses Musikvideo kann nicht gekauft werden, da es anstößige Inhalte enthält.
+Dieses Objekt auch ausblenden
+Dieses Objekt enthält anstößige Inhalte.
+Dieses Objekt ist für die iCloud-Musikmediathek ungeeignet.
+Dieses Objekt ist nicht mehr über die Familienfreigabe verfügbar.
+Dieses Objekt kann nicht gekauft werden, da es anstößige Inhalte enthält.
+Dieses Objekt kann nicht wiedergegeben werden, da es anstößige Inhalte enthält.
+Dieses Objekt wird aus deinen iTunes-Käufen ausgeblendet.
+Dieses Objekt wird von all deinen angemeldeten Geräten gelöscht.
+Dieses Objekt wird von allen Geräten gelöscht, die deine iCloud-Mediathek verwenden.
+Dieses Objekt wird von deinem Computer gelöscht.
+Dieses Objekt wurde nicht zu deiner iCloud-Musikmediathek hinzugefügt, da ein Fehler aufgetreten ist.
+Dieses Video enthält anstößige Inhalte.
+Du kannst 1 Titel pro %S Stunden auf diesem Sender überspringen.
+Du kannst Objekte hierher bewegen.
+Du kannst auch wählen, eine kleinere 720p-Version dieses Films abzuspielen.
+Du kannst auch wählen, eine kleinere SD-Version dieses Films abzuspielen.
+Du kannst auch wählen, eine kleinere Version dieses Films abzuspielen.
+Du kannst dies jederzeit im Bereich „Store“ in den iTunes-Einstellungen ändern.
+Du kannst diese TV-Sendung %S Stunden lang anschauen.
+Du kannst diesen Film %S Stunden lang anschauen.
+Du kannst kein zusätzliches Cover zu einem Titel dieses Typs hinzufügen. Dieser Titel kann maximal %1$S enthalten.
+Du kannst keine CD auswerfen, solange Titel von dort in iTunes importiert werden.
+Du kannst weiterhin iTunes-Käufe und importierte Titel wiedergeben.
+Du musst bei Apple Music angemeldet sein, um Apple Music-Objekte abzuspielen.
+Du musst die Verbindung über FireWire herstellen, um den iPod „^FILENAME“ zu aktualisieren.
+Du musst mit dem Internet verbunden sein, um Apple Music-Objekte wiederzugeben.
+Eine der Dateien ist größer als eine leere CD. Du musst eine leere DVD einlegen.
+Einige Titel aus der Datei „%S“ konnten nicht importiert werden, da sie nicht gefunden wurden.
+Einige der Objekte in der iTunes-Mediathek wurden nicht auf das iPad „^0“ kopiert, da sie nicht gefunden wurden.
+Einige der Objekte in der iTunes-Mediathek wurden nicht auf das iPhone „^0“ kopiert, da sie nicht gefunden wurden.
+Einige der Objekte in der iTunes-Mediathek wurden nicht auf den iPod „^0“ kopiert, weil sie nicht gefunden wurden.
+Einstellungen aktualisieren
+Entspricht
+Entspricht folgenden Kriterien:
+Ereignisse der letzten 12 Monate
+Ereignisse der letzten 2 Monate
+Ereignisse der letzten 3 Monate
+Ereignisse der letzten 6 Monate
+Ereignisse des letzten Monats
+Erstelle eigene Sender, die auf all deinen Geräten automatisch mit neuen Folgen aktualisiert werden.
+Es besteht ein Problem mit dem Apple TV „%1$S“, das eine Aktualisierung oder Wiederherstellung notwendig macht.
+Es besteht ein Problem mit dem HomePod „%1$S“, das eine Aktualisierung oder Wiederherstellung notwendig macht.
+Es besteht ein Problem mit dem iPad „%1$S“, das eine Aktualisierung oder Wiederherstellung notwendig macht.
+Es besteht ein Problem mit dem iPhone „%1$S“, das eine Aktualisierung oder Wiederherstellung notwendig macht.
+Es besteht ein Problem mit dem iPod „%1$S“, das eine Aktualisierung oder Wiederherstellung notwendig macht.
+Es besteht ein Problem mit der Apple Watch „%1$S“, das eine Aktualisierung oder Wiederherstellung notwendig macht.
+Es gibt keine Podcasts, die derzeit in diesem Sender enthalten sind.
+Es werden gerade Objekte aus dem iTunes Store geladen. Möchtest du den Vorgang jetzt wirklich beenden?
+Es werden gerade Objekte aus dem iTunes Store und Podcasts geladen. Möchtest du den Vorgang jetzt wirklich beenden?
+Es werden gerade Objekte geladen. Möchtest du den Ladevorgang jetzt wirklich abbrechen und die Objekte entfernen?
+Es werden gerade Objekte geladen. Möchtest du den Vorgang jetzt wirklich beenden?
+Fehler beim letzten Aktualisieren:	^1
+Fehler beim letzten Laden:	^1
+Fehler beim letzten Wiederherstellen:	^1
+Folgen werden 24 Stunden nach ihrer Wiedergabe gelöscht.
+Füge vor dem Brennvorgang Objekte zu der Playlist hinzu. Markiere die Objekte, die du brennen möchtest.
+Für ^1 gibt es eine Aktualisierung. (^2 ^3)
+Für das iPad „%2$S“ ist eine neue iPad-Softwareversion (%1$S) verfügbar. Möchtest du dein iPad jetzt aktualisieren?
+Für den iPod „%2$S“ ist eine neue iPod-Softwareversion (%1$S) verfügbar. Möchtest du deinen iPod jetzt aktualisieren?
+Für die Wiedergabe musst du das Objekt erneut von den Familienkäufen laden oder im iTunes Store kaufen.
+Für die Wiedergabe musst du das Objekt im iTunes Store kaufen.
+Für die ausgewählten Objekte sind keine Informationen aus der Gracenote-Mediendatenbank vorhanden.
+Für manche der ausgewählten Objekte sind keine Informationen aus der Gracenote-Mediendatenbank vorhanden.
+Genius aktualisieren
+Geräte-Wiederherstellungssoftware für iTunes aktualisieren …
+Gib das Passwort für deinen Apple Account ein, um deine Passworteinstellungen zu aktualisieren.
+Gib die E‑Mail-Adresse oder Telefonnummer und das Passwort für deinen Apple Account ein, um dieses Objekt zu kaufen.
+Gib die E‑Mail-Adresse oder Telefonnummer und das Passwort für deinen Apple Account ein, um gekaufte Objekte zu laden.
+Hier gibt es schon ein Objekt mit dem Namen „%1$S“. Möchtest du es durch das Objekt ersetzen, das du gerade bewegst?
+Hinzufügen des Objekts zur Playlist widerrufen
+Hinzufügen des Objekts zur Playlist wiederholen
+Hinzufügen von %S Objekten zur Playlist widerrufen
+Hinzufügen von %S Objekten zur Playlist wiederholen
+HomePod aktualisieren …
+HomePod mit IPSW aktualisieren …
+HomePod-Firmware aktualisieren …
+HomePod-Software aktualisieren …
+Höchster Wertung
+Im Bereich für Coverbild
+Im iTunes Store anmelden, um Objekte zu laden.
+In dieser Playlist existieren keine Objekte zum Brennen.
+Information zu mehreren Objekten
+Intelligente Playlist aktualisieren
+Keine Objekte
+Keine letzten Sucheinträge für „%S“ gefunden.
+Keine letzten Sucheinträge.
+Kopieren der Objekte vorbereiten
+Laden und aktualisieren
+Leihobjekt
+Leihobjekte
+Leihobjekte suchen
+Letzte Aktualisierung: %1$S, %2$S
+Letzte Aktualisierung: n.v.
+Liedtext für „%S“ aktualisieren
+Live
+Liveübertragung
+Läuft in ^1 Tagen ab
+Löschen der Objekte vorbereiten …
+Löschen des Objekts widerrufen
+Löschen des Objekts wiederholen
+Löschen und aktualisieren
+Löschen von %S Objekten widerrufen
+Löschen von %S Objekten wiederholen
+Markieren des Objekts widerrufen
+Markieren des Objekts wiederholen
+Markieren von %S Objekten widerrufen
+Markieren von %S Objekten wiederholen
+Maximal
+Maximale Lautstärke begrenzen
+Meine Wertung
+Meistgespielt - sehr oft
+Meistgespielt - weniger oft
+Melde dich bei Apple Music an, um Objekte zur Warteschlange hinzuzufügen.
+Mindestens ein Titel auf diesem Album enthält anstößige Inhalte.
+Mindestens ein Titel in dieser Playlist enthält anstößige Inhalte.
+Mindestens eins der Objekte in dieser Playlist darf auf diesem Rechner nicht verwendet werden.
+Mindestens eins der Objekte kann nicht mehr geladen werden.
+Minuten
+Mit „Zufällige Genius-Wiedergabe“ werden sofort Titel gespielt, die gut zusammenpassen.
+Möchtest du Informationen aus der Gracenote-Mediendatenbank für mehrere Objekte wirklich abfragen?
+Möchtest du das Leihobjekt „%1$S“ wirklich vom iPad „%2$S“ löschen?
+Möchtest du das Leihobjekt „%1$S“ wirklich vom iPhone „%2$S“ löschen?
+Möchtest du das Leihobjekt „%1$S“ wirklich vom iPod „%2$S“ löschen?
+Möchtest du das Objekt „%S“ wiedergeben?
+Möchtest du das ausgewählte Objekt (geladen im iTunes Store) wirklich von deinem iPad entfernen?
+Möchtest du das ausgewählte Objekt (geladen im iTunes Store) wirklich von deinem iPhone entfernen?
+Möchtest du das ausgewählte Objekt (geladen im iTunes Store) wirklich von deinem iPod entfernen?
+Möchtest du das ausgewählte Objekt in den Papierkorb bewegen oder im Ordner „iTunes Media“ behalten?
+Möchtest du das ausgewählte Objekt löschen oder im Ordner „iTunes Media“ behalten?
+Möchtest du das ausgewählte Objekt wirklich aus deiner iTunes-Mediathek löschen?
+Möchtest du das ausgewählte Objekt wirklich aus der Liste entfernen?
+Möchtest du das ausgewählte Objekt wirklich von deinem iPad entfernen?
+Möchtest du das ausgewählte Objekt wirklich von deinem iPhone entfernen?
+Möchtest du das ausgewählte Objekt wirklich von deinem iPod entfernen?
+Möchtest du deine letzten Sucheinträge wirklich entfernen?
+Möchtest du die Aktualisierung stattdessen mit einer älteren Version vornehmen (Version %1$S)?
+Möchtest du die Anzahl der Wiedergaben für das Objekt „%1$S“ wirklich zurücksetzen?
+Möchtest du die Anzahl der Wiedergaben für die gewählten Objekte wirklich zurücksetzen?
+Möchtest du die Anzahl für „Wiedergaben“ und „Übersprungen“ für das Objekt „%1$S“ wirklich zurücksetzen?
+Möchtest du die Anzahl für „Wiedergaben“ und „Übersprungen“ für die gewählten Objekte wirklich zurücksetzen?
+Möchtest du die Anzahl für „Übersprungen“ für das Objekt „%1$S“ wirklich zurücksetzen?
+Möchtest du die Anzahl für „Übersprungen“ für die gewählten Objekte wirklich zurücksetzen?
+Möchtest du die Einstellungen für das iPad „%1$S“ vor dem Aktualisieren der Software sichern?
+Möchtest du die Kopien der ausgewählten Objekte wirklich löschen?
+Möchtest du die Originalkopie dieses Objekts behalten?
+Möchtest du die Originalkopien dieser Objekte behalten?
+Möchtest du die ausgewählten Leihobjekte wirklich vom iPad „%1$S“ löschen?
+Möchtest du die ausgewählten Leihobjekte wirklich vom iPhone „%1$S“ löschen?
+Möchtest du die ausgewählten Leihobjekte wirklich vom iPod „%1$S“ löschen?
+Möchtest du die ausgewählten Objekte (einschließlich der im iTunes Store geladenen) wirklich von deinem iPad entfernen?
+Möchtest du die ausgewählten Objekte (einschließlich der im iTunes Store geladenen) wirklich von deinem iPod entfernen?
+Möchtest du die ausgewählten Objekte in den Papierkorb bewegen oder im Ordner „iTunes Media“ behalten?
+Möchtest du die ausgewählten Objekte löschen oder im Ordner „iTunes Media“ behalten?
+Möchtest du die ausgewählten Objekte wirklich aus deiner iTunes-Mediathek löschen?
+Möchtest du die ausgewählten Objekte wirklich von deinem iPad entfernen?
+Möchtest du die ausgewählten Objekte wirklich von deinem iPhone entfernen?
+Möchtest du die ausgewählten Objekte wirklich von deinem iPod entfernen?
+Möchtest du diese Kopie des ausgewählten Objekts wirklich löschen?
+Möchtest du diese Objekte wirklich aus deiner Mediathek löschen oder die Downloads von diesem Computer entfernen?
+Möchtest du diese Objekte wirklich aus deiner iCloud-Musikmediathek löschen?
+Möchtest du diese Objekte wirklich ausblenden?
+Möchtest du diese Objekte wirklich löschen?
+Möchtest du dieses Objekt wirklich aus deiner Mediathek löschen oder den Download von diesem Computer entfernen?
+Möchtest du dieses Objekt wirklich aus deiner iCloud-Musikmediathek löschen?
+Möchtest du dieses Objekt wirklich ausblenden?
+Möchtest du dieses Objekt wirklich löschen?
+Möchtest du wirklich Informationen für mehrere Objekte bearbeiten?
+Möchtest du wirklich Informationen für mehrere Objekte ändern?
+Möchtest du wirklich das Cover für mehrere Objekte ändern?
+Möchtest du wirklich die ausgewählten Objekte aus der Liste entfernen?
+Nach 15 Minuten erforderlich
+Nicht modifizierbare Objekte können nicht geändert werden. Möchtest du das übrige %S Objekt ändern?
+Nicht modifizierbare Objekte können nicht geändert werden. Möchtest du die übrigen %S Objekte ändern?
+Niedrigster Wertung
+Noch %S Minuten
+Noch %S Stunden
+Nur Fotos synchronisieren der letzten
+Nur ge&ladene Objekte
+Nur iPod-Geräte mit Windows-Formatierung können aktualisiert werden.
+Nur markierte Objekte einbeziehen
+Nächste Aktualisierung: %1$S, %2$S
+Nächstes Objekt###}
+Objekt
+Objekt ausblenden
+Objekt entfernen
+Objekt im &iTunes Store anzeigen
+Objekt importieren
+Objekt in Apple &Music anzeigen
+Objekt ist ausgeblendet
+Objekt konnte nicht zu %2$S hinzugefügt werden
+Objekt konnte nicht zur Mediathek hinzugefügt werden
+Objekt löschen
+Objekt teilen
+Objekt zu %2$S hinzufügen
+Objekt zur Mediathek hingefügt
+Objekt zur Mediathek hinzufügen
+Objekt&informationen
+Objekte
+Objekte ausblenden
+Objekte außerhalb meiner Mediathek
+Objekte bearbeiten
+Objekte entfernen
+Objekte importieren
+Objekte löschen
+Objekte werden gelöscht …
+Objekte wiedergeben
+Objekte zu %2$S hinzugefügt
+Objekte ändern
+Objekttabelle
+Ohne Wertung
+Playlist aus %1$S Objekten konnte nicht in der Mediathek erstellt werden
+Playlist mit %1$S Objekten in der Mediathek erstellen
+Playlist mit %1$S Objekten in der Mediathek erstellt
+Podcast aktualisieren
+Podcast-Folgen werden aktualisiert …
+Podcasts aktualisieren
+Projekte der letzten 12 Monate
+Projekte der letzten 2 Monate
+Projekte der letzten 3 Monate
+Projekte der letzten 6 Monate
+Projekte des letzten Monats
+Schließe diesen iPod touch mit einem USB-Kabel an, um die Software zu aktualisieren bzw. zurückzusetzen.
+Schließe dieses iPad mit einem USB-Kabel an, um die Software zu aktualisieren bzw. zurückzusetzen.
+Schließe dieses iPhone mit einem USB-Kabel an, um die Software zu aktualisieren bzw. zurückzusetzen.
+Schnellsuche für Objekte, Künstler und Musikalben
+Sie werden nach 24 Stunden gelöscht.
+Soll die geladene Folge von „%1$S“ gesichert werden, die nicht aus den letzten 2 Wochen ist?
+Soll die geladene Folge von „%1$S“ gesichert werden, die nicht aus der letzten Woche ist?
+Soll die geladene Folge von „%1$S“ gesichert werden, die nicht vom letzten Monat ist?
+Soll die geladene Folge von „%1$S“ gesichert werden, die nicht vom letzten Tag ist?
+Sollen die %1$S geladenen Folgen gespeichert werden, die nicht aus dem letzten Monat sind?
+Sollen die %1$S geladenen Folgen gespeichert werden, die nicht aus den letzten 2 Wochen sind?
+Sollen die %1$S geladenen Folgen gespeichert werden, die nicht aus der letzten Woche sind?
+Sollen die %1$S geladenen Folgen gespeichert werden, die nicht vom letzten Tag sind?
+Sollen die %1$S geladenen Folgen von „%2$S“ gesichert werden, die nicht aus den letzten 2 Wochen sind?
+Sollen die %1$S geladenen Folgen von „%2$S“ gesichert werden, die nicht aus der letzten Woche sind?
+Sollen die %1$S geladenen Folgen von „%2$S“ gesichert werden, die nicht vom letzten Monat sind?
+Sollen die %1$S geladenen Folgen von „%2$S“ gesichert werden, die nicht vom letzten Tag sind?
+Spitznamen dürfen nur Buchstaben, Zahlen und Unterstriche enthalten und dürfen nicht länger als 32 Zeichen sein.
+Stunden
+Tags aktualisieren …
+Um Objekte auf dein iPad zu kopieren, müssen diese zunächst aus deiner iCloud-Musikmediathek geladen werden.
+Um Objekte auf dein iPhone zu kopieren, müssen diese zunächst aus deiner iCloud-Musikmediathek geladen werden.
+Um Objekte auf deinen iPod zu kopieren, müssen diese zunächst aus deiner iCloud-Musikmediathek geladen werden.
+Um Objekte auf diesen Computer zu laden, müssen diese zunächst auf dein iPad kopiert werden.
+Um Objekte auf diesen Computer zu laden, müssen diese zunächst auf dein iPhone kopiert werden.
+Um Objekte auf diesen Computer zu laden, müssen diese zunächst auf deinen iPod kopiert werden.
+Um auf diese Seite zuzugreifen, musst du dich am Bereich „%1$S“ auf %2$S anmelden.
+Um das Objekt „%1$S“ auf diesen iPod zu kopieren, musst du den iPod mit der iTunes-Mediathek verbinden.
+Um das Objekt „%1$S“ auf dieses iPad zu kopieren, musst du das iPad mit der iTunes-Mediathek verbinden.
+Um das Objekt „%1$S“ auf dieses iPhone zu kopieren, musst du das iPhone mit der iTunes-Mediathek verbinden.
+Um dein Apple TV auf tvOS %1$S zu aktualisieren, musst du die %2$S-App installieren.
+Um dein Apple TV auf tvOS %1$S zu aktualisieren, musst du die neueste Version von iTunes installieren.
+Um dein Apple TV auf tvOS %1$S zu aktualisieren, musst du iTunes %2$S installieren.
+Um dein iPad auf iPadOS %1$S zu aktualisieren, musst du die %2$S-App installieren.
+Um dein iPad auf iPadOS %1$S zu aktualisieren, musst du die neueste Version von iTunes installieren.
+Um dein iPad auf iPadOS %1$S zu aktualisieren, musst du iTunes %2$S installieren.
+Um dein iPhone auf iOS %1$S zu aktualisieren, musst du die %2$S-App installieren.
+Um dein iPhone auf iOS %1$S zu aktualisieren, musst du die neueste Version von iTunes installieren.
+Um dein iPhone auf iOS %1$S zu aktualisieren, musst du iTunes %2$S installieren.
+Um deine Apple Watch auf watchOS %1$S zu aktualisieren, musst du die %2$S-App installieren.
+Um deine Apple Watch auf watchOS %1$S zu aktualisieren, musst du die neueste Version von iTunes installieren.
+Um deine Apple Watch auf watchOS %1$S zu aktualisieren, musst du iTunes %2$S installieren.
+Um deinen HomePod auf die HomePod-Software %1$S zu aktualisieren, musst du die %2$S-App installieren.
+Um deinen HomePod auf die HomePod-Software %1$S zu aktualisieren, musst du die neueste Version von iTunes installieren.
+Um deinen HomePod auf die HomePod-Software %1$S zu aktualisieren, musst du iTunes %2$S installieren.
+Um deinen iPod auf iOS %1$S zu aktualisieren, musst du die %2$S-App installieren.
+Um deinen iPod auf iOS %1$S zu aktualisieren, musst du die neueste Version von iTunes installieren.
+Um deinen iPod auf iOS %1$S zu aktualisieren, musst du iTunes %2$S installieren.
+Um die Aktualisierung deiner Apple Watch über Apple zu verifizieren, musst du dich am %1$S Proxy-Server %2$S anmelden.
+Um die Aktualisierung deines Apple TV über Apple zu verifizieren, musst du dich am %1$S Proxy-Server %2$S anmelden.
+Um die Aktualisierung deines HomePod über Apple zu verifizieren, musst du dich am %1$S Proxy-Server %2$S anmelden.
+Um die Aktualisierung deines iPad über Apple zu verifizieren, musst du dich am %1$S Proxy-Server %2$S anmelden.
+Um die Aktualisierung deines iPhone über Apple zu verifizieren, musst du dich am %1$S Proxy-Server %2$S anmelden.
+Um die Aktualisierung deines iPod über Apple zu verifizieren, musst du dich am %1$S Proxy-Server %2$S anmelden.
+Um die ausgewählten Objekte auf diesen iPod zu kopieren, musst du den iPod mit der iTunes-Mediathek verbinden.
+Um die ausgewählten Objekte auf dieses iPad zu kopieren, musst du das iPad mit der iTunes-Mediathek verbinden.
+Um die ausgewählten Objekte auf dieses iPhone zu kopieren, musst du das iPhone mit der iTunes-Mediathek verbinden.
+Um dieses Objekt kaufen zu können, musst du Musik mit anstößigen Inhalten erlauben.
+Um dieses Objekt kaufen zu können, musst du in den Einschränkungen Musik mit anstößigen Inhalten erlauben.
+Um dieses Objekt wiedergeben zu können, musst du Musik mit anstößigen Inhalten erlauben.
+Um dieses Objekt wiedergeben zu können, musst du in den Einschränkungen Musik mit anstößigen Inhalten erlauben.
+Um eine Liste der Objekte anzuzeigen, die nicht kopiert werden konnten, klicke unten auf das Dreieck.
+Um eine Liste der entfernten Objekte anzuzeigen, klicke unten auf das Dreieck.
+UpdatingPodcasts werden aktualisiert …
+Ver&größern
+Ver&kleinern
+Vollständiger dynamischer Bereich
+Vorheriges Objekt###{
+Vorschläge aktualisieren
+Warten, bis die Objekte kopiert sind
+Warten, bis die Synchronisierung beginnt
+Wenn dein Apple TV nicht aktualisiert werden kann, musst du es auf die Werkseinstellungen zurücksetzen.
+Wenn dein HomePod nicht aktualisiert werden kann, musst du ihn auf die Werkseinstellungen zurücksetzen.
+Wenn dein iPad nicht aktualisiert werden kann, musst du es auf die Werkseinstellungen zurücksetzen.
+Wenn dein iPhone nicht aktualisiert werden kann, musst du es auf die Werkseinstellungen zurücksetzen.
+Wenn dein iPod nicht aktualisiert werden kann, musst du ihn auf die Werkseinstellungen zurücksetzen.
+Wenn deine Apple Watch nicht aktualisiert werden kann, musst du sie auf die Werkseinstellungen zurücksetzen.
+Wenn du diese Leihobjekte vom iPad löscht, musst du sie erneut ausleihen.
+Wenn du diese Leihobjekte vom iPhone löscht, musst du sie erneut ausleihen.
+Wenn du diese Leihobjekte vom iPod löscht, musst du sie erneut ausleihen.
+Wenn du diese TV-Sendung jetzt anzeigst, beginnt die %1$S Leihdauer.
+Wenn du diesen Computer nicht autorisierst, werden %2$S Objekte, einschließlich „%1$S“, vom iPad entfernt.
+Wenn du diesen Computer nicht autorisierst, werden %2$S Objekte, einschließlich „%1$S“, vom iPhone entfernt.
+Wenn du diesen Computer nicht autorisierst, werden %2$S Objekte, einschließlich „%1$S“, vom iPod entfernt.
+Wenn du diesen Computer nicht autorisierst, wird das Objekt „%1$S“ vom iPad entfernt.
+Wenn du diesen Computer nicht autorisierst, wird das Objekt „%1$S“ vom iPhone entfernt.
+Wenn du diesen Computer nicht autorisierst, wird das Objekt „%1$S“ vom iPod entfernt.
+Wenn du diesen Film jetzt anzeigst, beginnt die %1$S Leihdauer.
+Wenn du dieses Leihobjekt vom iPhone löscht, musst du es erneut ausleihen.
+Wenn du dieses Leihobjekt vom iPod löscht, musst du es erneut ausleihen.
+Wertung
+Wertung für Inhalt
+Wochen
+Wähle „Datei“ > „Mediathek“ > „Genius aktualisieren“, um es erneut zu versuchen.
+Zufallsmodus Titel
+Zufällig
+Zufällig: Alle
+Zufällige Ge&nius-Playlist####control
+Zufällige Genius-Wiedergabe
+Zufällige Genius-Wiedergabe kann nicht gestartet werden.
+Zufällige Genius-Wiedergabe starten
+Zufällige Wiedergabe
+Zufällige Wiedergabe aller Titel
+Zuletzt Gespieltes
+Zuletzt Gespieltes einblenden
+Zuletzt Hinzugefügte ausblenden###
+Zuletzt angeschlossen am:	^1
+Zuletzt angeschlossene, jetzt nicht verbundene Geräte:
+Zuletzt gespielt
+Zuletzt gespielt - aktuell
+Zuletzt gespielt - älter
+Zuletzt gespielt: 
+Zuletzt hinzugefügt
+Zuletzt hinzugefügt - aktuell
+Zuletzt hinzugefügt - älter
+Zuletzt hinzugefügt###
+Zuletzt hinzugefügte anzeigen###
+Zuletzt übersprungen
+Zum Anzeigen musst du das Objekt im iTunes Store kaufen.
+Zum aktuellen Objekt
+Zur &letzten Playlist hinzufügen, %S
+aktualisieren
+beginnt mit
+der folgenden Kriterien:
+dies kann ein bis zwei Minuten dauern
+endet mit
+enthaltene Podcasts
+enthält
+enthält nicht
+für die folgenden Kriterien:
+höchster Wertung
+iCloud-Musikmediathek-Playlists können nur Titel aus deiner iCloud-Musikmediathek enthalten.
+iPad aktualisieren …
+iPad mit IPSW aktualisieren …
+iPad-Firmware aktualisieren …
+iPad-Netzbetreiber-Einstellungen aktualisieren …
+iPad-Software aktualisieren …
+iPhone aktualisieren …
+iPhone mit IPSW aktualisieren …
+iPhone-Firmware aktualisieren …
+iPhone-Netzbetreiber-Einstellungen aktualisieren …
+iPhone-Software aktualisieren …
+iPod aktualisieren …
+iPod mit IPSW aktualisieren …
+iPod-Firmware aktualisieren …
+iPod-Software aktualisieren …
+iTunes aktualisiert dein Apple TV auf Version %1$S und überprüft die Aktualisierung mit Apple.
+iTunes aktualisiert dein iPad auf iPadOS %1$S und überprüft die Aktualisierung mit Apple.
+iTunes aktualisiert dein iPhone auf iOS %1$S und überprüft die Aktualisierung mit Apple.
+iTunes aktualisiert deine Apple Watch auf Version %1$S und überprüft die Aktualisierung mit Apple.
+iTunes aktualisiert deinen HomePod auf Version %1$S und überprüft die Aktualisierung mit Apple.
+iTunes aktualisiert deinen iPod auf iOS %1$S und überprüft die Aktualisierung mit Apple.
+iTunes aktualisiert die Software auf diesem HomePod.
+iTunes aktualisiert gerade die Software auf dem Apple TV „%1$S“.
+iTunes aktualisiert gerade die Software auf dem HomePod „%1$S“.
+iTunes aktualisiert gerade die Software auf dem iPad „%1$S“.
+iTunes aktualisiert gerade die Software auf dem iPhone „%1$S“.
+iTunes aktualisiert gerade die Software auf dem iPod „%1$S“.
+iTunes aktualisiert gerade die Software auf der Apple Watch „%1$S“.
+iTunes aktualisiert gerade die Software auf diesem Apple TV.
+iTunes aktualisiert gerade die Software auf diesem iPad.
+iTunes aktualisiert gerade die Software auf diesem iPhone.
+iTunes aktualisiert gerade die Software auf diesem iPod.
+iTunes aktualisiert gerade die Software auf dieser Apple Watch.
+iTunes bereitet gerade die Aktualisierung der Software auf diesem Apple TV vor.
+iTunes bereitet gerade die Aktualisierung der Software auf diesem HomePod vor.
+iTunes bereitet gerade die Aktualisierung der Software auf diesem iPad vor.
+iTunes bereitet gerade die Aktualisierung der Software auf diesem iPhone vor.
+iTunes bereitet gerade die Aktualisierung der Software auf diesem iPod vor.
+iTunes bereitet gerade die Aktualisierung der Software auf dieser Apple Watch vor.
+iTunes bereitet gerade die Aktualisierung oder Wiederherstellung der Software auf einem anderen Gerät vor.
+iTunes kann keine Titel zum iPad „%1$S“ hinzufügen, da deine iTunes-Mediathek keine Titel enthält.
+iTunes kann keine Titel zum iPad „%1$S“ hinzufügen, da die Playlist „%2$S“ keine Titel enthält.
+iTunes kann keine Titel zum iPad „%1$S“ hinzufügen, da es bereits alle Titel in der Playlist „%2$S“ enthält.
+iTunes kann keine Titel zum iPhone „%1$S“ hinzufügen, da deine iTunes-Mediathek keine Titel enthält.
+iTunes kann keine Titel zum iPhone „%1$S“ hinzufügen, da die Playlist „%2$S“ keine Titel enthält.
+iTunes kann keine Titel zum iPhone „%1$S“ hinzufügen, da es bereits alle Titel in deiner iTunes-Mediathek enthält.
+iTunes kann keine Titel zum iPod „%1$S“ hinzufügen, da deine iTunes-Mediathek keine Titel enthält.
+iTunes kann keine Titel zum iPod „%1$S“ hinzufügen, da die Playlist „%2$S“ keine Titel enthält.
+iTunes kann nicht beendet werden, da gerade die Software auf dem Apple TV „%S“ aktualisiert wird.
+iTunes kann nicht beendet werden, da gerade die Software auf dem HomePod „%S“ aktualisiert wird.
+iTunes kann nicht beendet werden, da gerade die Software auf dem iPad „%S“ aktualisiert wird.
+iTunes kann nicht beendet werden, da gerade die Software auf dem iPhone „%S“ aktualisiert wird.
+iTunes kann nicht beendet werden, da gerade die Software auf dem iPod „%S“ aktualisiert wird.
+iTunes kann nicht beendet werden, da gerade die Software auf der Apple Watch „%S“ aktualisiert wird.
+iTunes konnte die Einstellungen des Netzbetreibers auf deinem iPad nicht aktualisieren.
+iTunes konnte die Einstellungen des Netzbetreibers auf deinem iPhone nicht aktualisieren.
+iTunes-Käufe, die nicht geladen wurden, können nicht bearbeitet werden. Möchtest du das übrige %S Objekt ändern?
+iTunes-Käufe, die nicht geladen wurden, können nicht bearbeitet werden. Möchtest du die übrigen %S Objekte ändern?
+innerhalb der letzten
+ist größer als
+ist im Bereich von
+ist kleiner als
+nicht innerhalb der letzten
+niedrigster Wertung
+sortiert nach
+ungefähr %S Minuten
+ungefähr %S Stunden
+„%1$S“ aktualisieren …
+„%1$S“ wurde nicht auf das iPad „%2$S“ kopiert, da das Objekt nicht auf diesem iPad wiedergegeben werden kann.
+„%1$S“ wurde nicht auf das iPhone „%2$S“ kopiert, da das Objekt nicht auf diesem iPhone wiedergegeben werden kann.
+„%1$S“ wurde nicht auf den iPod „%2$S“ kopiert, da das Objekt nicht auf diesem iPod wiedergegeben werden kann.
+„%S“ aktualisieren …
+„%S“ enthält keine Filme.
+„%S“ enthält keine Hörbücher.
+„%S“ enthält keine Musik.
+„%S“ enthält keine Podcasts.
+„%S“ enthält keine TV-Sendungen.
+„%S“ enthält keine nicht angesehenen Filme.
+„%S“ enthält keine nicht angesehenen Folgen von TV-Sendungen
+„%S“ enthält keine ungespielten Podcast-Folgen.
+„%S” enthält keine ungespielten Podcast-Folgen.
+„Als Nächstes“ aktualisieren
+„^0“ konnte nicht vom iPad „^1“ übertragen werden, da du auf diesem Computer nicht für das Objekt autorisiert bist.
+„^0“ konnte nicht vom iPhone „^1“ übertragen werden, da du auf diesem Computer nicht für das Objekt autorisiert bist.
+„^0“ konnte nicht vom iPod „^1“ übertragen werden, da du auf diesem Computer nicht für das Objekt autorisiert bist.
+„^0“ wurde nicht auf das iPad „^1“ kopiert, da das Objekt auf diesem iPad nicht wiedergegeben werden kann.
+„^0“ wurde nicht auf das iPad „^1“ kopiert, da das Objekt nicht gefunden wurde.
+„^0“ wurde nicht auf das iPad „^1“ kopiert, da du auf diesem Computer nicht für das Objekt autorisiert bist.
+„^0“ wurde nicht auf das iPhone „^1“ kopiert, da das Objekt auf diesem iPhone nicht wiedergegeben werden kann.
+„^0“ wurde nicht auf das iPhone „^1“ kopiert, da das Objekt nicht gefunden wurde.
+„^0“ wurde nicht auf das iPhone „^1“ kopiert, da du auf diesem Computer nicht für das Objekt autorisiert bist.
+„^0“ wurde nicht auf dem iPad „^1“ installiert, da du auf diesem Computer nicht für das Objekt autorisiert bist.
+„^0“ wurde nicht auf den iPod „^1“ kopiert, da du auf diesem Computer nicht für das Objekt autorisiert bist.
+„^0“ wurde nicht auf den iPod „^1“ kopiert, weil das Objekt auf diesem iPod nicht wiedergegeben werden kann.
+„^0“ wurde nicht auf den iPod „^1“ kopiert, weil das Objekt nicht gefunden wurde.
+„^0“ wurde nicht vom iPad „^1“ übertragen, da das Objekt für das Festplattenformat dieses Computers zu groß ist.
+„^0“ wurde nicht vom iPad „^1“ übertragen, da das Objekt nicht gefunden wurde.
+„^0“ wurde nicht vom iPhone „^1“ übertragen, da das Objekt für das Festplattenformat dieses Computers zu groß ist.
+„^0“ wurde nicht vom iPhone „^1“ übertragen, da das Objekt nicht gefunden wurde.
+„^0“ wurde nicht vom iPod „^1“ übertragen, da das Objekt für das Festplattenformat dieses Computers zu groß ist.
+„^0“ wurde nicht vom iPod „^1“ übertragen, da das Objekt nicht gefunden wurde.
+„^FILENAME“ konnte nicht aktualisiert oder geladen werden. Einschränkungen verhindern den Download dieser Inhalte.
+„^FILENAME“ konnte nicht konvertiert werden, da keine Audiotitel enthalten sind.
+„^FILENAME“ konnte nicht kopiert werden, da das Objekt gerade verwendet wird.
+„^FILENAME“ konnte nicht kopiert werden, da das Objekt geschützt ist.

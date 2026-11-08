@@ -373,15 +373,19 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
 
-    // The conjunction box always exists; the dialog moves the root one into its
-    // "Einschränkung … für die folgenden Kriterien:" line (the examples show
-    // exactly that arrangement), so the root group needs no header of its own.
-    conjunction_ = new QComboBox(this);
-    conjunction_->setObjectName(QStringLiteral("smartRuleGroupConjunction"));
-    conjunction_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    conjunction_->addItem(text_("Alle", "All"), QStringLiteral("AND"));
-    conjunction_->addItem(text_("Beliebige", "Any"), QStringLiteral("OR"));
-    connect(conjunction_, &QComboBox::currentIndexChanged, this, [this] { notify(); });
+    // The conjunction box lives in the group's own layout only for nested
+    // groups. The root group must not create one at all: the dialog owns the
+    // "Entspricht [Alle|Beliebige] ..." box in its head line and pushes it into
+    // the group through set_conjunction()/conjunction().
+    conjunction_ = nullptr;
+    if (!root_) {
+        conjunction_ = new QComboBox(this);
+        conjunction_->setObjectName(QStringLiteral("smartRuleGroupConjunction"));
+        conjunction_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        conjunction_->addItem(text_("Alle", "All"), QStringLiteral("AND"));
+        conjunction_->addItem(text_("Beliebige", "Any"), QStringLiteral("OR"));
+        connect(conjunction_, &QComboBox::currentIndexChanged, this, [this] { notify(); });
+    }
 
     if (!root_) {
         // iTunes nested group: "Entspricht [allen/einer] der folgenden Regeln:"
@@ -431,8 +435,6 @@ SmartRuleGroupWidget::SmartRuleGroupWidget(const std::vector<PlaylistOption>& pl
     // Keep the entries at the top: without the stretch a QBoxLayout spreads its
     // surplus height over the gaps and the first rule starts halfway down.
     layout->addStretch(1);
-
-    connect(conjunction_, &QComboBox::currentIndexChanged, this, [this] { notify(); });
 }
 
 void SmartRuleGroupWidget::notify() {
@@ -532,7 +534,9 @@ void SmartRuleGroupWidget::set_group(const SmartRuleGroup& group) {
         widget->deleteLater();
     }
     children_.clear();
-    {
+    // The root group has no box of its own; the dialog pushes its head-line
+    // box in through set_conjunction()/conjunction(). Nested groups own one.
+    if (conjunction_ != nullptr) {
         const QSignalBlocker block(conjunction_);
         conjunction_->setCurrentIndex(conjunction_->findText(
             group.conjunction == QLatin1String("OR") ? text_("Beliebige", "Any")
@@ -566,7 +570,10 @@ void SmartRuleGroupWidget::set_group(const SmartRuleGroup& group) {
 
 SmartRuleGroup SmartRuleGroupWidget::group() const {
     SmartRuleGroup group;
-    group.conjunction = conjunction_->currentData().toString();
+    // Root without a box behaves as AND unless the dialog pushed one in;
+    // a nested group always owns its box.
+    group.conjunction = conjunction_ != nullptr ? conjunction_->currentData().toString()
+                                               : QStringLiteral("AND");
     if (group.conjunction.isEmpty()) group.conjunction = QStringLiteral("AND");
     for (const auto& child : children_) {
         SmartRuleEntry entry;
@@ -603,8 +610,10 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     name_row->addWidget(title_, 1);
     layout->addLayout(name_row);
 
-    // iTunes match sentence: "Entspricht [Alle|Beliebige] der folgenden Regeln:"
+    // iTunes match sentence: "Entspricht [Alle|Beliebige] der folgenden Kriterien:"
     // directly above the criteria list, with add buttons at its right edge.
+    // The combo IS the root group's conjunction: it writes group().conjunction
+    // through SmartRuleGroupWidget, like the nested group header does.
     auto* rules_header = new QHBoxLayout();
     auto* match_lead = new QLabel(text_("Entspricht", "Match"), this);
     match_lead->setObjectName(QStringLiteral("smartRulesMatchLabel"));
@@ -612,17 +621,17 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     rules_ = new SmartRuleGroupWidget(playlists, text, true, this);
     rules_->changed = [this] { update_ok(); };
     connect(title_, &QLineEdit::textChanged, this, [this] { update_ok(); });
-    // "Entspricht [Musik|Podcast|…]": iTunes' Medienart list (de.lproj), taken from
-    // the smart-playlist choices of the device format. "Alle" writes no rule.
-    media_kind_ = new QComboBox(this);
-    media_kind_->setObjectName(QStringLiteral("smartMediaKind"));
-    media_kind_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    media_kind_->addItem(text_("Alle", "All"), static_cast<qulonglong>(0));
-    for (const auto& choice : smart_field_choices(0x3Cu))
-        media_kind_->addItem(choice.label, static_cast<qulonglong>(choice.value));
-    connect(media_kind_, &QComboBox::currentIndexChanged, this,
-            [this](int) { apply_media_kind(); });
-    rules_header->addWidget(media_kind_);
+    // The head line owns the root "Alle/Beliebige" box (object name stays
+    // smartRuleGroupConjunction, like the nested group header and the dump).
+    auto* match_kind = new QComboBox(this);
+    match_kind->setObjectName(QStringLiteral("smartRuleGroupConjunction"));
+    match_kind->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    match_kind->addItem(text_("Alle", "All"), QStringLiteral("AND"));
+    match_kind->addItem(text_("Beliebige", "Any"), QStringLiteral("OR"));
+    rules_->set_conjunction(match_kind);
+    connect(match_kind, &QComboBox::currentIndexChanged, this,
+            [this] { update_ok(); });
+    rules_header->addWidget(match_kind);
     auto* match_tail =
         new QLabel(text_("der folgenden Kriterien:", "of the following criteria:"), this);
     match_tail->setObjectName(QStringLiteral("smartRulesMatchTail"));
@@ -661,6 +670,8 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     // reference's "Regeln anwenden" is the live-update switch below.
 
     layout->addWidget(scroll, 1);
+    // Like the screenshot: one row "Objekte begrenzen: [25] [Objekte]",
+    // below it "ausgewählt nach [Meistgespielt]", then Live + checked-only.
     auto* rail_layout = new QVBoxLayout();
 
 
@@ -674,11 +685,8 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     limit_type_->setObjectName(QStringLiteral("smartLimitType"));
     for (const auto& kind : smart_limit_types())
         limit_type_->addItem(kind.label_de, kind.id);
-    // The limit line wraps: the check box owns its row, value and unit sit
-    // below it. A 352 px rail cannot hold "Begrenzen auf:" (192 px hint)
-    // plus the spin box plus the unit combo in one line (CUT-HORIZONTAL).
-    rail_layout->addWidget(limit_check_);
     auto* limit_row = new QHBoxLayout();
+    limit_row->addWidget(limit_check_);
     limit_value_->setFixedWidth(72);
     limit_row->addWidget(limit_value_);
     limit_row->addWidget(limit_type_, 1);
@@ -737,33 +745,6 @@ void SmartPlaylistDialog::sync_limit_state() {
     checked_only_->setEnabled(limited || checked_only_->isChecked());
 }
 
-void SmartPlaylistDialog::apply_media_kind() {
-    // The head line's Medienart choice becomes a real rule at the top of the list
-    // (field 0x3C, action "ist"); "Alle" removes it again. Everything else stays.
-    if (rules_ == nullptr || media_kind_ == nullptr) return;
-    const auto kind = media_kind_->currentData().toULongLong();
-    auto group = rules_->group();
-    std::vector<SmartRuleEntry> kept;
-    kept.reserve(group.entries.size());
-    for (auto& entry : group.entries) {
-        if (!entry.is_group && entry.rule.field_id == 0x3Cu) continue;
-        kept.push_back(std::move(entry));
-    }
-    group.entries = std::move(kept);
-    if (kind != 0) {
-        SmartRuleEntry entry;
-        entry.rule.field_id = 0x3Cu;
-        entry.rule.action_id = 0x01000001u;
-        entry.rule.from_value = kind;
-        entry.rule.to_value = kind;
-        entry.rule.from_units = 1;
-        entry.rule.to_units = 1;
-        group.entries.insert(group.entries.begin(), std::move(entry));
-    }
-    rules_->set_group(group);
-    update_ok();
-}
-
 void SmartPlaylistDialog::set_extra(const QJsonObject& payload) {
     // Everything the editor does not show survives a save: playlist_id,
     // local_paths, sort_order, local_order and any key a newer writer added.
@@ -779,15 +760,6 @@ void SmartPlaylistDialog::set_payload(const QJsonObject& payload) {
     const auto rules = payload.value(QStringLiteral("smart_playlist_rules"));
     rules_->set_group(rules.isObject() ? parse_smart_rules(rules.toObject())
                                        : SmartRuleGroup{});
-    // A stored Medienart rule shows up in the head line's own choice.
-    if (media_kind_ != nullptr) {
-        qulonglong kind = 0;
-        for (const auto& entry : rules_->group().entries)
-            if (!entry.is_group && entry.rule.field_id == 0x3Cu) kind = entry.rule.from_value;
-        const QSignalBlocker block(media_kind_);
-        const auto index = media_kind_->findData(kind);
-        media_kind_->setCurrentIndex(index >= 0 ? index : 0);
-    }
     const auto data = payload.value(QStringLiteral("smart_playlist_data"));
     const auto prefs =
         parse_smart_preferences(data.isObject() ? data.toObject() : QJsonObject{});
