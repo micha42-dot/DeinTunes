@@ -5469,6 +5469,10 @@ void Window::placeFeedPoll() {
         row->addStretch(1);
         row->addWidget(button);
         row->addStretch(1);
+        // The row must not take the pane's spare height: without a cap it grew to
+        // the whole list box and the button filled it (measured 640x480).
+        feed_poll_row_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        feed_poll_row_->setMaximumHeight(button->sizeHint().height() + 12);
         target->addWidget(feed_poll_row_);
     }
     feed_poll_row_->show();

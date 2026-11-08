@@ -282,7 +282,7 @@ QPushButton:disabled { color: {text_disabled}; background: {background_alt}; bor
 QTableView, QTreeView, QListView, QListWidget { background: {canvas}; border: none; color: {text_primary}; selection-background-color: {surface_hover}; selection-color: {text_primary}; }
 QTableView::item, QListView::item, QListWidget::item, QTreeView::item { padding: 6px 12px; border: none; }
 QTableView::item:hover, QListView::item:hover, QListWidget::item:hover, QTreeView::item:hover { background: {surface_hover}; }
-QTableView::item:selected, QListView::item:selected, QListWidget::item:selected, QTreeView::item:selected { background: {surface_hover}; color: {text_primary}; border: 1px solid {accent}; }
+QTableView::item:selected, QListView::item:selected, QListWidget::item:selected, QTreeView::item:selected { background: {surface_hover}; color: {text_primary}; border: none; }
 QTableView::item:selected:!active, QListView::item:selected:!active, QListWidget::item:selected:!active, QTreeView::item:selected:!active { background: {surface}; color: {text_primary}; }
 QHeaderView::section { background: {canvas}; color: {text_secondary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 8px 12px; font-size: {font_sm}pt; font-weight: 600; }
 QTableCornerButton::section { background: {background_alt}; border: none; }
@@ -316,13 +316,18 @@ QTabBar::tab:selected { background: {surface}; color: {text_primary}; }
 )qss"));
 }
 
-// Menu and button icons: first the desktop theme, then a quiet painted glyph so
-// no menu ever ships a blank slot when the theme has no icon for the name.
+// Menu and button icons: first the desktop theme, then a painted glyph so no menu
+// ever ships a blank slot. The theme path checks the actual pixels: on Windows
+// QIcon::hasThemeIcon() reports a name as available and still hands back an empty
+// icon, which left every menu entry blank.
 inline QIcon theme_icon(const char* theme_name, QChar fallback_glyph) {
-    if (theme_name && QIcon::hasThemeIcon(QString::fromLatin1(theme_name)))
-        return QIcon::fromTheme(QString::fromLatin1(theme_name));
-    // No desktop theme on Windows: paint the glyph in the primary text colour
-    // so the menu slot is never blank (and never a pale ghost on dark ground).
+    if (theme_name) {
+        const auto name = QString::fromLatin1(theme_name);
+        if (QIcon::hasThemeIcon(name)) {
+            const auto themed = QIcon::fromTheme(name);
+            if (!themed.isNull() && !themed.pixmap(16, 16).isNull()) return themed;
+        }
+    }
     constexpr int kSize = 16;
     QPixmap pixmap(kSize, kSize);
     pixmap.fill(Qt::transparent);
