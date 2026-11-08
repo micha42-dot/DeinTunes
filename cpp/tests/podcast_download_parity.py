@@ -91,16 +91,17 @@ CONTENT_TYPES = ["audio/mpeg", "audio/mpeg; charset=UTF-8", "AUDIO/MP4", "audio/
                  "audio/x-m4b", "audio/ogg", "audio/opus", "audio/aac", "audio/flac",
                  "audio/wav", "audio/x-wav", "audio/mp3", "audio/m4a", "text/html", ""]
 
-# GUIDs and URLs, without tabs: the probe protocol is tab separated.
-NAMES = [("ep-1", "https://example.invalid/ep-1.mp3"),
-         ("Titel: äöü / Folge #2?", "https://h/a/b%20c.M4A?x=1"),
-         ("x" * 130, "https://h/a.php"),
-         ("ep.4", ""),
-         ("a b\\c|d*e", "https://h/x/a.b.C?y=1#frag"),
-         (".hidden", "https://h/.mp3"),
-         ("Grüße", "https://h/ä.opus"),
-         ("slug_9-1.2", "https://h/no-extension"),
-         ("planlos?", "https://h/")
+# (guid, title, feed, url): the file is "Feed - Title"; empty titles fall
+# back to the GUID. No tabs: the probe protocol is tab separated.
+NAMES = [(("ep-1", "Erste Folge", "Tagesschau"), "https://example.invalid/ep-1.mp3"),
+         (("guid-2", "", ""), "https://h/a/b%20c.M4A?x=1"),
+         ((("x" * 130), ("y" * 130), "Show"), "https://h/a.php"),
+         ((("ep.4", "", "")), ""),
+         ((("a-b", "T-S-T", "S-H-O-W"), "https://h/x/a.b.C?y=1#frag")),
+         (((".hidden", "", "")), "https://h/.mp3"),
+         ((("gg-1", "Titel G", "Feed G"), "https://h/a.opus")),
+         ((("slug_9-1.2", "Folge 9", "Reihe"), "https://h/no-extension")),
+         ((("planlos?", "", "")), "https://h/"),
          ]
 
 
@@ -109,36 +110,37 @@ def naming_parity(executable: Path):
     from iopenpod.podcasts.models import PodcastEpisode
 
     requests = ["ext\t" + content_type for content_type in CONTENT_TYPES]
-    requests += [f"name\t{guid}\t{url}" for guid, url in NAMES]
+    requests += [f"name\t{guid}\t{title}\t{feed}\t{url}" for (guid, title, feed), url in NAMES]
     lines = run(executable, "--probe", stdin_text="\n".join(requests) + "\n").split("\n")
     assert len(lines) == len(requests), (len(lines), len(requests))
 
     for content_type, line in zip(CONTENT_TYPES, lines, strict=False):
         assert json.loads(line)["ext"] == _ext_from_content_type(content_type), content_type
-    for (guid, url), line in zip(NAMES, lines[len(CONTENT_TYPES):], strict=True):
+    for (ids, url), line in zip(NAMES, lines[len(CONTENT_TYPES):], strict=True):
+        guid, title, feed = ids
         answer = json.loads(line)
-        episode = PodcastEpisode(guid=guid, audio_url=url)
-        assert answer["filename"] == _safe_filename(episode), (guid, answer, _safe_filename(episode))
+        episode = PodcastEpisode(guid=guid, title=title, audio_url=url)
+        assert answer["filename"] == _safe_filename(episode, feed), (ids, answer, _safe_filename(episode, feed))
         expected = hashlib.sha256((guid + "\n" + url).encode()).hexdigest()[:32]
         assert answer["identity"] == expected, (guid, answer["identity"], expected)
     return len(requests)
 
 
-def reference_download(guid, url, directory):
+def reference_download(guid, url, directory, title="", feed=""):
     from iopenpod.podcasts.models import PodcastEpisode
     from iopenpod.podcasts.resumable_download import download_local_episode
 
-    episode = PodcastEpisode(guid=guid, audio_url=url)
+    episode = PodcastEpisode(guid=guid, title=title, audio_url=url)
     try:
-        path = Path(download_local_episode(episode, str(directory)))
+        path = Path(download_local_episode(episode, str(directory), feed_title=feed))
     except Exception as error:  # noqa: BLE001 - the reference raises several types
         return {"ok": False, "error": str(error)}
     return {"ok": True, "name": path.name, "bytes": path.read_bytes(), "status": episode.status,
             "episode_size": episode.size_bytes}
 
 
-def native_download(executable: Path, guid, url, directory):
-    answer = json.loads(run(executable, "--download", url, directory, guid) or "{}")
+def native_download(executable: Path, guid, url, directory, title="", feed=""):
+    answer = json.loads(run(executable, "--download", url, directory, guid, title, feed) or "{}")
     if answer.get("ok"):
         path = directory / answer["name"]
         answer["bytes"] = path.read_bytes()
@@ -167,9 +169,9 @@ def download_parity(executable: Path, base: Path) -> int:
     url = f"http://127.0.0.1:{server.server_address[1]}/episode.mp3"
     compared = 0
     try:
-        def both(guid, case):
-            native = native_download(executable, guid, url, fresh(base, "native-" + case))
-            reference = reference_download(guid, url, fresh(base, "python-" + case))
+        def both(guid, case, title="Folge", feed="Reihe"):
+            native = native_download(executable, guid, url, fresh(base, "native-" + case), title, feed)
+            reference = reference_download(guid, url, fresh(base, "python-" + case), title, feed)
             assert native["ok"] is True and reference["ok"] is True, (case, native, reference)
             assert native["name"] == reference["name"], (case, native["name"], reference["name"])
             assert native["bytes"] == reference["bytes"], case
@@ -183,7 +185,7 @@ def download_parity(executable: Path, base: Path) -> int:
         # The Content-Type decides the extension, not the URL.
         Server.content_type = "audio/mp4"
         native, reference = both("fx-2", "content-type")
-        assert native["name"] == "fx-2.m4a" and reference["name"] == "fx-2.m4a", (native, reference)
+        assert native["name"] == "Reihe_-_Folge.m4a" and reference["name"] == "Reihe_-_Folge.m4a", (native, reference)
         Server.content_type = "audio/mpeg"
         compared += 1
 

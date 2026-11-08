@@ -13,7 +13,7 @@ from .downloader import _ext_from_content_type, _safe_filename
 from .models import STATUS_DOWNLOADED
 
 
-def download_local_episode(episode, dest_dir, progress_cb=None, cancel_token=None):
+def download_local_episode(episode, dest_dir, progress_cb=None, cancel_token=None, feed_title=""):
     if not episode.audio_url:
         raise ValueError("Die Folge hat keine Downloadadresse.")
     directory = Path(dest_dir)
@@ -73,14 +73,24 @@ def download_local_episode(episode, dest_dir, progress_cb=None, cancel_token=Non
                 raise ValueError(f"Unerwartete Downloadantwort: {response.status_code}")
 
             extension = _ext_from_content_type(response.headers.get("Content-Type", ""))
-            destination = directory / _safe_filename(episode)
+            destination = directory / _safe_filename(episode, feed_title)
             if extension:
                 destination = destination.with_suffix(extension)
             if destination.is_symlink():
                 raise ValueError("Die Zieldatei ist eine Verknüpfung.")
-            if destination.exists() and destination.stat().st_size > 0:
+            # Reuse only when the finished file has exactly the announced size.
+            if total and destination.exists() and destination.stat().st_size == total:
                 episode.downloaded_path, episode.status = str(destination), STATUS_DOWNLOADED
                 return str(destination)
+            # Same show+episode twice: never overwrite, count up instead.
+            # An empty target is a leftover partial and gets refilled.
+            if destination.exists() and destination.stat().st_size > 0:
+                stem, suffix = destination.stem, destination.suffix
+                for counter in range(2, 1000):
+                    candidate = directory / f"{stem} ({counter}){suffix}"
+                    if not candidate.exists() or candidate.stat().st_size == 0:
+                        destination = candidate
+                        break
             # Truncate before publishing a new validator, so an interrupted
             # restart cannot leave old bytes paired with a new ETag.
             with partial.open("ab" if offset else "wb") as output:

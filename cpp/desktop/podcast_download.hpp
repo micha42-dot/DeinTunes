@@ -16,9 +16,10 @@ namespace deintunes::desktop::qt {
 // Content-Type -> extension, "" when the type is unknown. Reference map.
 std::string podcast_extension_for_content_type(std::string_view content_type);
 
-// File name for an episode: the GUID reduced to word characters, plus the
-// extension of the audio URL (".mp3" when that URL has none).
-std::string podcast_safe_filename(const PodcastEpisode& episode);
+// File name for an episode: "Show - Episode" with filesystem-safe characters,
+// plus the extension of the audio URL (".mp3" when that URL has none). Falls back
+// to the GUID when both titles are empty; overlong names fall back to the hash.
+std::string podcast_safe_filename(const PodcastEpisode& episode, std::string_view feed_title = {});
 
 // sha256(guid + "\n" + audio_url) truncated to 32 hex characters. Names the
 // partial file and the resume manifest, so two episodes never share them.
@@ -42,10 +43,11 @@ struct DownloadResult {
 
 // Downloads into `directory` and takes over resume state from a previous run.
 // `episode` is updated like the reference does: downloaded_path, status and, on
-// a fresh transfer, size_bytes. Throws std::runtime_error with the reference's
-// messages for unusable servers, truncated transfers and cancellation.
+// a fresh transfer, size_bytes. `feed_title` names the file ("Show - Episode");
+// empty keeps the GUID name. Same show+episode twice gets " (2)", " (3)".
+// Throws std::runtime_error with the reference's
 DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesystem::path& directory,
                                       const DownloadProgressCallback& progress = {},
-                                      std::stop_token stop = {}, const DownloadOptions& options = {});
-
+                                      std::stop_token stop = {}, const DownloadOptions& options = {},
+                                      std::string_view feed_title = {});
 } // namespace deintunes::desktop::qt

@@ -840,7 +840,7 @@ def _ext_from_content_type(content_type: str) -> str:
     return _CONTENT_TYPE_MAP.get(mime, "")
 
 
-def _safe_filename(episode: PodcastEpisode) -> str:
+def _safe_filename(episode: PodcastEpisode, feed_title: str = "") -> str:
     """Generate a filesystem-safe filename for the episode."""
     # Try to get extension from the audio URL
     parsed = urlparse(episode.audio_url)
@@ -849,8 +849,17 @@ def _safe_filename(episode: PodcastEpisode) -> str:
     if ext not in _KNOWN_AUDIO_EXTS:
         ext = ".mp3"  # Fallback — corrected later from Content-Type
 
-    # Build a clean filename from the guid
-    safe = re.sub(r'[^\w\-.]', '_', episode.guid)
+    # Human-readable first: "Show - Episode". Slashes would create
+    # subdirectories, so they become "-" before sanitizing.
+    base = (feed_title or "").strip().replace("/", "-").replace("\\", "-")
+    title = (episode.title or "").strip()
+    if title:
+        if base:
+            base += " - "
+        base += title
+    if not base:
+        base = episode.guid
+    safe = re.sub(r'[^\w\-.]', '_', base)
     # Limit length
     if len(safe) > 120:
         import hashlib

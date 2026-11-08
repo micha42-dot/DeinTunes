@@ -318,13 +318,27 @@ std::string podcast_extension_for_content_type(std::string_view content_type) {
     return {};
 }
 
-std::string podcast_safe_filename(const PodcastEpisode& episode) {
+std::string podcast_safe_filename(const PodcastEpisode& episode, std::string_view feed_title) {
     auto extension = lowered(path_suffix(url_path(episode.audio_url)));
     bool known = false;
     for (const auto candidate : known_audio_extensions)
         if (extension == candidate) known = true;
     if (!known) extension = ".mp3"; // corrected later from the Content-Type
-    auto safe = word_only(episode.guid);
+    // Human-readable first: "Show - Episode". Windows forbids <>:"/\|?* plus
+    // control characters; word_only already maps those (and whitespace) to "_".
+    // Slashes would create subdirectories, so they become "-" before sanitizing.
+    auto dash = [](std::string value) {
+        for (auto& ch : value)
+            if (ch == '/' || ch == '\\') ch = '-';
+        return value;
+    };
+    std::string base = trimmed(std::string(feed_title));
+    const auto title = trimmed(episode.title);
+    if (!title.empty()) {
+        if (!base.empty()) base += " - ";
+        base += title;
+    }
+    auto safe = base.empty() ? word_only(episode.guid) : word_only(dash(base));
     if (QString::fromStdString(safe).toUcs4().size() > 120) safe = sha256_hex(episode.guid).substr(0, 24);
     return safe + extension;
 }
@@ -365,19 +379,38 @@ std::string representation_validator(const HttpPage& page) {
 }
 
 std::filesystem::path destination_for(const PodcastEpisode& episode, const std::filesystem::path& directory,
-                                      const HttpPage& page) {
-    auto destination = directory / podcast_safe_filename(episode);
+                                      const HttpPage& page, std::string_view feed_title) {
+    auto destination = directory / podcast_safe_filename(episode, feed_title);
     if (auto extension = podcast_extension_for_content_type(page.content_type); !extension.empty()) {
         destination.replace_extension(extension); // Path.with_suffix
     }
     return destination;
 }
 
+// Same show+episode twice (re-published feed, duplicate titles): never
+// overwrite, count up instead. Called only after the reuse check, so a finished
+// transfer of the same episode still reuses its file.
+inline std::filesystem::path unique_destination(const std::filesystem::path& wanted,
+                                                const std::filesystem::path& directory) {
+    std::error_code ignored;
+    if (!std::filesystem::exists(wanted, ignored) || std::filesystem::file_size(wanted, ignored) == 0)
+        return wanted;
+    const auto stem = wanted.stem().string();
+    const auto extension = wanted.extension().string();
+    for (int counter = 2; counter < 1000; ++counter) {
+        const auto candidate = directory / (stem + " (" + std::to_string(counter) + ")" + extension);
+        std::error_code probe;
+        if (!std::filesystem::exists(candidate, probe) || std::filesystem::file_size(candidate, probe) == 0)
+            return candidate;
+    }
+    return wanted;
+}
+
 } // namespace
 
 DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesystem::path& directory,
                                       const DownloadProgressCallback& progress, std::stop_token stop,
-                                      const DownloadOptions& options) {
+                                      const DownloadOptions& options, std::string_view feed_title) {
     if (episode.audio_url.empty()) throw std::runtime_error("Die Folge hat keine Downloadadresse.");
     std::error_code ignored;
     std::filesystem::create_directories(directory, ignored);
@@ -481,18 +514,22 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
                 offset = 0;
                 done = 0;
             }
-            destination = destination_for(episode, directory, page);
+            destination = destination_for(episode, directory, page, feed_title);
             if (std::filesystem::is_symlink(destination, ignored)) {
                 failure = "Die Zieldatei ist eine Verknüpfung.";
                 reply->abort();
                 return;
             }
-            if (std::filesystem::exists(destination, ignored) &&
-                std::filesystem::file_size(destination, ignored) > 0) {
+            // Reuse only when the finished file has exactly the announced size:
+            // same show+episode twice with different lengths must not reuse a
+            // same-named foreign file but count up instead.
+            if (total > 0 && std::filesystem::exists(destination, ignored) &&
+                std::filesystem::file_size(destination, ignored) == static_cast<std::uintmax_t>(total)) {
                 reuse = true;
                 reply->abort();
                 return;
             }
+            destination = unique_destination(destination, directory);
             // Truncate before publishing the validator, so an interrupted
             // restart cannot pair old bytes with a new ETag.
             output.open(partial, std::ios::binary | (offset > 0 ? std::ios::app : std::ios::trunc));

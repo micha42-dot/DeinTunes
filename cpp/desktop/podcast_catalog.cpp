@@ -324,15 +324,18 @@ void PodcastCatalog::remove(int index) {
 void PodcastCatalog::download(int feed_index, int episode_index,
                               const std::filesystem::path& directory) {
     PodcastEpisode episode;
+    std::string feed_title;
     {
         std::lock_guard lock(mutex_);
         if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()) || episode_index < 0 ||
             episode_index >= static_cast<int>(feeds_[static_cast<std::size_t>(feed_index)].episodes.size()))
             return;
-        episode = feeds_[static_cast<std::size_t>(feed_index)].episodes[static_cast<std::size_t>(episode_index)];
+        const auto& feed = feeds_[static_cast<std::size_t>(feed_index)];
+        episode = feed.episodes[static_cast<std::size_t>(episode_index)];
+        feed_title = feed.title;
     }
     launch(PodcastTask::downloading, feed_index, episode_index,
-           [this, feed_index, episode_index, directory, episode](std::stop_token stop) mutable {
+           [this, feed_index, episode_index, directory, episode, feed_title](std::stop_token stop) mutable {
                const auto result = download_local_episode(
                    episode, directory,
                    [this](std::int64_t received, std::int64_t total) {
@@ -340,7 +343,7 @@ void PodcastCatalog::download(int feed_index, int episode_index,
                        progress_.received = received;
                        progress_.total = total;
                    },
-                   stop);
+                   stop, {}, feed_title);
                {
                    std::lock_guard lock(mutex_);
                    if (feed_index < static_cast<int>(feeds_.size()) &&

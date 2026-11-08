@@ -165,20 +165,32 @@ void naming_checks() {
     episode.guid = "ep-1";
     episode.audio_url = "https://example.invalid/ep-1.mp3";
     require(podcast_safe_filename(episode) == "ep-1.mp3", "The simple GUID name is wrong");
+    episode.title = "Erste Folge";
+    require(podcast_safe_filename(episode, "Tagesschau") == "Tagesschau_-_Erste_Folge.mp3",
+            "Show and episode titles must name the file");
+    episode.title.clear();
+    require(podcast_safe_filename(episode) == "ep-1.mp3", "Empty titles must keep the GUID name");
     require(podcast_download_identity(episode) == "98e0037a07c78e3652f98013c88c5de3", "The identity is wrong");
 
     episode.guid = "Titel: äöü / Folge #2?";
+    episode.title.clear();
     episode.audio_url = "https://h/a/b%20c.M4A?x=1";
     require(podcast_safe_filename(episode) == "Titel__äöü___Folge__2_.m4a",
             "Unsafe characters or the URL extension are handled wrongly");
     require(podcast_download_identity(episode) == "d13adece78f292c7ab6f6132d1e216c9", "The identity is not UTF-8 exact");
 
+    episode.title = "Folge/2: Test?";
+    require(podcast_safe_filename(episode, "Show/Name") == "Show-Name_-_Folge-2__Test_.m4a",
+            "Slashes must not create subdirectories");
+
     episode.guid = std::string(130, 'x');
+    episode.title = std::string(130, 'y');
     episode.audio_url = "https://h/a.php";
-    require(podcast_safe_filename(episode) == "3afbb132863c57f08bdc3220.mp3",
-            "A long GUID must fall back to its hash without a known extension");
+    require(podcast_safe_filename(episode, "Show") == "3afbb132863c57f08bdc3220.mp3",
+            "A long name must fall back to its hash without a known extension");
 
     episode.guid = "ep.4";
+    episode.title.clear();
     episode.audio_url.clear();
     require(podcast_safe_filename(episode) == "ep.4.mp3", "The fallback extension is wrong");
 }
@@ -207,14 +219,16 @@ void download_checks(const fs::path& base) {
     auto directory = fresh_directory(base, "fresh");
     PodcastEpisode episode;
     episode.guid = "ep-1";
+    episode.title = "Erste Folge";
     episode.audio_url = server.url().toStdString();
     std::vector<std::int64_t> received;
     const auto result = download_local_episode(episode, directory,
-                                               [&](std::int64_t done, std::int64_t) { received.push_back(done); });
+                                               [&](std::int64_t done, std::int64_t) { received.push_back(done); },
+                                               {}, {}, "Tagesschau");
     require(!result.reused_existing_file, "A first transfer must not claim a reused file");
     require(result.size_bytes == static_cast<std::int64_t>(payload.size()), "The reported size is wrong");
     require(read_all(result.path) == payload, "The downloaded bytes differ");
-    require(result.path.filename() == fs::path("ep-1.mp3"), "The file was not named after the episode");
+    require(result.path.filename() == fs::path("Tagesschau_-_Erste_Folge.mp3"), "The file was not named after show and episode");
     require(episode.status == std::string(podcast_status_downloaded), "The episode status was not updated");
     require(episode.downloaded_path == result.path.string(), "The episode path was not updated");
     require(episode.size_bytes == payload.size(), "The episode size was not updated");
@@ -226,6 +240,23 @@ void download_checks(const fs::path& base) {
             "The partial file survived a finished transfer");
     require(!fs::exists(directory / (".podsync-" + identity + ".json")),
             "The resume manifest survived a finished transfer");
+
+    // ── same show+episode twice: never overwrite, count up ─────────────
+    // A foreign same-named file (different size) must not be reused.
+    {
+        auto collision_dir = fresh_directory(base, "collision");
+        write_file(collision_dir / "Tagesschau_-_Erste_Folge.mp3", "fremd");
+        PodcastEpisode duplicate;
+        duplicate.guid = "ep-1-again";
+        duplicate.title = "Erste Folge";
+        duplicate.audio_url = server.url().toStdString();
+        const auto second = download_local_episode(duplicate, collision_dir, {}, {}, {}, "Tagesschau");
+        require(second.path.filename() == fs::path("Tagesschau_-_Erste_Folge (2).mp3"),
+                "A duplicate name must count up instead of overwriting");
+        require(read_all(second.path) == payload, "The duplicate bytes differ");
+        require(read_all(collision_dir / "Tagesschau_-_Erste_Folge.mp3") == "fremd",
+                "The foreign file must survive untouched");
+    }
 
     // ── a 302 redirect is followed ───────────────────────────────────────
     // Podcast hosts redirect episode addresses (http→https, CDN); the reference downloads
@@ -250,7 +281,7 @@ void download_checks(const fs::path& base) {
 
     // An existing file is reused instead of transferring again.
     const auto requests_before = server.requests;
-    const auto again = download_local_episode(episode, directory);
+    const auto again = download_local_episode(episode, directory, {}, {}, {}, "Tagesschau");
     require(again.reused_existing_file && read_all(again.path) == payload, "An existing file must be reused");
     require(server.requests == requests_before + 1, "Reusing a file still costs exactly one request");
 
@@ -382,10 +413,19 @@ int main(int argc, char** argv) {
                 print(QJsonObject{{"ext", QString::fromStdString(podcast_extension_for_content_type(rest))}});
             } else if (kind == "name") {
                 const auto second = rest.find('\t');
+                const auto third = second == std::string::npos ? std::string::npos : rest.find('\t', second + 1);
+                const auto fourth = third == std::string::npos ? std::string::npos : rest.find('\t', third + 1);
                 PodcastEpisode episode;
-                episode.guid = rest.substr(0, second);
-                if (second != std::string::npos) episode.audio_url = rest.substr(second + 1);
-                print(QJsonObject{{"filename", QString::fromStdString(podcast_safe_filename(episode))},
+                episode.guid = second == std::string::npos ? rest : rest.substr(0, second);
+                std::string feed;
+                if (second != std::string::npos) {
+                    episode.title = third == std::string::npos ? rest.substr(second + 1) : rest.substr(second + 1, third - second - 1);
+                    if (third != std::string::npos) {
+                        feed = fourth == std::string::npos ? rest.substr(third + 1) : rest.substr(third + 1, fourth - third - 1);
+                        if (fourth != std::string::npos) episode.audio_url = rest.substr(fourth + 1);
+                    }
+                }
+                print(QJsonObject{{"filename", QString::fromStdString(podcast_safe_filename(episode, feed))},
                                   {"identity", QString::fromStdString(podcast_download_identity(episode))}});
             }
         }
@@ -394,9 +434,12 @@ int main(int argc, char** argv) {
     if (mode == "--download" && argc >= 5) {
         PodcastEpisode episode;
         episode.guid = argv[4];
+        if (argc >= 6) episode.title = argv[5];
+        std::string feed;
+        if (argc >= 7) feed = argv[6];
         episode.audio_url = argv[2];
         try {
-            const auto result = download_local_episode(episode, fs::path(argv[3]));
+            const auto result = download_local_episode(episode, fs::path(argv[3]), {}, {}, {}, feed);
             print(QJsonObject{{"ok", true},
                               {"name", QString::fromStdString(result.path.filename().string())},
                               {"size", static_cast<qint64>(result.size_bytes)},
