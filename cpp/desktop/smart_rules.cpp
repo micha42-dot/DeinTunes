@@ -241,36 +241,35 @@ struct ChoiceRow {
     const char* label;
 };
 
-// SPL_CHOICE_VALUE_MAP (mhod_defs.py:684-730), in table order. Labels stay
-// English like the reference's table; the playlist field (0x28) has no table —
-// its choices are the stored playlists of the host.
+// SPL_CHOICE_VALUE_MAP (mhod_defs.py:684-730), in table order. The labels follow
+// iTunes' own German lists (de.lproj): Medienart, iCloud-Status, Ort and the
+// favourite switches read exactly like the original. The playlist field (0x28)
+// has no table — its choices are the stored playlists of the host.
 constexpr ChoiceRow k_choice_rows[] = {
-    {0x9A, 2, "Favorite"},
-    {0x9A, 3, "Suggest Less"},
-    {0x9A, 0, "None"},
-    {0x9C, 2, "Favorite"},
-    {0x9C, 3, "Suggest Less"},
-    {0x9C, 0, "None"},
-    {0x86, 2, "Matched"},
-    {0x86, 1, "Purchased"},
-    {0x86, 3, "Uploaded"},
-    {0x86, 4, "Ineligible"},
-    {0x86, 5, "Removed"},
-    {0x86, 6, "Error"},
-    {0x86, 7, "Duplicate"},
+    {0x9A, 2, "Favorit"},
+    {0x9A, 3, "Weniger vorschlagen"},
+    {0x9A, 0, "Keine"},
+    {0x9C, 2, "Favorit"},
+    {0x9C, 3, "Weniger vorschlagen"},
+    {0x9C, 0, "Keine"},
+    {0x86, 2, "Übereinstimmend"},
+    {0x86, 1, "Gekauft"},
+    {0x86, 3, "Hochgeladen"},
+    {0x86, 4, "Nicht berechtigt"},
+    {0x86, 5, "Entfernt"},
+    {0x86, 6, "Fehler"},
+    {0x86, 7, "Duplikat"},
     {0x86, 8, "Apple Music"},
-    {0x86, 9, "No Longer Available"},
-    {0x86, 10, "Not Uploaded"},
-    {0x85, 1, "on this computer"},
+    {0x86, 9, "Nicht mehr verfügbar"},
+    {0x86, 10, "Nicht hochgeladen"},
+    {0x85, 1, "auf diesem Computer"},
     {0x85, 2, "iCloud"},
-    {0x3C, 0x00000001, "Music"},
-    {0x3C, 0x00000020, "Music Video"},
-    {0x3C, 0x00000002, "Movie"},
-    {0x3C, 0x00000040, "TV Show"},
+    {0x3C, 0x00000001, "Musik"},
+    {0x3C, 0x00000020, "Musikvideo"},
+    {0x3C, 0x00000002, "Film"},
+    {0x3C, 0x00000040, "TV-Sendung"},
     {0x3C, 0x00000004, "Podcast"},
-    {0x3C, 0x00000008, "Audiobook"},
-    {0x3C, 0x00100000, "Voice Memo"},
-    {0x3C, 0x00010000, "iTunes Extras"},
+    {0x3C, 0x00000008, "Hörbuch"},
 };
 
 } // namespace

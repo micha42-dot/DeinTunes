@@ -2785,6 +2785,11 @@ void Window::retranslate() {
                                               : QFileInfo(path(snapshot_->source_path)).fileName()) +
                        text(" — DeinTunes · Datenbankansicht", " — DeinTunes · Database Viewer") + suffix);
     }
+    // Der Build-Stempel hängt dauerhaft am Titel: er wird hier gesetzt, weil
+    // updateHeading() den Titel nach jedem Publizieren neu schreibt. So lässt
+    // sich jederzeit ablesen, welche Übersetzung wirklich läuft.
+    if (const auto version = QCoreApplication::applicationVersion(); !version.isEmpty())
+        setWindowTitle(windowTitle() + QStringLiteral("  [") + version + QStringLiteral("]"));
     // The device card is only re-counted when another library was published;
     // a language change rebuilds its texts from the stored state.
     if (snapshot_.get() != sidebar_snapshot_) {

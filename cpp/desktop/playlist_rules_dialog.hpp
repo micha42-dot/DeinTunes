@@ -143,6 +143,10 @@ private:
     // No preview/summary/display-order: iTunes shows none of them; the payload
     // keeps its values untouched in extra_ (see set_extra).
     void update_ok();
+    // "Entspricht [Musik|Podcast|…] der folgenden Kriterien:": the choice writes a
+    // Medienart rule (field 0x3C, action "ist") at the top of the criteria list —
+    // "Alle" removes it again.
+    void apply_media_kind();
     // The "Begrenzen auf" switch owns the value, unit and sort fields; "Nur
     // markierte Titel" belongs to the same block and stays greyed while the
     // limit is off and it is not already active.
@@ -156,6 +160,9 @@ private:
     QToolButton* add_rule_button_ = nullptr;
     QToolButton* add_group_button_ = nullptr;
     QCheckBox* limit_check_ = nullptr;
+    // "Entspricht [Musik|Podcast|…] der folgenden Kriterien:" — the media-kind
+    // choice of the head line (0 = Alle, no Medienart rule).
+    QComboBox* media_kind_ = nullptr;
     QSpinBox* limit_value_ = nullptr;
     QComboBox* limit_type_ = nullptr;
     QComboBox* limit_sort_ = nullptr;

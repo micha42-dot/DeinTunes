@@ -528,7 +528,9 @@ int main(int argc, char** argv) {
         SmartPlaylistDialog dialog(
             {{900, QStringLiteral("Manuell")}, {901, QStringLiteral("Favoriten")}}, text_pair);
         dialog.set_payload(smart_playlist_preset(QStringLiteral("Meistgehörte Titel")));
-        dialog.add_rule(SmartRule{0x03u, 0x01000002u, QStringLiteral("Rock")});
+        // Eine Medienart-Regel wie im Original: die Werteliste muss "Musik",
+        // "Podcast", "Hörbuch" … heißen (iTunes de.lproj), nicht englisch.
+        dialog.add_rule(SmartRule{0x3Cu, 0x01000001u, QString{}});
         dialog.show();
         settle();
         shoot(&dialog, QStringLiteral("10-playlist-rules"));

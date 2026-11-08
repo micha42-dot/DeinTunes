@@ -612,7 +612,17 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     rules_ = new SmartRuleGroupWidget(playlists, text, true, this);
     rules_->changed = [this] { update_ok(); };
     connect(title_, &QLineEdit::textChanged, this, [this] { update_ok(); });
-    rules_header->addWidget(rules_->conjunction());
+    // "Entspricht [Musik|Podcast|…]": iTunes' Medienart list (de.lproj), taken from
+    // the smart-playlist choices of the device format. "Alle" writes no rule.
+    media_kind_ = new QComboBox(this);
+    media_kind_->setObjectName(QStringLiteral("smartMediaKind"));
+    media_kind_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    media_kind_->addItem(text_("Alle", "All"), static_cast<qulonglong>(0));
+    for (const auto& choice : smart_field_choices(0x3Cu))
+        media_kind_->addItem(choice.label, static_cast<qulonglong>(choice.value));
+    connect(media_kind_, &QComboBox::currentIndexChanged, this,
+            [this](int) { apply_media_kind(); });
+    rules_header->addWidget(media_kind_);
     auto* match_tail =
         new QLabel(text_("der folgenden Kriterien:", "of the following criteria:"), this);
     match_tail->setObjectName(QStringLiteral("smartRulesMatchTail"));
@@ -727,6 +737,33 @@ void SmartPlaylistDialog::sync_limit_state() {
     checked_only_->setEnabled(limited || checked_only_->isChecked());
 }
 
+void SmartPlaylistDialog::apply_media_kind() {
+    // The head line's Medienart choice becomes a real rule at the top of the list
+    // (field 0x3C, action "ist"); "Alle" removes it again. Everything else stays.
+    if (rules_ == nullptr || media_kind_ == nullptr) return;
+    const auto kind = media_kind_->currentData().toULongLong();
+    auto group = rules_->group();
+    std::vector<SmartRuleEntry> kept;
+    kept.reserve(group.entries.size());
+    for (auto& entry : group.entries) {
+        if (!entry.is_group && entry.rule.field_id == 0x3Cu) continue;
+        kept.push_back(std::move(entry));
+    }
+    group.entries = std::move(kept);
+    if (kind != 0) {
+        SmartRuleEntry entry;
+        entry.rule.field_id = 0x3Cu;
+        entry.rule.action_id = 0x01000001u;
+        entry.rule.from_value = kind;
+        entry.rule.to_value = kind;
+        entry.rule.from_units = 1;
+        entry.rule.to_units = 1;
+        group.entries.insert(group.entries.begin(), std::move(entry));
+    }
+    rules_->set_group(group);
+    update_ok();
+}
+
 void SmartPlaylistDialog::set_extra(const QJsonObject& payload) {
     // Everything the editor does not show survives a save: playlist_id,
     // local_paths, sort_order, local_order and any key a newer writer added.
@@ -742,6 +779,15 @@ void SmartPlaylistDialog::set_payload(const QJsonObject& payload) {
     const auto rules = payload.value(QStringLiteral("smart_playlist_rules"));
     rules_->set_group(rules.isObject() ? parse_smart_rules(rules.toObject())
                                        : SmartRuleGroup{});
+    // A stored Medienart rule shows up in the head line's own choice.
+    if (media_kind_ != nullptr) {
+        qulonglong kind = 0;
+        for (const auto& entry : rules_->group().entries)
+            if (!entry.is_group && entry.rule.field_id == 0x3Cu) kind = entry.rule.from_value;
+        const QSignalBlocker block(media_kind_);
+        const auto index = media_kind_->findData(kind);
+        media_kind_->setCurrentIndex(index >= 0 ? index : 0);
+    }
     const auto data = payload.value(QStringLiteral("smart_playlist_data"));
     const auto prefs =
         parse_smart_preferences(data.isObject() ? data.toObject() : QJsonObject{});
