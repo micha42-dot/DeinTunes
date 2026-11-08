@@ -275,6 +275,10 @@ class FeedPollButton final : public QPushButton {
 public:
     explicit FeedPollButton(QWidget* parent = nullptr) : QPushButton(parent) {
         setProperty(kProgressProperty, -1);
+        // Compact like the mode pills, never full-width: the row centres it
+        // with stretches on both sides.
+        setFocusPolicy(Qt::NoFocus);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     }
     // -1 = no run, otherwise 0…1000 per mille of the running refresh.
     void setProgress(int per_mille) {
@@ -1569,6 +1573,14 @@ Window::Window(bool english) : english_(english) {
     podcast_page_subscribe->setProperty("compact", true); // one row with the mode pills
     connect(podcast_page_subscribe, &QPushButton::clicked, this, &Window::subscribePodcast);
     podcast_toolbar_layout->addWidget(podcast_page_subscribe);
+    // Device page action: removes the selected episode (or the whole picked show)
+    // from the iPod (podcastTree.py:216-218). PC page keeps subscribe + modes.
+    auto* podcast_page_device_remove = make_button("podcastPageDeviceRemove", podcast_toolbar);
+    podcast_page_device_remove->setProperty("compact", true);
+    podcast_page_device_remove->setVisible(false);
+    connect(podcast_page_device_remove, &QPushButton::clicked, this,
+            &Window::removeSelectedPodcastEpisodes);
+    podcast_toolbar_layout->addWidget(podcast_page_device_remove);
     podcast_toolbar_layout->addStretch(1);
     // "Podcastreihen" / "Neueste Podcasts" / "Geladene Podcasts" of the browser
     // toolbar, plus the range box of the latest list. A flow layout wraps the buttons
@@ -2472,6 +2484,8 @@ void Window::retranslate() {
     podcast_apply_button_->setText(text("Ablage anwenden…", "Apply…"));
     if (auto* button = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
         button->setText(text("Podcast abonnieren…", "Subscribe to a podcast…"));
+    if (auto* remove = findChild<QPushButton*>(QStringLiteral("podcastPageDeviceRemove")))
+        remove->setText(text("Vom iPod entfernen…", "Remove from iPod…"));
     if (podcast_pane_refresh_) {
         // The button sits in a narrow column, so it carries the short label and the full
         // wording as its tooltip.
@@ -5513,13 +5527,16 @@ void Window::updatePodcastMode() {
                                             {Qt::DecorationRole});
     }
     if (podcast_tree_view_) podcast_tree_view_->viewport()->update();
-    // The mode switch (Reihen/Neueste/Geladene) and the subscribe button are the
-    // PC catalogue's tools. On a device page they mislead (nothing to subscribe to
-    // there), so they hide and the device actions take the row.
-    if (auto* modes = findChild<QWidget*>(QStringLiteral("podcastModeRow")))
-        modes->setVisible(podcast_local_);
+    // PC catalogue: subscribe + mode switch (Reihen/Neueste/Geladene). Device page:
+    // the row shows "Vom iPod entfernen…" instead — nothing to subscribe to there.
     if (auto* sub = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
         sub->setVisible(podcast_local_);
+    if (auto* remove = findChild<QPushButton*>(QStringLiteral("podcastPageDeviceRemove")))
+        remove->setVisible(!podcast_local_);
+    for (const char* name : {"podcastModeShows", "podcastModeLatest", "podcastModeLoaded",
+                             "podcastLatestRange"})
+        if (auto* pill = findChild<QWidget*>(QString::fromLatin1(name)))
+            pill->setVisible(podcast_local_);
     // The page size changed with the mode, so the "Mehr laden"/"Alle Folgen laden" row has
     // to follow right away: the limit alone does not hide the buttons (§95).
     updatePodcastEpisodeButtons();

@@ -40,6 +40,9 @@ int fetch_feed_probe(const QString& url) {
 
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
+    // Windows blendet Menü-Icons standardmäßig aus; der Port malt seine eigenen
+    // (theme_icon mit Glyphen-Fallback), also erzwingen wir ihre Anzeige.
+    application.setAttribute(Qt::AA_DontShowIconsInMenus, false);
     QCoreApplication::setApplicationName("DeinTunes"); QCoreApplication::setOrganizationName("DeinTunes");
     QCoreApplication::setApplicationVersion("0.1.0-cpp-preview");
     QCommandLineParser parser; parser.addHelpOption(); parser.addVersionOption();

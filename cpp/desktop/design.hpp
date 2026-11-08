@@ -234,7 +234,10 @@ QComboBox QAbstractItemView { background: {surface}; border: 1px solid {border_s
    so their long labels fit; the two compact rows of the command group below the
    device card shrink to 9 pt with a slimmer frame so their labels fit side by side.
    Focus never paints a hard dotted rectangle: buttons keep NoFocus and show the
-   hover wash instead; inputs get a calm 2 px accent ring. */
+   hover wash instead; inputs get a calm 2 px accent ring. Views never paint a
+   focus frame either — selection is the state, not a dotted outline. */
+QWidget { outline: 0; }
+QTreeView:focus, QTableView:focus, QListView:focus { outline: 0; }
 /* One focus language, no hard rectangles: no outline anywhere, keyboard focus
    shows only the soft accent ring on inputs, mouse users see hover only. */
 * { outline: 0; }
@@ -317,15 +320,17 @@ QTabBar::tab:selected { background: {surface}; color: {text_primary}; }
 inline QIcon theme_icon(const char* theme_name, QChar fallback_glyph) {
     if (theme_name && QIcon::hasThemeIcon(QString::fromLatin1(theme_name)))
         return QIcon::fromTheme(QString::fromLatin1(theme_name));
+    // No desktop theme on Windows: paint the glyph in the primary text colour
+    // so the menu slot is never blank (and never a pale ghost on dark ground).
     constexpr int kSize = 16;
     QPixmap pixmap(kSize, kSize);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
     QFont font = painter.font();
-    font.setPixelSize(13);
+    font.setPixelSize(14);
     painter.setFont(font);
-    painter.setPen(QColor(QLatin1String(text_secondary())));
+    painter.setPen(QColor(QLatin1String(text_primary())));
     painter.drawText(pixmap.rect(), Qt::AlignCenter, QString(fallback_glyph));
     painter.end();
     return QIcon(pixmap);
