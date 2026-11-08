@@ -61,6 +61,14 @@ public:
     // True on the description row below an expanded episode (podcastTree.py:149-167).
     // Mirrors PodcastRowDelegate::DetailRole.
     static constexpr int DetailRole = Qt::UserRole + 39;
+    // Summary suffix of a device show row (" — 3 Folgen · 1 gehoert · 2x
+    // gespielt"): counts and playcounts of the episodes the iPod carries.
+    // The plain title stays in DisplayRole so the tree titles keep matching.
+    static constexpr int ShowSummaryRole = Qt::UserRole + 40;
+    // Episode playcount of the device (" · 2x gehoert"/" · 2 plays"): the
+    // reconciled value the iPod database carries. The plain title stays in
+    // DisplayRole; the row paints the suffix itself.
+    static constexpr int PlayCountRole = Qt::UserRole + 41;
 
     explicit PodcastTreeModel(QObject* parent = nullptr);
 

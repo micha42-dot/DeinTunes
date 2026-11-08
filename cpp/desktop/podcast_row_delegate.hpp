@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Two-line episode row of the podcast tree.
+// Episode card of the flat podcast lists ("Neueste", "Ungespielt", "Geladene").
 //
 // Reference: gui/widgets/podcastShowDelegate.py:52-59 paints the title on the first line
 // and a muted, elided description on the second; podcastTree.py:179 gives the row 60 px
-// when the show notes exist and 40 px without them. Qt's default delegate draws one
-// line, which is why the port had put the description into a row of its own below the
-// episode - and that row repeated the episode name whenever a feed repeats its title in
-// the notes (287 of the user's 23259 episodes do).
+// when the show notes exist and 40 px without them. The flat card stacks one more
+// line on top: the show name, then the episode, then two angerissene preview lines
+// that a tap (not a hover popup) expands to the full notes. Qt's default delegate
+// draws one line, which is why the port had put the description into a row of its own
+// below the episode - and that row repeated the episode name whenever a feed repeats
+// its title in the notes (287 of the user's 23259 episodes do).
 #pragma once
 #include "design.hpp"
 #include "item_delegate.hpp"
@@ -34,8 +36,9 @@ class PodcastRowDelegate final : public QStyledItemDelegate {
 public:
     // The reference's DESCRIPTION_ROLE (podcastShowDelegate.py:12).
     static constexpr int DescriptionRole = Qt::UserRole + 32;
-    // Card data of the flat "Ungespielt"/"Neueste Podcasts" rows: the show's own
-    // name, its publication date and its length (PodcastTreeModel roles).
+    // Card data of the flat rows ("Ungespielt", "Geladene", "Neueste Podcasts"):
+    // the show's own name above the episode, its publication date and its
+    // length (PodcastTreeModel roles).
     static constexpr int ShowTitleRole = Qt::UserRole + 33;
     static constexpr int DateTextRole = Qt::UserRole + 34;
     static constexpr int DurationTextRole = Qt::UserRole + 35;
@@ -151,10 +154,15 @@ public:
         painter->save();
         painter->setFont(option.font);
         painter->setPen(primary);
+        // Geraeteliste: Playcount des iPods steht direkt am Folgentitel
+        // ("Folge · 2x gehoert"); reines DisplayRole bleibt plain.
+        const auto play_suffix =
+            index.data(Qt::UserRole + 41).toString(); // PlayCountRole
+        const auto title_text =
+            option.fontMetrics.elidedText(index.data(Qt::DisplayRole).toString() + play_suffix,
+                                          Qt::ElideRight, text_width);
         painter->drawText(QRect(left, area.top() + 4, text_width, 22),
-                          Qt::AlignLeft | Qt::AlignVCenter,
-                          option.fontMetrics.elidedText(index.data(Qt::DisplayRole).toString(),
-                                                        Qt::ElideRight, text_width));
+                          Qt::AlignLeft | Qt::AlignVCenter, title_text);
         auto small = option.font;
         small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
         painter->setFont(small);
@@ -196,10 +204,34 @@ public:
                         toggle_notes(index);
                         return true;
                     }
+                    // Neueste-Karte: ein Klick auf die Karte klappt die angerissene
+                    // Beschreibung auf/zu (kein Hover-Popup). Die Glyph- und
+                    // Link-Treffer darueber bleiben vorrangig.
+                    if (toggle_notes) {
+                        toggle_notes(index);
+                        return true;
+                    }
+                } else if (!plain(index).isEmpty() && toggle_notes) {
+                    // Gruppierte Zeile mit Vorschau: Klick klappt die Notizen
+                    // darunter auf (Beschreibungszeile), statt eines Hover-Popups.
+                    toggle_notes(index);
+                    return true;
                 }
             }
         }
+        // Kein Hover-Popup auf der Geraeteseite: Qt fragt Tooltips ueber
+        // helpEvent(); false lassen heisst, nichts einzublenden. Der Katalog
+        // liefert ohnehin keine Tooltip-Texte mehr (siehe PodcastTreeModel).
+        if (event->type() == QEvent::ToolTip) return false;
+        if (event->type() == QEvent::WhatsThis) return false;
         return QStyledItemDelegate::editorEvent(event, model, option, index);
+    }
+
+    bool helpEvent(QHelpEvent*, QAbstractItemView*, const QStyleOptionViewItem&,
+                   const QModelIndex&) override {
+        // Kein Hover-Popup: Die Neueste-Karte klappt per Klick auf, nicht per
+        // Mausberuehrung. False unterdrueckt Tooltip/WhatsThis vollstaendig.
+        return false;
     }
 
 private:
@@ -393,6 +425,8 @@ private:
     }
 
     int cardHeight(const QStyleOptionViewItem& option, const QModelIndex& index) const {
+        // Neueste-Karte: Show-Titel ueber Folgentitel, angerissene 2-Zeilen-
+        // Vorschau; aufgeklappt waechst die Karte auf die vollen Notizen.
         if (!index.data(ExpandedRole).toBool()) return 100;
         auto small = option.font;
         small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
@@ -405,10 +439,11 @@ private:
         return std::clamp(57 + notesHeight(metrics, index, notes, width) + 26, 100, 420);
     }
 
-    // Card of the flat "Ungespielt"/"Neueste Podcasts" list: artwork on the left, the
-    // show's name above the episode title, then date and a two-line preview, with the
-    // length and the play glyph right-aligned - the layout the reference's unplayed
-    // list shows.
+    // Card of the flat "Ungespielt"/"Geladene"/"Neueste" list: artwork on the left,
+    // the show's name above the episode title, then date and a two-line preview,
+    // with the length and the play glyph right-aligned - the layout the
+    // reference's unplayed list shows. A tap (not a hover popup) expands the
+    // preview to the full notes.
     void paintCard(QPainter* painter, const QStyleOptionViewItem& option,
                    const QModelIndex& index) const {
         QStyleOptionViewItem background(option);

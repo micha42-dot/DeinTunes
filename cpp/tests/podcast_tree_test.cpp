@@ -187,10 +187,16 @@ void checks() {
             "an undownloaded episode must not claim to be playable");
     require(model.data(model.index(1, 0), PodcastTreeModel::PlayableRole).toBool(),
             "an on-iPod episode must be playable");
-    // The flat "Neueste Podcasts" list keeps its table columns instead of the card.
+    // The flat "Neueste Podcasts" list is a card list too: show over episode,
+    // two elided preview lines, click expands, no hover popup.
     model.presentation(PodcastPresentation::latest);
-    require(model.data(model.index(0, 0), PodcastTreeModel::ShowTitleRole).toString().isEmpty(),
-            "the latest list must not use the card layout");
+    require(model.data(model.index(0, 0), PodcastTreeModel::ShowTitleRole).toString() == "Show A",
+            "a latest card must name its show above the episode");
+    require(shown(model, model.index(0, 0)) == "A1",
+            "a latest card keeps the episode title");
+    require(!model.data(model.index(0, 0), Qt::ToolTipRole).isValid(),
+            "a latest card must not offer a hover popup");
+    require(!model.hasChildren(model.index(0, 0)), "a latest card has no rows below");
 
     // ── "Geladene Podcasts": only the episodes whose file is available. ──
     model.presentation(PodcastPresentation::loaded);

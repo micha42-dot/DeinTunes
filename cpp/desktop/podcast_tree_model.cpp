@@ -415,17 +415,11 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
         // (podcastShowDelegate.py:52-59).
         return plainDescription(place.feed, place.episode);
     }
-    // A flat presentation ("Neueste Podcasts", "Ungespielt", "Geladene Podcasts") has no
-    // show row above the episode, so its tooltip carries the complete notes.
-    const bool flat = presentation_ != PodcastPresentation::shows;
-    if (!show && role == Qt::ToolTipRole && flat) {
-        const auto notes = plainDescription(place.feed, place.episode);
-        if (!notes.isEmpty()) return notes;
-    }
-    if (!show && role == Qt::ToolTipRole && has_details(place.feed, place.episode))
-        return english_ ? QStringLiteral("Expand to read the full show notes.")
-                        : QStringLiteral("Aufklappen, um die vollständige Inhaltsangabe zu lesen.");
-
+    // The flat presentations ("Neueste Podcasts", "Ungespielt", "Geladene
+    // Podcasts") have no show row above the episode, so the episode row itself
+    // is the card: show title over episode title, two elided preview lines,
+    // tap to expand. There is no hover popup anywhere on the device page.
+    if (role == Qt::ToolTipRole) return {};
     const PodcastEpisode* episode = nullptr;
     if (!show) {
         if (place.episode < 0 ||
@@ -442,11 +436,11 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
             return -1;
         return progress_value_;
     }
-    // "Ungespielt" and "Geladene Podcasts" are card lists: the row names its show, its
-    // date and its length. "Neueste Podcasts" keeps the table rows (its columns carry
-    // the date), so it asks for the card data only through the tooltip above.
-    const bool cards = presentation_ == PodcastPresentation::unplayed ||
-                       presentation_ == PodcastPresentation::loaded;
+    // "Ungespielt", "Geladene Podcasts" and "Neueste Podcasts" are card lists: the
+    // row names its show on top, then the episode, then two elided preview
+    // lines; a tap expands the full notes. Only the grouped "Podcastreihen"
+    // keep the table rows (its columns carry the date).
+    const bool cards = presentation_ != PodcastPresentation::shows;
     if (!show && cards) {
         // The flat list has no show row above the episode, so the row itself names
         // the show, the date and the length for the card delegate.
@@ -457,8 +451,43 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
         if (role == ExpandedRole) return cardExpanded(place.feed, place.episode);
         if (role == PlayableRole) return loaded_episode(*episode);
     }
+    if (role != Qt::DisplayRole && role != ShowSummaryRole && role != PlayCountRole)
+        return {};
+    if (show) {
+        const QString title =
+            index.column() == 0 ? QString::fromStdString(feed.title) : QString{};
+        // Geraeteliste: eigene Rolle traegt Zaehlung und gehoerte Folgen
+        // (" — 3 Folgen · 1 gehoert · 2x gespielt"); der Titel selbst bleibt
+        // plain, damit Baum-Titel weiter matchen. Die Playcounts kommen aus
+        // dem Geraet (reconcilePodcasts) und stehen im Katalog.
+        if (role == ShowSummaryRole && index.column() == 0 && !title.isEmpty()) {
+            std::size_t heard = 0;
+            unsigned long long plays = 0;
+            for (const auto& row : feed.episodes) {
+                if (podcast_episode_is_listened(row)) ++heard;
+                plays += row.play_count;
+            }
+            if (!feed.episodes.empty() && (heard > 0 || plays > 0))
+                return english_
+                           ? QStringLiteral(" — %1 episodes · %2 played · %3 plays")
+                                 .arg(static_cast<qulonglong>(feed.episodes.size()))
+                                 .arg(static_cast<qulonglong>(heard))
+                                 .arg(static_cast<qulonglong>(plays))
+                           : QStringLiteral(" — %1 Folgen · %2 gehoert · %3x gespielt")
+                                 .arg(static_cast<qulonglong>(feed.episodes.size()))
+                                 .arg(static_cast<qulonglong>(heard))
+                                 .arg(static_cast<qulonglong>(plays));
+            return {};
+        }
+        if (role != Qt::DisplayRole) return {};
+        return title;
+    }
+    // Geraete-Folge: Playcount des iPods als eigene Rolle (" · 2x gehoert");
+    // der Titel bleibt plain.
+    if (role == PlayCountRole && index.column() == 0 && episode->play_count > 0)
+        return english_ ? QStringLiteral(" · %1 plays").arg(episode->play_count)
+                        : QStringLiteral(" · %1x gehoert").arg(episode->play_count);
     if (role != Qt::DisplayRole) return {};
-    if (show) return index.column() == 0 ? QString::fromStdString(feed.title) : QString{};
     switch (index.column()) {
     case 0: return QString::fromStdString(episode->title);
     case 1: return podcast_date_label(episode->pub_date);
