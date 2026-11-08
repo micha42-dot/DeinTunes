@@ -264,8 +264,12 @@ constexpr ChoiceRow k_choice_rows[] = {
     {0x86, 10, "Nicht hochgeladen"},
     {0x85, 1, "auf diesem Computer"},
     {0x85, 2, "iCloud"},
+    // Media Kind 0x3C: only what this port really writes and evaluates.
+    // MediaKind music/podcast/audiobook (media_addition.hpp) + Film/TV from
+    // the device bits (sync_review.cpp). No Musikvideo (0x20), no Sprachmemo
+    // (0x100000), no iTunes Extras (0x10000) — the port never writes them, a
+    // rule with them would match nothing and the playlist stays empty.
     {0x3C, 0x00000001, "Musik"},
-    {0x3C, 0x00000020, "Musikvideo"},
     {0x3C, 0x00000002, "Film"},
     {0x3C, 0x00000040, "TV-Sendung"},
     {0x3C, 0x00000004, "Podcast"},

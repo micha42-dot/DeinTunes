@@ -76,9 +76,16 @@ void vocabulary() {
                 !smart_action_is_relative_date(0x00000100u),
             "the relative date actions are wrong");
 
-    require(smart_field_choices(0x3C).size() == 8 &&
+    // Media Kind 0x3C: only what the port writes and evaluates (no Musikvideo,
+    // no Sprachmemo, no iTunes Extras — those would match nothing).
+    require(smart_field_choices(0x3C).size() == 5 &&
                 smart_field_choices(0x3C)[0].value == 1 &&
-                smart_field_choices(0x3C)[0].label == QLatin1String("Music"),
+                smart_field_choices(0x3C)[0].label == QLatin1String("Musik") &&
+                smart_field_choices(0x3C)[1].value == 2 &&
+                smart_field_choices(0x3C)[1].label == QLatin1String("Film") &&
+                smart_field_choices(0x3C)[2].value == 0x40 &&
+                smart_field_choices(0x3C)[3].value == 4 &&
+                smart_field_choices(0x3C)[4].value == 8,
             "the media kind choices are wrong");
     require(smart_field_choices(0x02).empty(), "a text field must not offer choices");
     require(smart_limit_types().size() == 5 && smart_limit_types()[0].id == 3,
@@ -334,7 +341,7 @@ void texts() {
     media.field_id = 0x3C;
     media.action_id = 0x00000001;
     media.from_value = 1;
-    require(smart_rule_text(media) == QStringLiteral("Media Kind is Music"),
+    require(smart_rule_text(media) == QStringLiteral("Media Kind is Musik"),
             "the media kind rule reads wrong: " + smart_rule_text(media).toStdString());
 
     SmartRule playlist;
@@ -372,7 +379,7 @@ void texts() {
     outer.entries.push_back(nested);
     const auto nested_lines = smart_rules_summary(outer, SmartPreferences{});
     require(nested_lines.value(2) == QStringLiteral("  OR:") &&
-                nested_lines.value(3) == QStringLiteral("    Media Kind is Music"),
+                nested_lines.value(3) == QStringLiteral("    Media Kind is Musik"),
             "a nested group is not indented");
     std::cout << "texts ok\n";
 }

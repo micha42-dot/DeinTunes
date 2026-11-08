@@ -52,12 +52,13 @@ std::vector<PlaylistOption> options() {
 }
 
 QJsonObject stored() {
+    // Root always matches ALL (AND); OR only lives in nested groups.
     return QJsonObject{
         {QStringLiteral("Title"), QStringLiteral("Favoriten")},
         {QStringLiteral("playlist_id"), static_cast<qint64>(42)},
         {QStringLiteral("sort_order"), 3},
         {QStringLiteral("smart_playlist_rules"),
-         QJsonObject{{QStringLiteral("conjunction"), QStringLiteral("OR")},
+         QJsonObject{{QStringLiteral("conjunction"), QStringLiteral("AND")},
                      {QStringLiteral("rules"),
                       QJsonArray{QJsonObject{
                           {QStringLiteral("field_id"), 0x02},
@@ -79,12 +80,9 @@ void stored_payload() {
     require(dialog.findChild<QLineEdit*>(QStringLiteral("smartPlaylistTitle"))->text() ==
                 QStringLiteral("Favoriten"),
             "the stored title was not loaded");
-    // iTunes shows no summary line; the rules panel carries the match sentence.
-    require(dialog.findChild<QLabel*>(QStringLiteral("smartPlaylistSummary")) == nullptr,
-            "the summary line should be gone (iTunes has none)");
+    // Head line: "Entspricht [Alle Medien|Musik|..] für die folgenden Kriterien:".
     require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchLabel")) != nullptr &&
-                dialog.findChild<QComboBox*>(QStringLiteral("smartRuleGroupConjunction")) !=
-                    nullptr &&
+                dialog.findChild<QComboBox*>(QStringLiteral("smartMediaKind")) != nullptr &&
                 dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchTail")) != nullptr,
             "the rules panel has no iTunes match sentence");
     require(dialog.findChild<QSpinBox*>(QStringLiteral("smartLimitValue"))->value() == 10,
@@ -99,7 +97,7 @@ void stored_payload() {
             "a stored sort_order must survive the editor");
     const auto rules =
         parse_smart_rules(back.value(QStringLiteral("smart_playlist_rules")).toObject());
-    require(rules.conjunction == QLatin1String("OR") && rules.entries.size() == 1,
+    require(rules.conjunction == QLatin1String("AND") && rules.entries.size() == 1,
             "the stored rules were not kept");
     require(rules.entries[0].rule.string_value == QStringLiteral("Live"),
             "the stored rule value was lost");
@@ -202,10 +200,10 @@ void single_column_dialog() {
     // the match sentence above the list, not by a caption row.
     require(dialog.findChildren<QLabel*>(QStringLiteral("smartRuleColumn")).isEmpty(),
             "the criteria rows still carry column captions");
-    // iTunes' own head line: "Entspricht [Alle|Beliebige] der folgenden Regeln:"
+    // Head line: "Entspricht [Alle Medien|Musik|..] für die folgenden Kriterien:"
     // directly above the criteria list.
     require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchLabel")) != nullptr &&
-                dialog.findChild<QComboBox*>(QStringLiteral("smartRuleGroupConjunction")) !=
+                dialog.findChild<QComboBox*>(QStringLiteral("smartMediaKind")) !=
                     nullptr &&
                 dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchTail")) != nullptr,
             "the rules panel has no iTunes match sentence");

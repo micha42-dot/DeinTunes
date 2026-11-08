@@ -54,10 +54,7 @@ public:
     std::function<void(SmartRuleRowWidget*)> removed;
     // iTunes puts "+" and "−" on every criterion row: "+" inserts a rule right
     // below this one, "−" removes this row. The group owns the document order.
-    // The screenshot shows a second "+" pair at the row's left edge: that one
-    // inserts directly above/below without touching the right pair.
     std::function<void(SmartRuleRowWidget*)> added;
-    std::function<void(SmartRuleRowWidget*)> insert_before;
     // The sentence the rule is shown as, for the editor's summary.
     QString describe() const;
 
@@ -95,11 +92,6 @@ public:
     SmartRuleGroup group() const;
     // Adds an empty row; the editor calls it after a preset or on "add rule".
     SmartRuleRowWidget* add_rule(const SmartRule& rule = SmartRule{});
-    // The dialog's head line owns the root "Entspricht [Alle|Beliebige] ..."
-    // box; nested groups own their own. The setter pushes the dialog's box
-    // into the root so group() reads the visible choice instead of a default.
-    void set_conjunction(QComboBox* conjunction) { conjunction_ = conjunction; }
-    QComboBox* conjunction() const { return conjunction_; }
     // Adds a nested group; the dialog's "Gruppe hinzufügen" calls it on the root.
     void add_group(const SmartRuleGroup& group);
     std::function<void()> changed;
@@ -112,8 +104,6 @@ private:
     // iTunes' per-row "+": inserts a fresh criterion directly below `anchor`,
     // both in the layout and in the document order.
     void insert_rule_after(SmartRuleRowWidget* anchor);
-    // The screenshot's left "+": same, but directly above `anchor`.
-    void insert_rule_before(SmartRuleRowWidget* anchor);
 
     std::vector<PlaylistOption> playlists_;
     TextPair text_;
@@ -149,6 +139,10 @@ private:
     // No preview/summary/display-order: iTunes shows none of them; the payload
     // keeps its values untouched in extra_ (see set_extra).
     void update_ok();
+    // "Entspricht [Alle] [Musik|Podcast|..] der folgenden Kriterien:": second
+    // box writes a Medienart rule (field 0x3C, action "ist") at the top of the
+    // criteria list — "Alle" removes it again.
+    void apply_media_kind();
     // The "Begrenzen auf" switch owns the value, unit and sort fields; "Nur
     // markierte Titel" belongs to the same block and stays greyed while the
     // limit is off and it is not already active.
@@ -162,6 +156,9 @@ private:
     QToolButton* add_rule_button_ = nullptr;
     QToolButton* add_group_button_ = nullptr;
     QCheckBox* limit_check_ = nullptr;
+    // Second box of the "Entspricht ..." head line: Medienart filter
+    // (0 = Alle, no Medienart rule).
+    QComboBox* media_kind_ = nullptr;
     QSpinBox* limit_value_ = nullptr;
     QComboBox* limit_type_ = nullptr;
     QComboBox* limit_sort_ = nullptr;
