@@ -2515,6 +2515,31 @@ void Window::retranslate() {
     copy_->setText(text("Kopieren", "Copy")); cancel_->setText(text("Abbrechen", "Cancel"));
     if (transfer_cancel_) transfer_cancel_->setText(text("Abbrechen", "Cancel"));
     about_->setText(text("Über DeinTunes…", "About DeinTunes…"));
+    // ── menu icons (Bild 1): theme first, painted glyph fallback ──────────
+    // Fresh on every retranslate so no language switch leaves a blank slot.
+    const auto icon = [](QAction* action, const char* theme, QChar glyph) {
+        if (action) action->setIcon(style::theme_icon(theme, glyph));
+    };
+    icon(new_playlist_, "document-new", QChar(0x2B));
+    icon(new_smart_playlist_, "document-new", QChar(0x2B));
+    icon(add_files_, "document-open", QChar(0x2B));
+    icon(import_, "folder-open", QChar(0x2B));
+    icon(music_folders_, "folder-music", QChar(0x266B));
+    icon(open_, "document-open", QChar(0x2B));
+    icon(open_pc_, "computer", QChar(0x1F4BB));
+    icon(podcast_subscribe_, "list-add", QChar(0x2B));
+    icon(copy_, "edit-copy", QChar(0x2398));
+    icon(delete_selection_, "edit-delete", QChar(0x2013));
+    icon(playlist_rules_, "document-properties", QChar(0x2699));
+    icon(playlist_delete_, "edit-delete", QChar(0x2013));
+    icon(settings_, "preferences-system", QChar(0x2699));
+    icon(select_device_, "drive-removable-media", QChar(0x1F4BD));
+    icon(rescan_device_, "view-refresh", QChar(0x27F3));
+    icon(manual_transfer_, "go-next", QChar(0x25B6));
+    icon(sync_plan_, "system-run", QChar(0x21C4));
+    icon(backups_, "document-save", QChar(0x1F4BE));
+    icon(eject_, "media-eject", QChar(0x23CF));
+    icon(about_, "help-about", QChar(0x003F));
     // Header connection indicator (podsyncHeader.py:129, :313-317).
     updateConnectionLabel();
     search_->setPlaceholderText(text("Suchen", "Search")); tracks_->language(english_);
