@@ -603,7 +603,7 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     };
     scroll->setWidget(rules_);
 
-    // "Regeln" carries iTunes' own head line: "Entspricht [Alle|Beliebige]
+    // iTunes head line in one row' own head line: "Entspricht [Alle|Beliebige]
     // der folgenden Regeln:" — the match sentence directly above the criteria list,
     // with small round "+" (rule) and grouping "+" at its right edge.
     auto* rules_header = new QHBoxLayout();
@@ -648,19 +648,6 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     // criteria row with its invented "Einschränkung" label goes away. The
     // reference's "Regeln anwenden" is the live-update switch below.
 
-    // Column captions over the rows: "Titel · enthält · Rock" reads as a sentence
-    // once the three fields are named.
-    auto* column_row = new QHBoxLayout();
-    column_row->setContentsMargins(0, 0, 0, 0);
-    for (const auto& caption : {text_("Feld", "Field"), text_("Bedingung", "Condition"),
-                                text_("Wert", "Value")}) {
-        auto* label = new QLabel(caption, this);
-        label->setObjectName(QStringLiteral("smartRuleColumn"));
-        column_row->addWidget(label, 2);
-    }
-    // The two tool buttons of a row ("+" and "−") keep the captions above the combos.
-    column_row->addSpacing(56);
-    rules_column->addLayout(column_row);
     rules_column->addWidget(scroll, 1);
 
     // What the rules read as, and what they currently select. The sentences answer
@@ -693,8 +680,11 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     limit_type_->setObjectName(QStringLiteral("smartLimitType"));
     for (const auto& kind : smart_limit_types())
         limit_type_->addItem(kind.label_de, kind.id);
+    // The limit line wraps: the check box owns its row, value and unit sit
+    // below it. A 352 px rail cannot hold "Begrenzen auf:" (192 px hint)
+    // plus the spin box plus the unit combo in one line (CUT-HORIZONTAL).
+    rail_layout->addWidget(limit_check_);
     auto* limit_row = new QHBoxLayout();
-    limit_row->addWidget(limit_check_);
     limit_value_->setFixedWidth(72);
     limit_row->addWidget(limit_value_);
     limit_row->addWidget(limit_type_, 1);

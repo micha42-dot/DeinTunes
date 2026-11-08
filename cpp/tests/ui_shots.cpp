@@ -538,7 +538,7 @@ int main(int argc, char** argv) {
                 return preview;
             });
         dialog.set_payload(smart_playlist_preset(QStringLiteral("Meistgehörte Titel")));
-        dialog.add_rule(SmartRule{0x03u, 0x0100000Au, QStringLiteral("Rock")});
+        dialog.add_rule(SmartRule{0x03u, 0x01000002u, QStringLiteral("Rock")});
         dialog.show();
         settle();
         shoot(&dialog, QStringLiteral("10-playlist-rules"));

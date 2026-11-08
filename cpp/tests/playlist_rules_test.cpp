@@ -208,8 +208,10 @@ void layout_and_preview() {
         });
     dialog.set_payload(QJsonObject{{QStringLiteral("Title"), QStringLiteral("Neu")}});
     settle();
-    require(dialog.findChildren<QLabel*>(QStringLiteral("smartRuleColumn")).size() == 3,
-            "the criteria rows carry no column captions");
+    // iTunes has no column captions: one row = field/operator/value, named by
+    // the match sentence above the list, not by a caption row.
+    require(dialog.findChildren<QLabel*>(QStringLiteral("smartRuleColumn")).isEmpty(),
+            "the criteria rows still carry column captions");
     // iTunes' own head line, not a panel title: "Treffen zu [Alle|Beliebige]
     // folgende Kriterien:" directly above the criteria list.
     require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchLabel")) != nullptr &&
