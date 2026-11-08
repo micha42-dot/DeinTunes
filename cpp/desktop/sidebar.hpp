@@ -97,6 +97,12 @@ public:
                           qint64 size_bytes, qint64 duration_ms);
     void clearDeviceInfo();
 
+    // Product illustration of the device card (reference
+    // native/src/iopenpod/device/images.py). The resolved asset file name for
+    // the current model string; "iPodGeneric.png" when no product photo is
+    // known (the sidebar keeps its painted placeholder then).
+    QString deviceImageName() const;
+
     // sidebar.py:211-320: the two meters of the card ("Speicher" with "27 GB frei",
     // "Datenbank" with "2 % belegt"). The numbers are kept so retranslate() can
     // re-render them; a capacity of 0 keeps the block hidden (sidebar.py:319).
@@ -152,6 +158,7 @@ private:
     QString saveText() const;
     void applySelection();
     void refreshDeviceLabels();
+    void refreshDeviceImage();
     void refreshTagFixes();
     // sidebar.py:970-1021: the card, its meters, the technical rows and the command
     // group are built once; the builders keep the constructor readable.

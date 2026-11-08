@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "sidebar.hpp"
+#include "cover_art.hpp"
 #include "design.hpp"
 #include "storage_report.hpp"
 #include <QFontDatabase>
@@ -728,6 +729,7 @@ void Sidebar::updateDeviceInfo(const QString& name, const QString& model, int tr
     size_bytes_ = size_bytes;
     duration_ms_ = duration_ms;
     refreshDeviceLabels();
+    refreshDeviceImage();
     // sidebar.py:562-564: a present name also unlocks eject, the technical card and
     // the library summary.
     setEjectAvailable(!name.isEmpty());
@@ -773,9 +775,7 @@ void Sidebar::clearDeviceInfo() {
     }
     if (database_value_) database_value_->setText(QStringLiteral("—"));
     if (database_storage_widget_) database_storage_widget_->hide();
-    if (device_cover_)
-        device_cover_->setPixmap(ipodPlaceholder().scaled(64, 88, Qt::KeepAspectRatio,
-                                                         Qt::SmoothTransformation));
+    refreshDeviceImage();
     if (tech_toggle_) tech_toggle_->setEnabled(false);
     clearTechnicalDetails();
     setTechnicalDetailsExpanded(false);
@@ -968,6 +968,21 @@ void Sidebar::refreshDeviceLabels() {
     device_detail_label_->setVisible(!device_model_.isEmpty()); // sidebar.py:561
     device_summary_label_->setText(summaryText());
     device_summary_label_->setVisible(connected); // sidebar.py:564
+}
+
+QString Sidebar::deviceImageName() const {
+    if (device_name_.isEmpty()) return QStringLiteral("iPodGeneric.png");
+    return QString::fromStdString(ipod_model_image_name(device_model_.toStdString()));
+}
+
+void Sidebar::refreshDeviceImage() {
+    if (!device_cover_) return;
+    // No binary assets are shipped, so the card keeps the painted placeholder
+    // (sidebar.py:161-163, :462-463) and records the resolved file name for
+    // the tests. A missing asset can never leave the cover blank.
+    device_cover_->setPixmap(ipodPlaceholder().scaled(64, 88, Qt::KeepAspectRatio,
+                                                      Qt::SmoothTransformation));
+    device_cover_->setProperty("ipodImage", deviceImageName());
 }
 
 QString Sidebar::summaryText() const {

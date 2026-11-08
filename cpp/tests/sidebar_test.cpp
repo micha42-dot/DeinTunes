@@ -4,6 +4,7 @@
 // category visibility and fallback, the category callback, the eject and
 // tag-fix state, the save indicator, the device block and the language switch.
 #include "sidebar.hpp"
+#include "cover_art.hpp"
 #include <QApplication>
 #include <QEventLoop>
 #include <QLabel>
@@ -34,6 +35,28 @@ QPushButton* category(Sidebar& sidebar, int index) {
 }
 
 void settle() { QApplication::processEvents(QEventLoop::AllEvents, 50); }
+
+void model_image_names_resolve_generations_with_placeholder_fallback() {
+    // Portable check of the sidebar mapping (reference images.py): per-model
+    // asset names for Nano/Classic/Mini/Shuffle generations, placeholder for
+    // unknown or empty models.
+    require(ipod_model_image_name("iPod classic (6th Gen)") == "iPod11-Silver.png",
+            "Classic 6th Gen did not resolve to its product photo");
+    require(ipod_model_image_name("iPod Nano 2nd Gen") == "iPod9-Silver.png",
+            "Nano 2nd Gen did not resolve to its product photo");
+    require(ipod_model_image_name("iPod Classic 7th Gen") == "iPod11-Silver.png",
+            "Classic 7th Gen did not resolve to its product photo");
+    require(ipod_model_image_name("iPod Mini 2nd Gen") == "iPod3-Silver.png",
+            "Mini 2nd Gen did not resolve to its product photo");
+    require(ipod_model_image_name("iPod Shuffle 4th Gen") == "iPod133D-Silver.png",
+            "Shuffle 4th Gen did not resolve to its product photo");
+    require(ipod_model_image_name("iPod Shuffle 2nd Gen") == "iPod130-Silver.png",
+            "Shuffle 2nd Gen did not resolve to its product photo");
+    require(ipod_model_image_name("Unbekanntes Modell") == "iPodGeneric.png",
+            "An unknown model did not fall back to the placeholder");
+    require(ipod_model_image_name("") == "iPodGeneric.png",
+            "An empty model did not fall back to the placeholder");
+}
 
 void checks() {
     Sidebar sidebar(false);
@@ -207,6 +230,23 @@ void checks() {
     auto* rescan = sidebar.findChild<QPushButton*>(QStringLiteral("sidebarRescan"));
     require(cover && !cover->pixmap().isNull(),
             "The card lost the illustration of the reference (sidebar.py:159-164)");
+    // Reference images.py: the model string resolves to a product photo per
+    // Nano/Classic/Mini/Shuffle generation, unknown models use the placeholder.
+    require(sidebar.deviceImageName() == QStringLiteral("iPod11-Silver.png"),
+            "Classic 6th Gen did not resolve to its product photo");
+    require(cover->property("ipodImage").toString() == QStringLiteral("iPod11-Silver.png"),
+            "The cover did not record the resolved product photo");
+    model_image_names_resolve_generations_with_placeholder_fallback();
+    sidebar.updateDeviceInfo(QStringLiteral("Michaels iPod"), QStringLiteral("Unbekanntes Modell"),
+                             1234, 100, 123456789, 5400000);
+    require(sidebar.deviceImageName() == QStringLiteral("iPodGeneric.png") &&
+                cover->property("ipodImage").toString() == QStringLiteral("iPodGeneric.png") &&
+                !cover->pixmap().isNull(),
+            "An unknown model did not fall back to the placeholder illustration");
+    sidebar.updateDeviceInfo(QStringLiteral("Michaels iPod"), QStringLiteral("iPod classic (6th Gen)"),
+                             1234, 100, 123456789, 5400000);
+    require(sidebar.deviceImageName() == QStringLiteral("iPod11-Silver.png"),
+            "Restoring the model did not restore its product photo");
     require(select && select->text() == QString::fromUtf8("Auswählen…") && sync &&
                 sync->text() == QString::fromUtf8("Sync-Einstellungen…"),
             "The command group of the reference is missing (sidebar.py:988-1020)");
@@ -385,6 +425,7 @@ void tag_fix_row_is_clickable() {
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
     try {
+        model_image_names_resolve_generations_with_placeholder_fallback();
         checks();
         tag_fix_row_is_clickable();
         std::cout << "Validated the sidebar structure, categories, callbacks, state lines and "
