@@ -1274,6 +1274,7 @@ Window::Window(bool english) : english_(english) {
     search_ = new QLineEdit; search_->setObjectName("librarySearch"); search_->setClearButtonEnabled(true); search_->setMinimumWidth(220); top->addWidget(search_); device_layout->addWidget(toolbar);
     table_ = new QTableView; table_->setObjectName("trackTable"); tracks_ = new TrackModel(this); table_->setModel(tracks_);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows); table_->setSelectionMode(QAbstractItemView::ExtendedSelection); table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table_->setFocusPolicy(Qt::NoFocus);
     table_->setAlternatingRowColors(false); table_->setShowGrid(false); table_->setWordWrap(false); table_->verticalHeader()->hide(); table_->verticalHeader()->setDefaultSectionSize(style::design::TEXT_ROW_HEIGHT);
     // The thumbnail size of the artwork column (MBListView.py:634-636: 32 px in a 44 px
     // column; the reference has no cover pane beside the list).
@@ -1583,10 +1584,11 @@ Window::Window(bool english) : english_(english) {
     podcast_toolbar_layout->addWidget(podcast_page_device_remove);
     podcast_toolbar_layout->addStretch(1);
     // "Podcastreihen" / "Neueste Podcasts" / "Geladene Podcasts" of the browser
-    // toolbar, plus the range box of the latest list. A flow layout wraps the buttons
-    // onto a second line on a narrow page instead of squeezing a label below its hint
-    // (the reference uses the same layout for its feed settings strip).
-    auto* podcast_modes = new FlowLayout(nullptr, 8);
+    // toolbar. A plain row: the page is wide enough, and a FlowLayout with a
+    // nullptr parent reports a 640x480 hint that covers the list behind it.
+    auto* podcast_modes = new QHBoxLayout();
+    podcast_modes->setContentsMargins(0, 0, 0, 0);
+    podcast_modes->setSpacing(4);
     podcast_mode_shows_ = new QPushButton;
     podcast_mode_shows_->setObjectName(QStringLiteral("podcastModeShows"));
     podcast_mode_shows_->setProperty("compact", true);
@@ -5527,16 +5529,11 @@ void Window::updatePodcastMode() {
                                             {Qt::DecorationRole});
     }
     if (podcast_tree_view_) podcast_tree_view_->viewport()->update();
-    // PC catalogue: subscribe + mode switch (Reihen/Neueste/Geladene). Device page:
-    // the row shows "Vom iPod entfernen…" instead — nothing to subscribe to there.
-    if (auto* sub = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
-        sub->setVisible(podcast_local_);
-    if (auto* remove = findChild<QPushButton*>(QStringLiteral("podcastPageDeviceRemove")))
-        remove->setVisible(!podcast_local_);
-    for (const char* name : {"podcastModeShows", "podcastModeLatest", "podcastModeLoaded",
-                             "podcastLatestRange"})
-        if (auto* pill = findChild<QWidget*>(QString::fromLatin1(name)))
-            pill->setVisible(podcast_local_);
+    // PC catalogue: subscribe + mode pills in one row. Device page: the whole
+    // toolbar row hides (its hidden pills kept a 640x480 ghost in the layout
+    // that covered the list); the device actions live in the context menu.
+    if (auto* bar = findChild<QWidget*>(QStringLiteral("podcastModeRow")))
+        bar->setVisible(podcast_local_);
     // The page size changed with the mode, so the "Mehr laden"/"Alle Folgen laden" row has
     // to follow right away: the limit alone does not hide the buttons (§95).
     updatePodcastEpisodeButtons();

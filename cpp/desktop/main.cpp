@@ -111,6 +111,9 @@ int main(int argc, char** argv) {
                                             : Qt::ColorScheme::Unknown);
     }
     deintunes::desktop::qt::Window window(language == "en"); window.show();
+    // Jedes Menü schaltet Icons getrennt: das Flag oben reicht nicht, jede
+    // Aktion braucht setIconVisibleInMenu — sonst bleibt der Slot leer.
+    for (auto* action : window.findChildren<QAction*>()) action->setIconVisibleInMenu(true);
     if (!restore_error.isEmpty()) {
         // stderr is not attached for a WIN32 target, so the failure is shown where
         // the user looks. The marker stays on disk: it is the evidence of what was

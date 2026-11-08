@@ -291,7 +291,8 @@ QMenuBar::item { background: transparent; padding: 8px 12px; border-radius: {con
 QMenuBar::item:selected { background: {surface_hover}; color: {text_primary}; }
 QMenuBar::item:disabled { color: {text_disabled}; }
 QMenu { background: {surface}; border: 1px solid {border_subtle}; border-radius: {control_radius}px; padding: 4px; }
-QMenu::item { padding: 6px 24px 6px 12px; border-radius: {control_radius}px; }
+QMenu::item { padding: 6px 24px 6px 28px; border-radius: {control_radius}px; }
+QMenu::icon { width: 16px; height: 16px; }
 QMenu::item:selected { background: {surface_hover}; color: {text_primary}; }
 QMenu::item:disabled { color: {text_disabled}; }
 QMenu::item:disabled:selected { background: transparent; color: {text_disabled}; }

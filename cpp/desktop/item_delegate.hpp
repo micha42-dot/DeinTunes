@@ -13,12 +13,16 @@
 namespace deintunes::desktop::qt {
 
 // Clears text and decoration from the option and returns the artwork for the caller to
-// paint. The selection, hover and background stay with the style.
+// paint. The selection, hover and background stay with the style. The focus bit
+// goes too: the port never paints a dotted focus frame on a clicked row —
+// selection is the state, not a rectangle.
 inline QIcon take_item_decoration(QStyleOptionViewItem& option) {
     const QIcon icon = option.icon;
     option.text.clear();
     option.icon = QIcon();
     option.features.setFlag(QStyleOptionViewItem::HasDecoration, false);
+    option.state.setFlag(QStyle::State_HasFocus, false);
+    option.state.setFlag(QStyle::State_KeyboardFocusChange, false);
     return icon;
 }
 
