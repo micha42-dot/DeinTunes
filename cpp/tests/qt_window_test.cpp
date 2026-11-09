@@ -107,7 +107,7 @@ Bytes database(std::size_t count, const std::vector<std::string>& extra_playlist
     }
     // The removal and authoring pipelines need the master playlist of dataset 2;
     // it lists every track in order, like a real device. It stays untitled so the
-    // sidebar keeps exercising the reference's "Unk iPod" fallback (app.py:1456).
+    // sidebar exercises the generic device-name fallback.
     RecordDocument master; master.header = header("mhyp", 108); set_record_unsigned(master, "playlist_id", 1);
     set_record_unsigned(master, "master_flag", 1);
     for (std::size_t i = 0; i < count; ++i) {
@@ -211,8 +211,7 @@ void checks() {
     require(table->iconSize() == QSize(32, 32), "The artwork column lost its thumbnail size");
     // Without an open PC library no library action can act; they are visibly greyed
     // instead of looking clickable.
-    require(!window.findChild<QPushButton*>("libraryRescan")->isEnabled() &&
-                !window.findChild<QPushButton*>("libraryEditTags")->isEnabled() &&
+    require(!window.findChild<QAction*>("libraryRescanAction")->isEnabled() &&
                 !window.findChild<QAction*>("libraryEditTagsAction")->isEnabled() &&
                 !window.findChild<QAction*>("libraryRemoveAction")->isEnabled() &&
                 !window.findChild<QAction*>("transferToIpodAction")->isEnabled(),
@@ -477,8 +476,9 @@ void checks() {
     require(window.currentPage() == kPageDevice,
             "A locked device category changed the page");
     window.setPage(kPageLibrary);
-    require(window.findChild<QLabel*>("libraryPageTitle")->text() == "Library",
-            "The library page is not labelled in the active language");
+    require(window.findChild<QLabel*>("libraryPageTitle")->text() == "Playlists",
+            qPrintable(QStringLiteral("Library page title is '%1' instead of the expected active category")
+                .arg(window.findChild<QLabel*>("libraryPageTitle")->text())));
     // The right sidebar's rows belong to the mounted iPod, so "Podcasts" is greyed
     // without one; the PC's subscriptions are the left pane's row (podsyncHeader.py:70).
     require(!window.findChild<QPushButton*>("sidebarCategory1")->isEnabled(),
@@ -558,8 +558,8 @@ void checks() {
     window.findChild<QPushButton*>("libraryPodcastBack")->click(); settle(window);
     window.setEnglish(true);
     window.setPage(kPageDevice);
-    require(window.findChild<QLabel*>("sidebarDeviceName")->text() == "Unk iPod",
-            "The sidebar does not name the opened library (app.py:1456 fallback)");
+    require(window.findChild<QLabel*>("sidebarDeviceName")->text() == "iPod",
+            "The sidebar does not provide a generic name for the opened device library");
     // "Auf diesem PC -> Podcasts" is the one PC row that needs no index: the host
     // subscriptions are the PC's own file (localCategoryReady). Every other row opens
     // the library page as well; its empty state offers the action that creates the
@@ -571,6 +571,11 @@ void checks() {
     pc_music->click(); settle(window);
     require(window.currentPage() == kPageLibrary,
             "The PC music row did not open the library page");
+    require(window.findChild<QWidget*>("libraryEmpty")->isVisible() &&
+                !window.findChild<QWidget*>("librarySplit")->isVisible(),
+            "A PC category without a PC index displays the iPod's rows under a new heading");
+    require(!window.findChild<QAction*>("deleteSelection")->isEnabled(),
+            "An empty PC page offers deleting a hidden device selection");
     pc_podcasts->click(); settle(window);
     require(window.currentPage() == kPagePodcasts,
             "The PC podcast row did not open the podcast page");
@@ -589,6 +594,48 @@ void checks() {
     QAbstractItemModelTester pcTester(pc_tree->model(), QAbstractItemModelTester::FailureReportingMode::Fatal);
     window.openHostIndex(host); settle(window);
     require(window.lastError().isEmpty() && table->model()->rowCount() == 1 && window.trackModel()->track(0)->title == "PC Track 1", "PC view did not start with music titles from its completed scan");
+    // Repeated PC navigation must switch the visible page and its real rows,
+    // including when Podcasts is picked while the previous query is pending.
+    {
+        auto* movie = window.findChild<QPushButton*>("libraryLocal4");
+        auto* podcasts = window.findChild<QPushButton*>("libraryLocal1");
+        auto* music = window.findChild<QPushButton*>("libraryLocal0");
+        auto* audiobook = window.findChild<QPushButton*>("libraryLocal2");
+        auto* back = window.findChild<QPushButton*>("libraryPodcastBack");
+        for (int repeat = 0; repeat < 12; ++repeat) {
+            movie->click();
+            podcasts->click(); // intentionally do not wait for the movie query
+            settle(window);
+            require(window.currentPage() == kPagePodcasts &&
+                        window.findChild<QWidget*>("pagePodcasts")->isVisible(),
+                    "A pending PC category query replaced the chosen podcast page");
+            back->click(); settle(window);
+            music->click(); settle(window);
+            require(window.currentPage() == kPageLibrary &&
+                        window.findChild<QWidget*>("librarySplit")->isVisible() &&
+                        window.trackModel()->rowCount() == 1 &&
+                        window.trackModel()->track(0)->title == "PC Track 1",
+                    "Repeated PC navigation changed the music label without restoring its rows");
+            audiobook->click(); settle(window);
+            require(window.trackModel()->rowCount() == 1 &&
+                        window.trackModel()->track(0)->title == "PC Track 3",
+                    "Repeated PC navigation retained another category's rows");
+        }
+        music->click(); settle(window);
+        // The shared track model must switch back from device data even when
+        // its hidden PC tree already remembers this exact category.
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            window.openDatabase(file); settle(window);
+            music->click(); settle(window);
+            require(window.currentPage() == kPageLibrary && window.trackModel()->rowCount() == 1 &&
+                        window.trackModel()->track(0)->title == "PC Track 1",
+                    "The PC category changed its heading but retained the active device source");
+            require(music->isChecked(), "The active PC category is not marked");
+            for (int category = 0; category < 7; ++category)
+                require(!window.findChild<QPushButton*>(QStringLiteral("sidebarCategory%1").arg(category))->isChecked(),
+                        "A PC page simultaneously highlights an inactive iPod category");
+        }
+    }
     // The opened PC collection is remembered so the next start does not ask for it
     // (infrastructure/local_index.py:69-74).
     {
@@ -628,6 +675,10 @@ void checks() {
     window.openHostIndex(host);
     settle(window);
     auto* playlist_list = window.findChild<QListWidget*>(QStringLiteral("libraryPlaylists"));
+    require(playlist_list && !playlist_list->isVisible(),
+            "Stored playlists squeeze the Music title view into an extra navigation column");
+    window.findChild<QPushButton*>(QStringLiteral("libraryLocal6"))->click();
+    settle(window);
     require(playlist_list != nullptr && playlist_list->isVisible() && playlist_list->count() == 1,
             "A created playlist does not appear in the navigation list");
     require(playlist_list->item(0)->toolTip().startsWith(QStringLiteral("Playlist")),
@@ -639,6 +690,8 @@ void checks() {
     auto* library_view = window.findChild<QTableView*>(QStringLiteral("libraryTable"));
     require(library_view != nullptr && library_view->model()->rowCount() == 0,
             "Picking a playlist did not filter the list to its members");
+    require(playlist_list->isVisible() && window.findChild<QPushButton*>("libraryPlaylistsNew")->isVisible(),
+            "An empty playlist hides the navigator and prevents switching or creating playlists");
     playlist_list->setCurrentRow(-1);
     settle(window);
     require(library_view->model()->rowCount() == 1,
@@ -723,13 +776,17 @@ void checks() {
     // With a selected local row the same actions become clickable; without one they
     // stay greyed. The library table drives them, not the device list.
     library_view->setCurrentIndex(library_view->model()->index(0, 0)); settle(window);
-    require(window.findChild<QPushButton*>("libraryRescan")->isEnabled() &&
-                window.findChild<QPushButton*>("libraryEditTags")->isEnabled() &&
+    require(window.findChild<QAction*>("libraryRescanAction")->isEnabled() &&
                 window.findChild<QAction*>("libraryEditTagsAction")->isEnabled() &&
                 window.findChild<QAction*>("libraryRemoveAction")->isEnabled(),
             "The library actions stay greyed although a local row is selected");
     // ── status line under the list (localMusicBrowser.py:341) ──────────────
     auto* library_table = window.findChild<QTableView*>("libraryTable");
+    for (int column = 0; column < window.trackModel()->columnCount(); ++column)
+        if (window.trackModel()->columns()[static_cast<std::size_t>(column)].column == TrackModel::Column::year)
+            require(library_table->columnWidth(column) >=
+                        library_table->fontMetrics().horizontalAdvance(QStringLiteral("2026")) + 28,
+                    "The year column clips four-digit years at the current text scale");
     auto* library_proxy = library_table ? qobject_cast<QSortFilterProxyModel*>(library_table->model()) : nullptr;
     require(library_proxy && library_proxy->sourceModel() == window.trackModel(),
             "The library page does not show the open collection");
@@ -1104,8 +1161,39 @@ void checks() {
         // ── the sync page previews the storage rules (syncReview.py) ───────
         auto sync_action = window.findChild<QAction*>("syncPlan");
         require(sync_action && sync_action->isEnabled(), "An open device does not offer the sync plan");
+        // The menu now opens per-device settings, not the legacy preview page.
+        // Dismiss the real modal from its event loop so offscreen QA cannot hang.
+        bool sync_settings_shown = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* dialog = window.findChild<QDialog*>(QStringLiteral("syncSettingsDialog"));
+            sync_settings_shown = dialog && dialog->isVisible() &&
+                dialog->findChild<QComboBox*>(QStringLiteral("syncMusicMode")) &&
+                dialog->findChild<QComboBox*>(QStringLiteral("syncPodcastMode"));
+            if (dialog) dialog->reject();
+        });
         sync_action->trigger(); settle(window);
-        require(window.currentPage() == kPageSync, "The sync action did not open the sync page");
+        require(sync_settings_shown, "The sync action did not open per-device settings");
+        // A connected iPod remains configurable while browsing the PC library.
+        window.openHostIndex(host); settle(window);
+        const auto page_before_settings = window.currentPage();
+        auto* sync_button = window.findChild<QPushButton*>("sidebarSyncSettings");
+        require(sync_action->isEnabled() && sync_button && sync_button->isEnabled(),
+                "PC navigation disables the connected iPod's sync settings");
+        for (int entry = 0; entry < 2; ++entry) {
+            sync_settings_shown = false;
+            QTimer::singleShot(0, &window, [&] {
+                auto* dialog = window.findChild<QDialog*>(QStringLiteral("syncSettingsDialog"));
+                sync_settings_shown = dialog && dialog->isVisible();
+                if (dialog) dialog->reject();
+            });
+            if (entry == 0) sync_button->click(); else sync_action->trigger();
+            settle(window);
+            require(sync_settings_shown && window.currentPage() == page_before_settings &&
+                        window.trackModel()->track(0)->title == "PC Track 1",
+                    "Sync settings from a PC page failed or replaced the active PC library");
+        }
+        window.openDatabase(device + "/iPod_Control/iTunes/iTunesDB"); settle(window);
+        window.setPage(kPageSync); settle(window);
         auto sync_text = window.findChild<QLabel*>("syncPlanText");
         require(sync_text && !sync_text->text().isEmpty(), "The sync page shows no plan");
         require(sync_text->text().contains("Abgleich Sendung"),
@@ -1131,7 +1219,8 @@ void checks() {
     require(player_bar && player_bar->parentWidget() != header && !player_bar->isVisible(),
             "An idle player occupies the header or remains visible");
     const auto* volume = window.findChild<QSlider*>("playbackVolume");
-    require(volume && !volume->isEnabled(), "The unimplemented volume control is interactive");
+    require(volume && !volume->isEnabled() && volume->value() == 70,
+            "An idle volume control is interactive or has no initial level");
     for (const auto* name : {"playbackPrevious", "playbackToggle", "playbackNext"}) {
         const auto* transport = window.findChild<QToolButton*>(name);
         require(transport && !transport->icon().isNull(), "A transport button depends on a missing font glyph");
@@ -1163,9 +1252,9 @@ void checks() {
     require(window.findChild<QWidget*>("contentPane") != nullptr,
             "The content pane is missing");
     // The sidebar sits in the scrollable device pane (window_layout.py:72-84).
-    require(window.findChild<QWidget*>("podsyncDevicePane") &&
-                window.findChild<QWidget*>("podsyncDevicePane")->width() == 306,
-            "The device pane does not follow window_layout.py");
+    const auto* device_pane = window.findChild<QScrollArea*>("podsyncDevicePane");
+    require(device_pane && device_pane->viewport()->width() >= sidebar->width(),
+            "The device pane clips its content horizontally");
     // ── Local playlists of the reference store (application/local_playlists.py) ──
     auto* playlist_menu = window.findChild<QMenu*>("playlistMenu");
     auto* new_playlist = window.findChild<QAction*>("newPlaylist");
@@ -1224,6 +1313,15 @@ void checks() {
     // ── settings page (settings_store.hpp) ─────────────────────────────────
     auto* settings_language = window.findChild<QComboBox*>("settingsLanguage");
     auto* settings_theme = window.findChild<QComboBox*>("settingsTheme");
+    window.findChild<QAction*>("theme2")->trigger(); settle(window);
+    require(settings_theme && settings_theme->currentIndex() == 2,
+            "Theme menu and settings control disagree");
+    {
+        QFile stored(window.findChild<QLabel*>("settingsPath")->text());
+        require(stored.open(QIODevice::ReadOnly), "Theme menu did not save its preference");
+        require(QJsonDocument::fromJson(stored.readAll()).object().value("theme_mode").toString() == "dark",
+                "Theme menu does not persist across restarts");
+    }
     auto* settings_log = window.findChild<QLineEdit*>("settingsLogDir");
     require(settings_language && settings_theme && settings_log && settings_language->count() == 2 &&
                 settings_theme->count() == 3,
@@ -1374,7 +1472,7 @@ void checks() {
         QStringList entries;
         for (auto* action : library_menu->actions())
             if (!action->isSeparator()) entries << action->objectName();
-        require(entries == QStringList{"musicFolders", "libraryMaintenance", "openDatabase", "openHostIndex"},
+        require(entries == QStringList{"musicFolders", "libraryRescanAction", "libraryMaintenance", "openDatabase", "openHostIndex"},
                 (QStringLiteral("The Library submenu does not list maintenance and open commands: ") +
                  entries.join(QStringLiteral(", ")))
                     .toStdString()
@@ -1431,15 +1529,19 @@ void checks() {
                 window.findChild<QAction*>("storageManagement")->isEnabled() &&
                 window.findChild<QAction*>("deviceBackups")->isEnabled(),
             "The iPod menu does not offer the device scan, storage and backups");
+    // Open the PC source through its navigation, rather than exposing the
+    // shared device model by setting only the library page index.
+    window.findChild<QPushButton*>("libraryLocal0")->click(); settle(window);
     // ── toolbar of the library page (localMusicBrowser.py:141-160) ─────────
     auto* library_filter = window.findChild<QLineEdit*>("libraryFilter");
     auto* library_view = window.findChild<QComboBox*>("libraryView");
     require(library_filter && library_view && library_view->count() == 4,
             "The library page lacks the search field or the view box");
-    require(window.findChild<QPushButton*>("libraryRescan") != nullptr &&
-                window.findChild<QPushButton*>("libraryEditTags") != nullptr &&
+    require(window.findChild<QPushButton*>("libraryRescan") == nullptr &&
+                window.findChild<QPushButton*>("libraryEditTags") == nullptr &&
+                window.findChild<QAction*>("libraryRescanAction") != nullptr &&
                 window.findChild<QComboBox*>("librarySort") == nullptr,
-            "The library toolbar does not follow the reference layout");
+            "Library maintenance commands are missing or still crowd the page toolbar");
     // localMusicBrowser.py:380-390: the library context menu carries its commands, and
     // the transfer entry is the access point for the reference's drop gesture
     // (app.py:3241-3327). The sidebar is the drop target of window_layout.py:72-81.
@@ -1658,25 +1760,27 @@ void checks() {
                                             ? poll->parentWidget()->objectName()
                                             : QStringLiteral("<none>"))));
         }
-        // The fourth view ("Geladene Podcasts") sits next to the two the page already has
-        // and lists what is already here - on the device the episodes that sit on the iPod.
+        // Device presentation choices live in the menu; the PC-only mode pills
+        // stay hidden. Downloaded lists the episodes already on this iPod.
         {
             auto* loaded_button = window.findChild<QPushButton*>("podcastModeLoaded");
             auto* shows_button = window.findChild<QPushButton*>("podcastModeShows");
-            require(loaded_button && shows_button && loaded_button->isVisible(),
-                    "The page does not offer the downloaded view");
+            auto* loaded_action = window.findChild<QAction*>("podcastLoaded");
+            require(loaded_button && shows_button && !loaded_button->isVisible() &&
+                        loaded_action && loaded_action->isEnabled(),
+                    "The device does not offer its downloaded view through the menu");
             auto* model = static_cast<PodcastTreeModel*>(page_tree->model());
-            loaded_button->click();
+            loaded_action->trigger();
             settle(window);
             require(model->presentation() == PodcastPresentation::loaded,
                     "The downloaded view did not switch the list");
-            require(loaded_button->isChecked() && !shows_button->isChecked(),
-                    "The downloaded button does not mark the active view");
+            require(loaded_action->isChecked() && !series->isChecked(),
+                    "The downloaded menu item does not mark the active view");
             const auto loaded_row =
                 model->data(model->index(0, 0), PodcastTreeModel::ShowTitleRole).toString();
             require(model->rowCount() > 0 && !loaded_row.isEmpty(),
                     "The downloaded view lists no episode of the device");
-            shows_button->click();
+            series->trigger();
             settle(window);
             require(model->presentation() == PodcastPresentation::shows,
                     "The series view did not come back");
@@ -1968,8 +2072,8 @@ void checks() {
     // `ui-shots` developer tool runs the same comparison and names the path.
     window.resize(1200, 800);
     for (int i = 0; i < 20; ++i) QApplication::processEvents(QEventLoop::AllEvents, 20);
-    // The column layout fills the visible list instead of ending under the pane edge
-    // (the stored widths come from the reference's wider window).
+    // Columns fit when possible; narrow layouts keep readable headers and offer
+    // horizontal scrolling rather than squeezing duration/date cells to 44 px.
     {
         window.setPage(kPageLibrary);
         for (int i = 0; i < 10; ++i) QApplication::processEvents(QEventLoop::AllEvents, 20);
@@ -1986,7 +2090,9 @@ void checks() {
                                  .arg(list->viewport()->width())
                                  .arg(layout)
                                  .toStdString();
-        require(sum <= list->viewport()->width() + 4, message.c_str());
+        require(sum <= list->viewport()->width() + 4 ||
+                    (list->horizontalScrollBar()->maximum() > 0 && list->horizontalScrollBar()->isVisible()),
+                message.c_str());
     }
     {
         QStringList squeezed;

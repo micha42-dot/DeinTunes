@@ -245,6 +245,15 @@ void SettingsStore::setQuickActions(bool value) {
     document_.insert(QStringLiteral("podsync_quick_actions"), value);
 }
 
+int SettingsStore::playbackVolume() const {
+    const auto value = document_.value(QStringLiteral("playback_volume"));
+    const int number = value.toInt(-1);
+    return value.isDouble() && value.toDouble() == number && number >= 0 && number <= 100 ? number : 70;
+}
+void SettingsStore::setPlaybackVolume(int value) {
+    document_.insert(QStringLiteral("playback_volume"), std::clamp(value, 0, 100));
+}
+
 QString SettingsStore::backupDirectory() const { return string_value(document_, "backup_dir"); }
 
 void SettingsStore::setBackupDirectory(const QString& value) {

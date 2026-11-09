@@ -5,6 +5,7 @@
 // tag-fix state, the save indicator, the device block and the language switch.
 #include "sidebar.hpp"
 #include "cover_art.hpp"
+#include "design.hpp"
 #include <QApplication>
 #include <QEventLoop>
 #include <QLabel>
@@ -110,6 +111,13 @@ void checks() {
     require(category(sidebar, kSidebarPodcastCategory)->isChecked() &&
                 !category(sidebar, kSidebarMusicCategory)->isChecked(),
             "The selected row is not the only checked row");
+    sidebar.setNavigationActive(false);
+    require(sidebar.selectedCategory() == kSidebarPodcastCategory && reported.size() == 1 &&
+                !category(sidebar, kSidebarPodcastCategory)->isChecked(),
+            "An inactive device pane loses its history, emits navigation or remains highlighted");
+    sidebar.setNavigationActive(true);
+    require(category(sidebar, kSidebarPodcastCategory)->isChecked() && reported.size() == 1,
+            "Returning to the device pane does not restore its selection quietly");
     sidebar.selectCategory(kSidebarPodcastCategory, true);
     require(reported.size() == 2 && reported.back() == kSidebarPodcastCategory,
             "force_emit did not repeat the current category");
@@ -175,7 +183,7 @@ void checks() {
     // ran past the sidebar width and lost its end.
     require(tag_badge->text() == QStringLiteral("(12)") && tag_badge->isVisible(),
             "The tag-fix count is not shown as the reference badge");
-    require(tag_fixes->toolTip() == QString::fromUtf8("Normalisierbare Tag-Änderungen: 12 fields bei 3 tracks.") &&
+    require(tag_fixes->toolTip() == QString::fromUtf8("Normalisierbare Tag-Änderungen: 12 Felder bei 3 Titeln.") &&
                 tag_badge->toolTip() == tag_fixes->toolTip(),
             "The tag-fix tooltip does not match the reference sentence");
     settle();
@@ -212,7 +220,7 @@ void checks() {
     require(name->toolTip() == QStringLiteral("Michaels iPod"), "The device name lost its tooltip");
     require(detail->isVisible() && detail->text() == QStringLiteral("iPod classic (6th Gen)"),
             "The device model is not shown");
-    require(summary->isVisible() && summary->text() == QString::fromUtf8("1,234 Titel · 1.5 Stunden"),
+    require(summary->isVisible() && summary->text() == QString::fromUtf8("1.234 Titel · 1,5 Stunden"),
             "The library summary does not match the reference format");
     require(sidebar.ejectAvailable(), "A connected device does not enable eject");
 
@@ -270,6 +278,13 @@ void checks() {
     require(sidebar.selectedCategory() == kSidebarVideoCategory && reported.empty() &&
                 category(sidebar, kSidebarVideoCategory)->isChecked(),
             "markCategory reported a change or left the row unchecked");
+    sidebar.markCategory(kSidebarMusicCategory);
+    sidebar.setNavigationActive(false);
+    sidebar.selectCategory(kSidebarMusicCategory);
+    require(reported.size() == 1 && reported.back() == kSidebarMusicCategory,
+            "Clicking the last device category from a PC page does not reactivate its view");
+    sidebar.setNavigationActive(true);
+    reported.clear();
     sidebar.selectCategory(kSidebarMusicCategory);
     require(tech_toggle && tech_details && tech_details->isHidden(),
             "The technical details do not start collapsed (sidebar.py:343)");
@@ -284,6 +299,13 @@ void checks() {
             "The storage meter does not quote the reference (sidebar.py:731)");
     require(database_value->text() == QString::fromUtf8("3% belegt") && database_bar->isVisible(),
             "The database meter does not quote the reference (sidebar.py:815)");
+    for (const auto theme : {style::Theme::dark, style::Theme::light, style::Theme::dark}) {
+        style::apply_theme(&sidebar, theme); settle();
+        auto* manage = sidebar.findChild<QPushButton*>(QStringLiteral("storageManageButton"));
+        const auto bottom = database_bar->mapTo(manage, QPoint(0, database_bar->height()));
+        require(bottom.y() <= manage->height(),
+                "A theme change clips the database storage meter inside its button");
+    }
     require(sidebar.technicalValue(QStringLiteral("Model #")) == QStringLiteral("MB029"),
             "A technical row did not take its value (sidebar.py:596)");
     tech_toggle->click();
@@ -325,14 +347,15 @@ void checks() {
             "The English category labels are missing");
     require(eject->text() == QStringLiteral("Eject") && eject->toolTip() == QStringLiteral("Safely eject iPod"),
             "The English eject line is missing");
-    require(summary->text() == QStringLiteral("1,234 tracks · 1.5 hours"),
+    require(summary->text() == QStringLiteral("1,234 tracks · 1.5 hours") &&
+                tag_fixes->text() == QStringLiteral("Normalize tags"),
             "The English library summary is missing");
     require(name->text() == QStringLiteral("Michaels iPod") && eject->isEnabled() && tag_fixes->isEnabled(),
             "The language switch dropped the stored state");
     sidebar.retranslate(false);
     require(category(sidebar, kSidebarMusicCategory)->text() == QString::fromUtf8("Musik") &&
                 eject->text() == QString::fromUtf8("Auswerfen") &&
-                summary->text() == QString::fromUtf8("1,234 Titel · 1.5 Stunden"),
+                summary->text() == QString::fromUtf8("1.234 Titel · 1,5 Stunden"),
             "Switching back to German did not rebuild the labels");
 
     // ── save indicator (sidebar.py:856) ───────────────────────────────────

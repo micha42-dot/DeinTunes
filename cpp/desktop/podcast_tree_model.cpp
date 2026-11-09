@@ -37,9 +37,12 @@ bool loaded_episode(const PodcastEpisode& episode) {
 
 PodcastTreeModel::PodcastTreeModel(QObject* parent) : QAbstractItemModel(parent) {}
 
-std::vector<int> PodcastTreeModel::visibleEpisodes(int feed_row) const {
-    std::vector<int> rows;
-    if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= feeds_.size()) return rows;
+const std::vector<int>& PodcastTreeModel::visibleEpisodes(int feed_row) const {
+    static const std::vector<int> empty;
+    if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= feeds_.size()) return empty;
+    auto& cached = visible_[static_cast<std::size_t>(feed_row)];
+    if (cached) return *cached;
+    auto& rows = cached.emplace();
     const auto& episodes = feeds_[static_cast<std::size_t>(feed_row)].episodes;
     rows.reserve(episodes.size());
     // The "unplayed" presentation filters by itself; the tree only when the
@@ -58,6 +61,9 @@ std::vector<int> PodcastTreeModel::visibleEpisodes(int feed_row) const {
 
 void PodcastTreeModel::rebuildLatest() {
     latest_.clear();
+    // A grouped show never reads this flat order. Defer the catalogue-wide sort
+    // until a flat presentation actually needs it.
+    if (presentation_ == PodcastPresentation::shows) return;
     // "Neueste Podcasts" range: the page offers 7/14/90/365 days or every episode.
     const auto newest = latest_days_ > 0
                             ? static_cast<double>(std::time(nullptr) - latest_days_ * 86400)
@@ -116,6 +122,7 @@ bool PodcastTreeModel::has_details(int feed_row, int episode_row) const {
 void PodcastTreeModel::replace(std::vector<PodcastFeed> feeds) {
     beginResetModel();
     feeds_ = std::move(feeds);
+    visible_.clear(); visible_.resize(feeds_.size());
     fetched_.assign(feeds_.size(), 0);
     description_fetched_.clear();
     clearCardExpansion();
@@ -143,6 +150,7 @@ void PodcastTreeModel::presentation(PodcastPresentation mode) {
     if (presentation_ == mode) return;
     beginResetModel();
     presentation_ = mode;
+    visible_.clear(); visible_.resize(feeds_.size());
     // "Ungespielt" filters inside visibleEpisodes(), so the flat list has to be
     // rebuilt; the tree's lazy children are rebuilt on the next expand.
     fetched_.assign(feeds_.size(), 0);
@@ -156,6 +164,7 @@ void PodcastTreeModel::unplayedOnly(bool only) {
     if (unplayed_only_ == only) return;
     beginResetModel();
     unplayed_only_ = only;
+    visible_.clear(); visible_.resize(feeds_.size());
     fetched_.assign(feeds_.size(), 0);
     description_fetched_.clear();
     expanded_cards_.clear();
@@ -250,7 +259,7 @@ QModelIndex PodcastTreeModel::index(int row, int column, const QModelIndex& pare
         return createIndex(0, column, description_id(feed_row, episode_row));
     }
     const auto feed_row = static_cast<int>(parent_id);
-    const auto episodes = visibleEpisodes(feed_row);
+    const auto& episodes = visibleEpisodes(feed_row);
     if (feed_row < 0 || static_cast<std::size_t>(feed_row) >= fetched_.size()) return {};
     const auto materialised = static_cast<std::size_t>(
         std::clamp(fetched_[static_cast<std::size_t>(feed_row)], 0,
@@ -269,7 +278,7 @@ QModelIndex PodcastTreeModel::parent(const QModelIndex& index) const {
     if ((id & k_description_marker) == 0) return showIndex(feed_row);
     // A description row hangs below its episode, whose view row is its position
     // among the visible episodes.
-    const auto episodes = visibleEpisodes(feed_row);
+    const auto& episodes = visibleEpisodes(feed_row);
     const auto found = std::find(episodes.begin(), episodes.end(), episode_row);
     if (found == episodes.end()) return {};
     const auto row = static_cast<int>(std::distance(episodes.begin(), found));
@@ -445,7 +454,7 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
         // The flat list has no show row above the episode, so the row itself names
         // the show, the date and the length for the card delegate.
         if (role == ShowTitleRole) return QString::fromStdString(feed.title);
-        if (role == DateTextRole) return podcast_date_label(episode->pub_date);
+        if (role == DateTextRole) return podcast_date_label(episode->pub_date, english_);
         if (role == DurationTextRole)
             return podcast_duration_minutes_label(episode->duration_seconds, english_);
         if (role == ExpandedRole) return cardExpanded(place.feed, place.episode);
@@ -490,7 +499,7 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     if (role != Qt::DisplayRole) return {};
     switch (index.column()) {
     case 0: return QString::fromStdString(episode->title);
-    case 1: return podcast_date_label(episode->pub_date);
+    case 1: return podcast_date_label(episode->pub_date, english_);
     case 2: return podcast_duration_label(episode->duration_seconds);
     case 3: return podcast_status_label(episode->status, english_);
     default: return {};

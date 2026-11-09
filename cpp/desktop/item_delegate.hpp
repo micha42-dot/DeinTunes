@@ -15,11 +15,27 @@
 
 namespace deintunes::desktop::qt {
 
-class TrackRowDelegate final : public QStyledItemDelegate {
+// Share the stylesheet's opaque selection wash. Translucent overlays on native
+// selection depend on Windows' focus palette and can obscure custom row text.
+inline void paint_item_background(QPainter* painter, const QStyleOptionViewItem& option,
+                                  const QModelIndex& index) {
+    const bool selected = option.state & QStyle::State_Selected;
+    const bool hovered = option.state & QStyle::State_MouseOver;
+    painter->fillRect(option.rect, QColor(selected ? style::selection() :
+                                         hovered ? style::surface_hover() : style::canvas()));
+    if (selected && index.column() == 0)
+        painter->fillRect(QRect(option.rect.left(), option.rect.top(), 2, option.rect.height()),
+                          QColor(style::accent()));
+}
+
+class TrackRowDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
-        QStyledItemDelegate::paint(painter, option, index);
+        auto clean = option;
+        clean.state.setFlag(QStyle::State_HasFocus, false);
+        clean.state.setFlag(QStyle::State_KeyboardFocusChange, false);
+        QStyledItemDelegate::paint(painter, clean, index);
         if (index.column() == 0 && (option.state & QStyle::State_Selected))
             painter->fillRect(QRect(option.rect.left(), option.rect.top(), 2, option.rect.height()), QColor(style::accent()));
     }

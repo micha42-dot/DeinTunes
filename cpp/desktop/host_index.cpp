@@ -170,6 +170,20 @@ std::shared_ptr<const LibrarySnapshot> read_host_index(const std::filesystem::pa
         if (!valid_date) fail("Invalid PC track date");
         LibraryTrack row{static_cast<std::uint32_t>(id), {}, number(metadata, "duration_ms"), mac_date(added), {}, {},
             text(metadata, "title"), text(metadata, "artist"), text(metadata, "album"), text(metadata, "genre"), category(metadata), {}, local_path};
+        // The evaluator consumes the real media bitmask, not the browser enum.
+        // Previously every PC row left this field unavailable, so Media Kind
+        // rules failed even though browsing classified the same rows correctly.
+        switch (row.category) {
+        case MediaCategory::music: row.media_type = 1; break;
+        case MediaCategory::movies: row.media_type = 2; break;
+        case MediaCategory::podcasts: row.media_type = 4; break;
+        case MediaCategory::audiobooks: row.media_type = 8; break;
+        case MediaCategory::tv_shows: row.media_type = 0x40; break;
+        case MediaCategory::videos:
+            if (text(metadata, "video_kind") == "music_video") row.media_type = 0x20;
+            break;
+        case MediaCategory::unknown: break;
+        }
         if (const auto released = number(metadata, "date_released")) row.date_released_mac = mac_date(static_cast<double>(*released));
         LibrarySearchKeys keys;
         const std::optional<std::string>* fields[]{&row.title, &row.artist, &row.album, &row.genre};

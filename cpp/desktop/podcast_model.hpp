@@ -13,8 +13,8 @@ namespace deintunes::desktop::qt {
 
 // Localized episode status; unknown values are shown verbatim.
 QString podcast_status_label(const std::string& status, bool english);
-// "yyyy-MM-dd" for a feed timestamp, empty when it carries none.
-QString podcast_date_label(std::int64_t unix_seconds);
+// Human-readable publication date in the UI language; no date stays empty.
+QString podcast_date_label(std::int64_t unix_seconds, bool english = false);
 // The text of a feed description: tags removed, the usual entities decoded and
 // whitespace collapsed (podcasts/text.py:description_text).
 QString podcast_plain_description(const std::string& html);
@@ -61,6 +61,7 @@ class PodcastEpisodeModel final : public QAbstractTableModel {
 public:
     // Role the "only unplayed" filter reads.
     static constexpr int ListenedRole = Qt::UserRole + 1;
+    static constexpr int PublishedRole = Qt::UserRole + 2;
     explicit PodcastEpisodeModel(QObject* parent = nullptr);
     int rowCount(const QModelIndex& parent = {}) const override;
     int columnCount(const QModelIndex& parent = {}) const override;
@@ -84,6 +85,7 @@ public:
     bool unplayedOnly() const { return unplayed_only_; }
 protected:
     bool filterAcceptsRow(int source_row, const QModelIndex& source_parent) const override;
+    bool lessThan(const QModelIndex& left, const QModelIndex& right) const override;
 private:
     bool unplayed_only_ = false;
 };

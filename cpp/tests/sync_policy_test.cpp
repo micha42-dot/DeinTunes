@@ -791,11 +791,6 @@ void check_dialog_widgets() {
             "playlists gained a mode row instead of staying manual");
     auto* folders = dialog.findChild<QListWidget*>(QStringLiteral("syncFolders"));
     require(folders != nullptr && folders->count() == 1, "the folder list is missing");
-    auto* explanation = dialog.findChild<QLabel*>(QStringLiteral("syncExplanation"));
-    require(explanation != nullptr && !explanation->text().isEmpty(), "the explanation is missing");
-    auto* note = dialog.findChild<QLabel*>(QStringLiteral("syncPlaylistNote"));
-    require(note != nullptr && note->text().contains(QStringLiteral("Playlists bleiben manuell")),
-            "the playlist note is missing");
     require(dialog.policy().music == SyncMode::mirror && dialog.policy().podcasts == PodcastMode::rules,
             "the dialog lost a stored mode");
     require(dialog.folders().size() == 1, "the dialog lost a stored folder");

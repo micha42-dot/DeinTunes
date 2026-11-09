@@ -436,6 +436,7 @@ private:
     // the library index. The files themselves stay.
     void deleteSelection();
     void updateDeviceActions();
+    void updateNavigationSelection();
     // One bit per sidebar row (kSidebar*Category): the mounted iPod or the PC index
     // carries that kind. Rows without content stay visible but unclickable - the
     // template only gates them by an open device (sidebar.py:1165-1174).
@@ -780,9 +781,8 @@ private:
     // The bar lives in the header, not in QMainWindow's menu area
     // (podsyncHeader.py:31-33, window_layout.py:16).
     QMenuBar* header_menus_ = nullptr;
-    // DeinTunes 2026 playback bar: the heart of the header. Artwork + title
-    // + timeline in the middle, transport on its left, volume on its right.
-    // Uses the existing LocalPlayer/PlaybackStore — UI only, no new engine.
+    // Bottom playback bar, visible only for active playback (including pause).
+    // LocalPlayer drives transport/volume; PlaybackStore owns listening state.
     QWidget* playback_bar_ = nullptr;
     QLabel* playback_artwork_ = nullptr;
     QLabel* playback_title_ = nullptr;
@@ -842,14 +842,12 @@ private:
                 *library_empty_new_smart_ = nullptr, *library_empty_reset_ = nullptr;
     // localPlaylists.py:165 navigation.addWidget(self.list, 1): the playlist list sits
     // in the navigation pane, above it a small heading.
-    QLabel* library_playlists_header_ = nullptr;
     QListWidget* library_playlists_ = nullptr;
     QPushButton* library_playlists_new_ = nullptr;
     // Device page: the same list panel for the iPod's own playlists
     // (playlistBrowser.py:1795-1815). It only appears for the playlists category - the
     // device's other categories keep the page without it.
     QWidget* device_playlist_pane_ = nullptr;
-    QLabel* device_playlists_header_ = nullptr;
     QListWidget* device_playlists_ = nullptr;
     bool device_playlist_mode_ = false;
     QSortFilterProxyModel* library_proxy_ = nullptr;

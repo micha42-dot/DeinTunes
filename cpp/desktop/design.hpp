@@ -35,13 +35,13 @@ inline constexpr int FONT_LG = 11;
 inline constexpr int FONT_XL = 11;
 inline constexpr int FONT_XXL = 12;
 inline constexpr int FONT_TITLE = 13;
-inline constexpr int FONT_PAGE_TITLE = 16;
+inline constexpr int FONT_PAGE_TITLE = 14;
 inline constexpr int FONT_DISPLAY = 20;
 inline constexpr int FONT_SECTION = 11;
 inline constexpr int FONT_SIDEBAR = 10;
 inline constexpr int FONT_SIDEBAR_SECTION = 9;
 inline constexpr int FONT_BROWSER_TITLE = 12;
-inline constexpr int SIDEBAR_WIDTH = 288;   // styles.py:419
+inline constexpr int SIDEBAR_WIDTH = 256;
 inline constexpr int SCROLLBAR_W = 8;       // styles.py:420
 inline constexpr int SCROLLBAR_MIN_H = 36;  // styles.py:421
 inline constexpr int BTN_PADDING_V = 8;     // styles.py:423
@@ -95,7 +95,7 @@ inline constexpr int HEADER_HEIGHT = 48;
 inline constexpr int HEADER_MARGIN_H = 20;       // podsyncHeader.py:22 (port: 16 -> 20)
 inline constexpr int HEADER_MARGIN_V = 8;        // podsyncHeader.py:22 (port: 6 -> 8)
 inline constexpr int HEADER_SPACING = 16;        // podsyncHeader.py:23 (port: 12 -> 16)
-inline constexpr int LIBRARY_PANE_WIDTH = 248;   // podsyncShell.py:15
+inline constexpr int LIBRARY_PANE_WIDTH = 224;
 inline constexpr int CONNECTION_PADDING_V = 5;   // podsyncHeader.py:317
 inline constexpr int CONNECTION_PADDING_H = 10;  // podsyncHeader.py:317
 // Artwork sizes of the lists. Each is a pixel value the reference fixes at its widget or
@@ -118,13 +118,13 @@ inline constexpr int PODCAST_FEED_ROW_HEIGHT = 48;  // the port's two-line show 
 enum class Theme { dark, light };
 inline Theme active_theme = Theme::dark;
 inline const char* canvas_dark = "#191C22";          inline const char* canvas_light = "#FFFFFF";
-inline const char* background_alt_dark = "#22262E";  inline const char* background_alt_light = "#F1F3F6";
+inline const char* background_alt_dark = "#20242B";  inline const char* background_alt_light = "#F4F5F7";
 inline const char* surface_dark = "#252A33";         inline const char* surface_light = "#FFFFFF";
-inline const char* surface_raised_dark = "#2C323D";  inline const char* surface_raised_light = "#F7F8FA";
+inline const char* surface_raised_dark = "#252A32";  inline const char* surface_raised_light = "#F8F9FB";
 inline const char* surface_hover_dark = "#303743";   inline const char* surface_hover_light = "#E9EDF3";
 inline const char* border_default_dark = "#404957";  inline const char* border_default_light = "#CDD3DD";
 inline const char* border_subtle_dark = "#333B48";   inline const char* border_subtle_light = "#DDE2E9";
-inline const char* text_primary_dark = "#FFFFFF";    inline const char* text_primary_light = "#1E2126";
+inline const char* text_primary_dark = "#E7EAF0";    inline const char* text_primary_light = "#1E2126";
 inline const char* text_secondary_dark = "#B9C0CA";  inline const char* text_secondary_light = "#4D545E";
 inline const char* text_tertiary_dark = "#8E97A3";   inline const char* text_tertiary_light = "#6E7681";
 inline const char* text_disabled_dark = "#6B7480";   inline const char* text_disabled_light = "#A6ADB6";
@@ -152,6 +152,7 @@ inline const char* success() { return active_theme == Theme::light ? success_lig
 inline const char* warning() { return active_theme == Theme::light ? warning_light : warning_dark; }         // warning
 
 inline const char* selection() { return active_theme == Theme::light ? selection_light : selection_dark; }
+inline const char* primary_text() { return active_theme == Theme::light ? "#FFFFFF" : "#101C2E"; }
 
 // One table for the {token} placeholders of the sheet below: colours call the
 // theme functions, measurements their constant, so the sheet cannot drift away
@@ -166,7 +167,7 @@ inline QString expand_tokens(QString css) {
         {"selection", QLatin1String(selection())},
         {"arrow_down", active_theme == Theme::light ? QStringLiteral(":/controls/chevron-light-down.png") : QStringLiteral(":/controls/chevron-dark-down.png")},
         {"arrow_up", active_theme == Theme::light ? QStringLiteral(":/controls/chevron-light-up.png") : QStringLiteral(":/controls/chevron-dark-up.png")},
-        {"primary_text", active_theme == Theme::light ? QStringLiteral("#FFFFFF") : QStringLiteral("#101C2E")},
+        {"primary_text", QString::fromLatin1(primary_text())},
         {"border_default", QLatin1String(border_default())},
         {"border_subtle", QLatin1String(border_subtle())},
         {"text_primary", QLatin1String(text_primary())},
@@ -210,7 +211,7 @@ inline QString expand_tokens(QString css) {
 QString style_sheet();
 
 enum class Symbol { music, podcast, audiobook, series, film, video, playlist,
-                    play, pause, previous, next, back, eject };
+                    play, pause, previous, next, back, eject, download };
 
 // Geometry rather than font glyphs: identical strokes at every Windows DPI.
 inline QIcon symbol_icon(Symbol symbol) {
@@ -225,6 +226,11 @@ inline QIcon symbol_icon(Symbol symbol) {
         p.setPen(QPen(ink, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
         switch (symbol) {
+        case Symbol::download:
+            p.drawLine(QPointF(8, 2), QPointF(8, 10));
+            p.drawPolyline(QPolygonF{QPointF(4.5, 7), QPointF(8, 10.5), QPointF(11.5, 7)});
+            p.drawPolyline(QPolygonF{QPointF(2, 10.5), QPointF(2, 14), QPointF(14, 14), QPointF(14, 10.5)});
+            break;
         case Symbol::music:
             p.drawLine(QPointF(6, 11), QPointF(6, 4)); p.drawLine(QPointF(6, 4), QPointF(13, 2.5));
             p.drawLine(QPointF(13, 2.5), QPointF(13, 9.5));
@@ -329,19 +335,16 @@ inline void apply_theme(QWidget* window, Theme theme) {
         palette.setColor(QPalette::ButtonText, QColor(text_primary()));
         palette.setColor(QPalette::Highlight, QColor(selection()));
         palette.setColor(QPalette::HighlightedText, QColor(text_primary()));
+        palette.setColor(QPalette::Link, QColor(accent()));
+        palette.setColor(QPalette::LinkVisited, QColor(accent()));
         palette.setColor(QPalette::ToolTipBase, QColor(surface()));
         palette.setColor(QPalette::ToolTipText, QColor(text_primary()));
         window->setPalette(palette);
         window->setStyleSheet(style_sheet());
         window->setProperty("deintunesTheme", static_cast<int>(theme));
     }
-    if (window) {
-        for (auto* list : window->findChildren<QWidget*>()) {
-            if (list) list->update();
-        }
-    }
-    QGuiApplication::styleHints()->setColorScheme(
-        theme == Theme::light ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
+    // Palette/style changes already invalidate affected widgets. Updating every
+    // descendant again also schedules repaints for hidden stack pages.
 }
 
 } // namespace deintunes::desktop::qt::style

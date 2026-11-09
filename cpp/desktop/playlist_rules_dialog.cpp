@@ -266,14 +266,14 @@ void SmartRuleRowWidget::rebuild() {
         } else {
             date_from_ = new QDateTimeEdit(value_);
             date_from_->setCalendarPopup(true);
-            date_from_->setDisplayFormat(QStringLiteral("yyyy-MM-dd"));
+            date_from_->setDisplayFormat(text_("dd.MM.yyyy", "yyyy-MM-dd"));
             date_from_->setDateTime(utc_date(rule_.from_value));
             add_value(date_from_);
             connect(date_from_, &QDateTimeEdit::dateTimeChanged, this, notify);
             if (smart_action_is_range(action_id)) {
                 date_to_ = new QDateTimeEdit(value_);
                 date_to_->setCalendarPopup(true);
-                date_to_->setDisplayFormat(QStringLiteral("yyyy-MM-dd"));
+                date_to_->setDisplayFormat(text_("dd.MM.yyyy", "yyyy-MM-dd"));
                 date_to_->setDateTime(utc_date(rule_.to_value));
                 add_value(date_to_);
                 connect(date_to_, &QDateTimeEdit::dateTimeChanged, this, notify);
@@ -607,9 +607,9 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     // buttons in one line; below that the "+"/"−" get clipped.
     auto* layout = new QVBoxLayout(this);
     setMinimumWidth(720);
-    resize(760, 410);
+    resize(760, 320);
     layout->setContentsMargins(20, 20, 20, 16);
-    layout->setSpacing(16);
+    layout->setSpacing(12);
     if (!parent) style::apply_theme(this, style::active_theme);
     // Single column like iTunes: name, match sentence, criteria, limit, switches.
     auto* name_row = new QHBoxLayout();
@@ -664,7 +664,7 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     });
     add_group_button_ = new QToolButton(this);
     add_group_button_->setObjectName(QStringLiteral("smartRuleAddGroup"));
-    add_group_button_->setText(QStringLiteral("Gruppe"));
+    add_group_button_->setText(text_("Gruppe", "Group"));
     add_group_button_->setToolTip(text_("gruppieren", "group"));
     // Text-Button: Breite aus dem Label ("Gruppe"), kein 28px-Quadrat.
     connect(add_group_button_, &QToolButton::clicked, this, [this] {
@@ -680,7 +680,7 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidget(rules_);
-    scroll->setMinimumHeight(112);
+    scroll->setMinimumHeight(64);
     rules_->layout()->setContentsMargins(12, 12, 12, 12);
 
     // The head line already says what the conjunction means, so the extra
@@ -722,7 +722,7 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     limit_row->addWidget(sort_label);
     limit_row->addWidget(limit_sort_, 1);
     rail_layout->addLayout(limit_row);
-    rail_layout->setSpacing(10);
+    rail_layout->setSpacing(8);
 
     // de.lproj 2867 "Automatisch aktualisieren" (Live-Schalter), 2866 "Nur ...".
     live_update_ = new QCheckBox(text_("Automatisch aktualisieren", "Live updating"), this);

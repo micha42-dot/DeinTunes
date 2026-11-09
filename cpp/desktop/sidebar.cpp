@@ -8,6 +8,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
 #include <QPainter>
 #include <QPixmap>
 #include <QProgressBar>
@@ -38,14 +39,26 @@ constexpr int kErrorHideMs = 4000;
 // SidebarNavButton.setBadgeCount caps its badge text at "999+".
 constexpr int kBadgeLimit = 999;
 
-// The reference formats every count in this pane with f"{value:,}"
-// (sidebar.py:832, :1142); the port has to show the same text.
-QString grouped(qint64 value) {
-    const bool negative = value < 0;
-    QString digits = QString::number(negative ? -value : value);
-    for (int at = digits.size() - 3; at > 0; at -= 3) digits.insert(at, QLatin1Char(','));
-    return negative ? QString(QLatin1Char('-')) + digits : digits;
+QLocale number_locale(bool english) {
+    return QLocale(english ? QLocale::English : QLocale::German,
+                   english ? QLocale::UnitedStates : QLocale::Germany);
 }
+QString grouped(qint64 value, bool english) {
+    return number_locale(english).toString(value);
+}
+
+// QPushButton's default hint measures its label, not a layout of child meters.
+// A stylesheet refresh must not shrink this composite control to toolbar height.
+class StorageManageButton final : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+    QSize sizeHint() const override {
+        auto size = QPushButton::sizeHint();
+        if (layout()) size = size.expandedTo(layout()->sizeHint());
+        return size;
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+};
 
 // i18n.tr() fills {v0}, {v1}, …; the catalog keeps that spelling, so the port
 // fills the same placeholders instead of translating the format string.
@@ -200,6 +213,8 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     layout->addWidget(device_section_label_);
     // Checkable buttons with stable object names instead of list items, so a
     // missing row can never be dereferenced by accident.
+    auto* category_rows = new QVBoxLayout;
+    category_rows->setSpacing(2);
     for (int index = 0; index < kSidebarCategoryCount; ++index) {
         auto* button = make_row_button(QStringLiteral("sidebarCategory%1").arg(index));
         button->setIcon(style::category_icon(index));
@@ -207,9 +222,10 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
         button->setCheckable(true);
         button->setAutoExclusive(false);
         connect(button, &QPushButton::clicked, this, [this, index] { selectCategory(index); });
-        layout->addWidget(button);
+        category_rows->addWidget(button);
         categories_[index] = button;
     }
+    layout->addLayout(category_rows);
 
     // ── "VERWALTUNG": backups, then the tag-fix row (sidebar.py:1027-1039) ──
     maintenance_section_label_ = make_label("sidebarSectionMaintenance", true);
@@ -258,28 +274,35 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
 // ── builders of the device card (sidebar.py:970-1021) ────────────────────────
 
 void Sidebar::buildDeviceCard(QVBoxLayout* device_layout) {
-    // Order requested for the pane: name, type, illustration, library summary, all
-    // centred. The reference arranges the same elements as cover left / name right
-    // (sidebar.py:159-188); only the arrangement changes here, not the content.
+    auto* identity = new QHBoxLayout;
+    identity->setSpacing(12);
+    auto* details = new QVBoxLayout;
+    details->setSpacing(4);
+    details->addStretch();
     device_name_label_ = makeSidebarLabel("sidebarDeviceName", true);        // :170 name_label
-    device_name_label_->setAlignment(Qt::AlignHCenter);
+    device_name_label_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     // The name elides against its own width (sidebar.py:539-553); the label reports
     // every width change so the elided text never outgrows its row.
     device_name_label_->installEventFilter(this);
-    device_layout->addWidget(device_name_label_);
+    details->addWidget(device_name_label_);
     device_detail_label_ = makeSidebarLabel("sidebarDeviceDetail", false);   // :181 model_label
-    device_detail_label_->setAlignment(Qt::AlignHCenter);
-    device_layout->addWidget(device_detail_label_);
+    device_detail_label_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    details->addWidget(device_detail_label_);
     device_cover_ = new QLabel;
     device_cover_->setObjectName(QStringLiteral("sidebarCover"));
-    device_cover_->setFixedSize(64, 88);                                     // :161
+    device_cover_->setFixedSize(48, 66);
     device_cover_->setAlignment(Qt::AlignCenter);
-    device_cover_->setPixmap(ipodPlaceholder().scaled(64, 88, Qt::KeepAspectRatio,
+    device_cover_->setPixmap(ipodPlaceholder().scaled(48, 66, Qt::KeepAspectRatio,
                                                       Qt::SmoothTransformation));
-    device_layout->addWidget(device_cover_, 0, Qt::AlignHCenter);
+    identity->addWidget(device_cover_);
     device_summary_label_ = makeSidebarLabel("sidebarDeviceSummary", false); // :205
-    device_summary_label_->setAlignment(Qt::AlignHCenter);
-    device_layout->addWidget(device_summary_label_);
+    device_summary_label_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    device_summary_label_->setWordWrap(true);
+    details->addWidget(device_summary_label_);
+    details->addStretch();
+    identity->addLayout(details, 1);
+    device_layout->addLayout(identity);
+    device_layout->addSpacing(8);
     buildCapacityBlock(device_layout);
     buildTechnicalDetails(device_layout);
 }
@@ -292,7 +315,7 @@ void Sidebar::buildCapacityBlock(QVBoxLayout* device_layout) {
     auto* capacity_layout = new QVBoxLayout(capacity_widget_);
     capacity_layout->setContentsMargins(0, 0, 0, 0);
     capacity_layout->setSpacing(0);
-    storage_manage_button_ = new QPushButton;
+    storage_manage_button_ = new StorageManageButton;
     storage_manage_button_->setObjectName(QStringLiteral("storageManageButton"));
     storage_manage_button_->setFocusPolicy(Qt::NoFocus);
     storage_manage_button_->setCursor(Qt::PointingHandCursor);
@@ -535,8 +558,9 @@ void Sidebar::selectCategory(int category, bool force_emit) {
         category = fallback;
     }
     if (category == selected_) {
+        const bool activate_device = !navigation_active_;
         applySelection();
-        if (force_emit && category_changed) category_changed(category);
+        if ((force_emit || activate_device) && category_changed) category_changed(category);
         return;
     }
     selected_ = category;
@@ -546,7 +570,13 @@ void Sidebar::selectCategory(int category, bool force_emit) {
 
 void Sidebar::applySelection() {
     for (int index = 0; index < kSidebarCategoryCount; ++index)
-        if (categories_[index]) categories_[index]->setChecked(index == selected_);
+        if (categories_[index]) categories_[index]->setChecked(navigation_active_ && index == selected_);
+}
+
+void Sidebar::setNavigationActive(bool active) {
+    if (navigation_active_ == active) return;
+    navigation_active_ = active;
+    applySelection();
 }
 
 void Sidebar::markCategory(int category) {
@@ -820,10 +850,10 @@ void Sidebar::refreshCapacity() {
                                  {QString::number(gigabyte(free_bytes_), 'f', 0)}));
     reserve_value_width(storage_value_,
                         fill(text("{v0} GB frei", "{v0} GB free"), {QStringLiteral("000")}));
-    // The reference builds this hint without tr() (:727-730), so it stays English.
-    const QString detail = fill(QStringLiteral("Device storage: {v0} GB free of {v1} GB"),
-                                {QString::number(gigabyte(free_bytes_), 'f', 1),
-                                 QString::number(gigabyte(capacity_bytes_), 'f', 1)});
+    const QString detail = fill(text("Gerätespeicher: {v0} GB von {v1} GB frei",
+                                     "Device storage: {v0} GB free of {v1} GB"),
+                                {number_locale(english_).toString(gigabyte(free_bytes_), 'f', 1),
+                                 number_locale(english_).toString(gigabyte(capacity_bytes_), 'f', 1)});
     capacity_widget_->setToolTip(detail);
     if (storage_manage_button_) {
         storage_manage_button_->setToolTip(detail);
@@ -984,7 +1014,7 @@ void Sidebar::refreshDeviceImage() {
     // No binary assets are shipped, so the card keeps the painted placeholder
     // (sidebar.py:161-163, :462-463) and records the resolved file name for
     // the tests. A missing asset can never leave the cover blank.
-    device_cover_->setPixmap(ipodPlaceholder().scaled(64, 88, Qt::KeepAspectRatio,
+    device_cover_->setPixmap(ipodPlaceholder().scaled(device_cover_->size(), Qt::KeepAspectRatio,
                                                       Qt::SmoothTransformation));
     device_cover_->setProperty("ipodImage", deviceImageName());
 }
@@ -995,25 +1025,23 @@ QString Sidebar::summaryText() const {
     // sidebar.py:832-846 converts the playtime into hours.
     const double hours = static_cast<double>(duration_ms_) / 3600000.0;
     QString hours_text;
-    if (hours >= 100.0) hours_text = grouped(static_cast<qint64>(std::llround(hours)));
+    if (hours >= 100.0) hours_text = grouped(static_cast<qint64>(std::llround(hours)), english_);
     else if (hours >= 10.0) hours_text = QString::number(static_cast<qint64>(std::llround(hours)));
-    else if (hours >= 1.0) hours_text = QString::number(hours, 'f', 1);
+    else if (hours >= 1.0) hours_text = number_locale(english_).toString(hours, 'f', 1);
     else hours_text = QStringLiteral("0");
-    const QString songs = tracks_ != 0 ? grouped(tracks_) : QStringLiteral("0");
+    const QString songs = tracks_ != 0 ? grouped(tracks_, english_) : QStringLiteral("0");
     return fill(text("{v0} Titel · {v1} Stunden", "{v0} tracks · {v1} hours"), {songs, hours_text});
 }
 
 QString Sidebar::tagFixText() const {
-    // sidebar.py:1032 passes this label without tr(); the catalog has no entry,
-    // so the row keeps the German spelling in both languages.
-    return QStringLiteral("Tags vereinheitlichen");
+    return text("Tags vereinheitlichen", "Normalize tags");
 }
 
 QString Sidebar::tagFixBadge() const {
     // SidebarNavButton.setBadgeCount caps its badge text at "999+".
     const int fields = tagFixCount();
     if (fields <= 0) return QString{};
-    const QString value = fields > kBadgeLimit ? QStringLiteral("999+") : grouped(fields);
+    const QString value = fields > kBadgeLimit ? QStringLiteral("999+") : grouped(fields, english_);
     return QStringLiteral("(") + value + QStringLiteral(")");
 }
 
@@ -1023,13 +1051,11 @@ QString Sidebar::tagFixTooltip() const {
     if (fields <= 0)
         return text("iPod-kompatible Tag-Korrekturen für die gesamte Mediathek prüfen und anwenden.",
                     "Preview and apply iPod-friendly tag fixes across the whole library.");
-    // The reference builds these words in English and translates the sentence
-    // around them (sidebar.py:1139-1142), so they stay English in both.
-    const QString field_word = fields == 1 ? QStringLiteral("field") : QStringLiteral("fields");
-    const QString track_word = tag_fix_tracks_ == 1 ? QStringLiteral("track") : QStringLiteral("tracks");
+    const QString field_word = fields == 1 ? text("Feld", "field") : text("Felder", "fields");
+    const QString track_word = tag_fix_tracks_ == 1 ? text("Titel", "track") : text("Titeln", "tracks");
     return fill(text("Normalisierbare Tag-Änderungen: {v0} {v1} bei {v2} {v3}.",
                      "{v0} tag {v1} can be normalized across {v2} {v3}."),
-                {grouped(fields), field_word, grouped(tag_fix_tracks_), track_word});
+                {grouped(fields, english_), field_word, grouped(tag_fix_tracks_, english_), track_word});
 }
 
 void Sidebar::refreshTagFixes() {

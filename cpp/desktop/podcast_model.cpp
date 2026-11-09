@@ -22,9 +22,10 @@ QString podcast_status_label(const std::string& status, bool english) {
     return text_of(status);
 }
 
-QString podcast_date_label(std::int64_t unix_seconds) {
+QString podcast_date_label(std::int64_t unix_seconds, bool english) {
     if (unix_seconds <= 0) return {};
-    return QDateTime::fromSecsSinceEpoch(unix_seconds, QTimeZone::UTC).toString(QStringLiteral("yyyy-MM-dd"));
+    const auto date = QDateTime::fromSecsSinceEpoch(unix_seconds, QTimeZone::UTC).date();
+    return date.toString(english ? QStringLiteral("d MMM yyyy") : QStringLiteral("dd.MM.yyyy"));
 }
 
 QString podcast_plain_description(const std::string& html) {
@@ -196,13 +197,14 @@ QVariant PodcastEpisodeModel::data(const QModelIndex& index, int role) const {
     if (role == Qt::DisplayRole) {
         switch (index.column()) {
         case 0: return text_of(episode.title.empty() ? episode.guid : episode.title);
-        case 1: return podcast_date_label(episode.pub_date);
+        case 1: return podcast_date_label(episode.pub_date, english_);
         case 2: return podcast_duration_label(episode.duration_seconds);
         case 3: return podcast_status_label(episode.status, english_);
         default: return {};
         }
     }
     if (role == PodcastEpisodeModel::ListenedRole) return podcast_episode_is_listened(episode);
+    if (role == PodcastEpisodeModel::PublishedRole) return static_cast<qlonglong>(episode.pub_date);
     if (role == Qt::ToolTipRole) {
         auto tip = text_of(episode.audio_url);
         if (!episode.downloaded_path.empty()) tip += QLatin1Char('\n') + text_of(episode.downloaded_path);
@@ -255,6 +257,13 @@ bool PodcastEpisodeFilter::filterAcceptsRow(int source_row, const QModelIndex& s
     // instead of hiding rows silently.
     const auto value = sourceModel()->data(index, PodcastEpisodeModel::ListenedRole);
     return !value.isValid() || !value.toBool();
+}
+
+bool PodcastEpisodeFilter::lessThan(const QModelIndex& left, const QModelIndex& right) const {
+    if (left.column() == 1 && right.column() == 1)
+        return left.data(PodcastEpisodeModel::PublishedRole).toLongLong() <
+               right.data(PodcastEpisodeModel::PublishedRole).toLongLong();
+    return QSortFilterProxyModel::lessThan(left, right);
 }
 
 } // namespace deintunes::desktop::qt

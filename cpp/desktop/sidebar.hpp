@@ -47,6 +47,7 @@ public:
     // library_navigation.py:75-76: the View menu marks the matching row as selected
     // without firing the category callback (setSelected of the reference button).
     void markCategory(int category);
+    void setNavigationActive(bool active);
     // library_navigation.py:13: "Sync-Einstellungen…" needs an open device.
     void setSyncSettingsAvailable(bool available);
     // podcastDrag.py:31-36: the row under a drag is marked with podsyncDropActive;
@@ -178,6 +179,7 @@ private:
 
     bool english_ = false;
     int selected_ = kSidebarMusicCategory;
+    bool navigation_active_ = true;
     bool video_visible_ = true;
     bool podcast_visible_ = true;
     bool backups_available_ = false;

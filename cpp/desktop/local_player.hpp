@@ -6,6 +6,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 
 namespace deintunes::desktop::qt {
 
@@ -31,10 +32,19 @@ public:
     bool playing() const;
     std::int64_t position_ms() const;
     std::int64_t duration_ms() const;
+    // Per-device output level, 0 (mute) ... 1000 (nominal). Remembered across
+    // stop/start and seeking; never changes the Windows endpoint volume.
+    bool set_volume(int per_mille);
+    int volume() const noexcept { return volume_; }
+    bool volume_supported() const noexcept { return device_ != 0 && volume_supported_; }
+    // Actual driver state, useful for diagnostics and native acceptance tests.
+    std::optional<int> device_volume() const;
 
 private:
     unsigned long device_ = 0;
     bool paused_ = false;
+    int volume_ = 700;
+    bool volume_supported_ = false;
 };
 
 } // namespace deintunes::desktop::qt

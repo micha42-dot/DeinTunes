@@ -1,24 +1,52 @@
 // SPDX-License-Identifier: MIT
 #include "design.hpp"
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QEvent>
+#include <QLineEdit>
 
 int qInitResources_deintunes_controls();
 
 namespace deintunes::desktop::qt::style {
+namespace {
+// QSpinBox places its internal editor at x=0 on Windows. Its QSS padding
+// does not consistently become a text inset, unlike an ordinary QLineEdit.
+class NumericInputInsets final : public QObject {
+public:
+    using QObject::QObject;
+protected:
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if (event->type() == QEvent::Show || event->type() == QEvent::Resize) {
+            auto* editor = qobject_cast<QLineEdit*>(object);
+            if (editor && qobject_cast<QAbstractSpinBox*>(editor->parentWidget()) &&
+                editor->textMargins() != QMargins(8, 0, 0, 0))
+                editor->setTextMargins(8, 0, 0, 0);
+        }
+        return false;
+    }
+};
+}
 QString style_sheet() {
     static const auto resources = ::qInitResources_deintunes_controls();
     (void)resources;
+    static const auto insets = [] {
+        auto* filter = new NumericInputInsets(qApp);
+        qApp->installEventFilter(filter);
+        return filter;
+    }();
+    (void)insets;
     return expand_tokens(QStringLiteral(R"qss(
 QMainWindow, QDialog { background: {canvas}; }
 QWidget { color: {text_primary}; font-size: 10pt; }
 QWidget:disabled { color: {text_disabled}; }
-#podsyncHeader { background: {surface_raised}; border-bottom: 1px solid {border_default}; }
+#podsyncHeader { background: {canvas}; border-bottom: 1px solid {border_subtle}; }
 #headerBrand { font-size: 12pt; font-weight: 700; }
 #headerConnection { color: {text_tertiary}; font-size: 9pt; }
 #podsyncLibrary, #sidebar { background: {background_alt}; }
 #podsyncLibrary { border-right: 1px solid {border_subtle}; }
 #sidebar { border-left: 1px solid {border_subtle}; }
 #librarySectionLocal, #sidebarSectionDevice, #sidebarSectionMaintenance, #libraryPodcastHeader {
- color: {text_tertiary}; font-size: 9pt; font-weight: 600; padding: 10px 10px 6px; }
+ color: {text_secondary}; font-size: 9pt; font-weight: 500; padding: 10px 10px 6px; }
 QScrollArea#podsyncDevicePane { background: {background_alt}; border: none; }
 QLineEdit, QComboBox, QSpinBox, QDateTimeEdit {
  background: {surface}; border: 1px solid {border_default}; border-radius: 8px;
@@ -27,7 +55,7 @@ QLineEdit, QComboBox, QSpinBox, QDateTimeEdit {
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDateTimeEdit:focus { border-color: {accent}; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDateTimeEdit:disabled {
  background: {background_alt}; color: {text_disabled}; border-color: {border_subtle}; }
-QLineEdit#qt_spinbox_lineedit { min-height: 0; max-height: 16777215px; padding: 0 0 0 8px; border: none; border-radius: 0; background: transparent; }
+QLineEdit#qt_spinbox_lineedit { min-height: 0; max-height: 16777215px; padding: 0; border: none; border-radius: 0; background: transparent; }
 QComboBox { padding-right: 28px; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right; width: 24px; border: none; border-left: 1px solid {border_subtle}; border-top-right-radius: 7px; border-bottom-right-radius: 7px; background: transparent; }
 QComboBox::drop-down:hover { background: {selection}; }
@@ -64,18 +92,22 @@ QDialogButtonBox QPushButton { min-width: 72px; }
  text-align: center; min-height: 18px; max-height: 18px; padding: 4px 8px;
  border: 1px solid {border_default}; background: {surface}; }
 #sidebarDeviceActions QPushButton:disabled { background: transparent; color: {text_disabled}; border-color: {border_subtle}; }
-#sidebarDeviceName { font-size: 12pt; font-weight: 600; }
+#sidebarDeviceName { font-size: 11pt; font-weight: 600; }
+#sidebarStorageLabel, #sidebarDatabaseLabel { font-size: 9pt; font-weight: 500; color: {text_secondary}; }
+#sidebar QToolButton#sidebarTechToggle { border: none; padding-left: 0; background: transparent; }
+#sidebar QToolButton#sidebarTechToggle:hover { color: {accent}; }
 #sidebarDeviceDetail, #sidebarDeviceSummary, #sidebarTechToggle { color: {text_secondary}; font-size: 9pt; }
 #sidebar QProgressBar { background: {border_subtle}; border: none; border-radius: 3px; min-height: 6px; max-height: 6px; }
 #sidebar QProgressBar::chunk { background: {accent}; border-radius: 3px; }
 #sidebar QPushButton#storageManageButton { min-height: 0; max-height: 16777215px; padding: 8px 0; border: none; background: transparent; }
-#libraryPageTitle, #podcastPageTitle, #photoPageTitle, #settingsPageTitle, #syncPageTitle, #deviceTitle, #viewTitle { font-size: 16pt; font-weight: 600; }
+#libraryPageTitle, #podcastPageTitle, #photoPageTitle, #settingsPageTitle, #syncPageTitle, #deviceTitle, #viewTitle { font-size: 14pt; font-weight: 600; }
 #libraryEmpty, #podcastEmpty { background: transparent; }
 #libraryEmptyTitle, #podcastEmptyTitle { font-size: 20pt; font-weight: 600; }
 #libraryEmptyHint, #podcastEmptyHint, #libraryStatus { color: {text_secondary}; font-size: 9pt; }
 #libraryGroupPane, #devicePlaylistPane { background: {surface_raised}; border-right: 1px solid {border_subtle}; }
+#libraryPlaylists, #libraryGroups, #devicePlaylists { background: transparent; }
 #libraryPlaylistsHeader, #devicePlaylistsHeader { color: {text_secondary}; font-size: 10pt; font-weight: 600; }
-#podcastModeRow QPushButton { background: transparent; border-color: transparent; color: {text_secondary}; }
+#podcastModeRow QPushButton { padding: 4px 6px; background: transparent; border-color: transparent; color: {text_secondary}; }
 #podcastModeRow QPushButton:checked { background: {selection}; color: {text_primary}; border-color: {border_default}; }
 #podcastModeRow #podcastPageSubscribe { background: {accent}; color: {primary_text}; border-color: {accent}; }
 #playbackBar { background: {surface_raised}; border-top: 1px solid {border_default}; }
@@ -95,13 +127,14 @@ QTableView::item { padding: 0 10px; border: none; }
 QTreeView::item, QListView::item { padding: 4px 10px; border: none; }
 QTableView::item:hover, QTreeView::item:hover, QListView::item:hover { background: {surface_hover}; }
 QTableView::item:selected, QTreeView::item:selected, QListView::item:selected { background: {selection}; color: {text_primary}; }
-QListView::item:selected, QTreeView::item:selected { border-left: 2px solid {accent}; }
+QListView::item:selected { border-left: 2px solid {accent}; }
+QTreeView::branch:selected { background: {selection}; }
 QHeaderView::section { background: {surface_raised}; color: {text_secondary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 6px 10px; font-size: 9pt; font-weight: 600; }
 QTableCornerButton::section { background: {surface_raised}; border: none; }
 QMenuBar { background: transparent; color: {text_secondary}; }
 QMenuBar::item { padding: 6px; background: transparent; }
 QMenuBar::item:selected { background: {selection}; color: {text_primary}; border-radius: 4px; }
-QSplitter::handle { background: {border_subtle}; }
+QSplitter::handle { background: {border_subtle}; width: 1px; }
 QStatusBar { background: {surface_raised}; color: {text_tertiary}; border-top: 1px solid {border_subtle}; font-size: 9pt; }
 QStatusBar::item { border: none; }
 QScrollBar:vertical { background: transparent; width: 8px; }
@@ -111,7 +144,9 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QTabBar::tab { background: {background_alt}; color: {text_secondary}; padding: 6px 12px; }
 QTabBar::tab:selected { background: {selection}; color: {text_primary}; }
-#smartRulesScroll { border: 1px solid {border_default}; border-radius: 8px; background: {surface_raised}; }
+#smartRulesScroll { border: 1px solid {border_default}; border-radius: 8px; background: {canvas}; }
+#syncFolders { border: 1px solid {border_default}; border-radius: 8px; padding: 4px; }
+#syncFoldersLabel { font-weight: 600; }
 #smartRulesRoot, #smartRuleItems, #smartRuleRow { background: transparent; border: none; }
 #smartRuleGroup { background: {background_alt}; border-left: 2px solid {border_default}; border-radius: 4px; }
 #smartRuleAddRow, #smartRuleRemove, #smartRuleAdd, #smartRuleAddNested, #smartRuleRemoveGroup {

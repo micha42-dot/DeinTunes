@@ -313,6 +313,9 @@ void loaded_rule_controls_and_preferences() {
     require(!dialog.findChild<QComboBox*>("smartLimitSort")->isEnabled(), "Unlimited playlists keep their limit sorting enabled");
     limited->setChecked(true);
     require(dialog.findChild<QComboBox*>("smartLimitSort")->isEnabled(), "Limit sorting does not follow its checkbox");
+    const auto* number_editor = dialog.findChild<QSpinBox*>("smartLimitValue")->findChild<QLineEdit*>();
+    require(number_editor && number_editor->textMargins().left() == 8,
+            "Numeric input text does not share the ordinary input inset");
 }
 
 void media_header_roundtrip() {

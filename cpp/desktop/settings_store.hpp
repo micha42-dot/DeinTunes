@@ -66,6 +66,8 @@ public:
     // reference's schema defaults it to off).
     bool quickActions() const;
     void setQuickActions(bool value);
+    int playbackVolume() const; // 0 ... 100, default 70
+    void setPlaybackVolume(int value);
     // backupBrowser.py keeps full snapshots below <data>/backups; settings_schema.py:216
     // lets the file name a custom root. Empty means the default.
     QString backupDirectory() const;

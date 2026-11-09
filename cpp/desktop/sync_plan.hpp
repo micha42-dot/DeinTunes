@@ -89,9 +89,6 @@ private:
     QComboBox* music_mode_ = nullptr;
     QComboBox* podcast_mode_ = nullptr;
     QListWidget* folder_list_ = nullptr;
-    QLabel* explanation_ = nullptr;
-    QLabel* playlist_note_ = nullptr;
-    QLabel* folders_hint_ = nullptr;
     QPushButton* add_button_ = nullptr;
     QPushButton* remove_button_ = nullptr;
     QDialogButtonBox* buttons_ = nullptr;

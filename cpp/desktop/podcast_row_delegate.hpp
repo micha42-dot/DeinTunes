@@ -5,7 +5,7 @@
 // and a muted, elided description on the second; podcastTree.py:179 gives the row 60 px
 // when the show notes exist and 40 px without them. The flat card stacks one more
 // line on top: the show name, then the episode, then two angerissene preview lines
-// that a tap (not a hover popup) expands to the full notes. Qt's default delegate
+// whose explicit "mehr" link expands the full notes. Qt's default delegate
 // draws one line, which is why the port had put the description into a row of its own
 // below the episode - and that row repeated the episode name whenever a feed repeats
 // its title in the notes (287 of the user's 23259 episodes do).
@@ -32,7 +32,7 @@
 
 namespace deintunes::desktop::qt {
 
-class PodcastRowDelegate final : public QStyledItemDelegate {
+class PodcastRowDelegate final : public TrackRowDelegate {
 public:
     // The reference's DESCRIPTION_ROLE (podcastShowDelegate.py:12).
     static constexpr int DescriptionRole = Qt::UserRole + 32;
@@ -54,7 +54,7 @@ public:
     // Mirrors PodcastTreeModel::DetailRole.
     static constexpr int DetailRole = Qt::UserRole + 39;
 
-    explicit PodcastRowDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {}
+    explicit PodcastRowDelegate(QObject* parent = nullptr) : TrackRowDelegate(parent) {}
 
     // The window owns the actions: the glyph plays or downloads, the link toggles the
     // notes. The delegate only reports the click.
@@ -88,7 +88,7 @@ public:
     void paint(QPainter* painter, const QStyleOptionViewItem& option,
                const QModelIndex& index) const override {
         if (index.column() != 0) {
-            QStyledItemDelegate::paint(painter, option, index);
+            TrackRowDelegate::paint(painter, option, index);
             return;
         }
         // The description row below an expanded episode: the full show notes, wrapped
@@ -108,7 +108,17 @@ public:
         const auto progress_role = index.data(ProgressRole);
         const bool transferring = progress_role.isValid() && progress_role.toInt() != -1;
         if (description.isEmpty()) {
-            QStyledItemDelegate::paint(painter, option, index);
+            QStyleOptionViewItem row(option);
+            initStyleOption(&row, index);
+            if (row.icon.isNull()) row.icon = fallbackArtwork();
+            row.features.setFlag(QStyleOptionViewItem::HasDecoration, true);
+            row.decorationSize = QSize(style::design::PODCAST_ROW_ICON, style::design::PODCAST_ROW_ICON);
+            row.state.setFlag(QStyle::State_HasFocus, false);
+            row.state.setFlag(QStyle::State_KeyboardFocusChange, false);
+            const auto* widget = option.widget;
+            (widget ? widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &row, painter, widget);
+            if (option.state & QStyle::State_Selected)
+                painter->fillRect(QRect(option.rect.left(), option.rect.top(), 2, option.rect.height()), QColor(style::accent()));
             // The default delegate paints the title across the row; the ring sits on top
             // of its right end with its own little disc.
             if (transferring) {
@@ -127,16 +137,13 @@ public:
         initStyleOption(&background, index);
         // The artwork is painted below at the row's own size; the style must not paint it
         // as well (podcastShowDelegate.py:34-38, item_delegate.hpp).
-        const auto icon = take_item_decoration(background);
-        auto* style = background.widget ? background.widget->style() : QApplication::style();
-        style->drawControl(QStyle::CE_ItemViewItem, &background, painter, background.widget);
+        auto icon = take_item_decoration(background);
+        if (icon.isNull()) icon = fallbackArtwork();
+        paint_item_background(painter, option, index);
 
         const auto area = option.rect.adjusted(6, 0, -6, 0);
-        const bool selected = (option.state & QStyle::State_Selected) != 0;
-        const auto primary =
-            option.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
-        auto muted = primary;
-        muted.setAlphaF(0.68f);
+        const QColor primary(style::text_primary());
+        const QColor muted(style::text_secondary());
 
         // podcastShowDelegate.py:49: the show's artwork sits left of the two lines, so
         // the text starts behind it.
@@ -204,18 +211,6 @@ public:
                         toggle_notes(index);
                         return true;
                     }
-                    // Neueste-Karte: ein Klick auf die Karte klappt die angerissene
-                    // Beschreibung auf/zu (kein Hover-Popup). Die Glyph- und
-                    // Link-Treffer darueber bleiben vorrangig.
-                    if (toggle_notes) {
-                        toggle_notes(index);
-                        return true;
-                    }
-                } else if (!plain(index).isEmpty() && toggle_notes) {
-                    // Gruppierte Zeile mit Vorschau: Klick klappt die Notizen
-                    // darunter auf (Beschreibungszeile), statt eines Hover-Popups.
-                    toggle_notes(index);
-                    return true;
                 }
             }
         }
@@ -235,35 +230,56 @@ public:
     }
 
 private:
+    // Missing artwork retains the same cover gutter as a fetched image. This is
+    // a neutral podcast symbol, never a substitute show image or content state.
+    static QIcon fallbackArtwork() {
+        static std::map<style::Theme, QIcon> cache;
+        if (const auto found = cache.find(style::active_theme); found != cache.end()) return found->second;
+        QPixmap tile(96, 96); tile.setDevicePixelRatio(2); tile.fill(Qt::transparent);
+        QPainter painter(&tile); painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(style::border_subtle()), 1));
+        painter.setBrush(QColor(style::surface_raised()));
+        painter.drawRoundedRect(QRectF(0.5, 0.5, 47, 47), 5, 5);
+        style::symbol_icon(style::Symbol::podcast).paint(&painter, QRect(12, 12, 24, 24));
+        painter.end();
+        QIcon icon(tile); cache.emplace(style::active_theme, icon); return icon;
+    }
     // The wrapped height of a row's notes is asked for by paintCard(), the "mehr" test
     // and sizeHint() alike; wrapping the whole text for each of them is what made a
-    // long episode list slow. The key stays stable while width, row and text length do,
-    // so a refreshed catalogue computes its heights again.
+    // long episode list slow. Text content and font metrics belong in the key:
+    // two descriptions of equal length can wrap to different heights.
     struct NotesKey {
-        quintptr row = 0;
         int width = 0;
-        int length = 0;
+        int font_height = 0;
+        int font_width = 0;
+        QString text;
         bool operator<(const NotesKey& other) const {
-            if (row != other.row) return row < other.row;
             if (width != other.width) return width < other.width;
-            return length < other.length;
+            if (font_height != other.font_height) return font_height < other.font_height;
+            if (font_width != other.font_width) return font_width < other.font_width;
+            return text < other.text;
         }
     };
     int notesHeight(const QFontMetrics& metrics, const QModelIndex& index, const QString& notes,
                     int width) const {
         if (notes.isEmpty() || width <= 0) return 0;
-        const NotesKey key{index.internalId(), width, static_cast<int>(notes.size())};
+        (void)index;
+        const NotesKey key{width, metrics.height(), metrics.averageCharWidth(), notes};
         if (const auto found = notes_height_.find(key); found != notes_height_.end())
             return found->second;
         const auto height =
             metrics.boundingRect(QRect(0, 0, width, 100000), Qt::AlignLeft | Qt::TextWordWrap, notes)
                 .height();
-        if (notes_height_.size() > 4096) notes_height_.clear();
+        if (notes_height_.size() >= 256 || cached_characters_ + notes.size() > 1000000) {
+            notes_height_.clear(); cached_characters_ = 0;
+        }
         notes_height_.emplace(key, height);
+        cached_characters_ += notes.size();
         return height;
     }
 
     mutable std::map<NotesKey, int> notes_height_;
+    mutable qsizetype cached_characters_ = 0;
 
     // The link of the card. Geometry, click area and painter read the same label, so
     // the reserved width matches the word the active language shows.
@@ -325,16 +341,11 @@ private:
         initStyleOption(&background, index);
         // The row keeps the view's background and selection; only the text is ours.
         (void)take_item_decoration(background);
-        auto* style = background.widget ? background.widget->style() : QApplication::style();
-        style->drawControl(QStyle::CE_ItemViewItem, &background, painter, background.widget);
+        paint_item_background(painter, option, index);
         const auto notes = index.data(Qt::DisplayRole).toString();
         if (notes.isEmpty()) return;
         const auto area = detailArea(option);
-        const bool selected = (option.state & QStyle::State_Selected) != 0;
-        const auto primary =
-            option.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
-        auto muted = primary;
-        muted.setAlphaF(0.78f);
+        const QColor muted(style::text_secondary());
         const bool expanded = index.data(ExpandedRole).toBool();
         const bool link = detailShowsLink(option, index) || expanded;
         painter->save();
@@ -346,7 +357,7 @@ private:
         if (link) text_rect.setBottom(area.bottom() - detail_link_height);
         painter->drawText(text_rect, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, notes);
         if (link) {
-            painter->setPen(selected ? primary : option.palette.color(QPalette::Link));
+            painter->setPen(QColor(style::accent()));
             painter->drawText(detailLink(option), Qt::AlignRight | Qt::AlignVCenter,
                               more_label(expanded));
         }
@@ -377,14 +388,11 @@ private:
 
         geometry.area = option.rect.adjusted(6, 4, -8, -4);
         geometry.left = geometry.area.left();
-        const auto icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-        if (!icon.isNull()) {
-            constexpr int kIconSize = style::design::PODCAST_CARD_ICON;
-            geometry.icon = QRect(geometry.left, geometry.area.top(), kIconSize, kIconSize);
-            geometry.left = geometry.icon.right() + 10;
-        }
+        constexpr int kIconSize = style::design::PODCAST_CARD_ICON;
+        geometry.icon = QRect(geometry.left, geometry.area.top(), kIconSize, kIconSize);
+        geometry.left = geometry.icon.right() + 10;
 
-        constexpr int kPlaySize = 24;
+        constexpr int kPlaySize = 28;
         const auto duration = index.data(DurationTextRole).toString();
         geometry.duration_width =
             duration.isEmpty() ? 0 : small_metrics.horizontalAdvance(duration) + 12;
@@ -405,18 +413,21 @@ private:
         const int notes_top = geometry.area.top() + 57;
         geometry.notes = QRect(geometry.left, notes_top, geometry.text_width,
                                std::max(0, geometry.area.bottom() - notes_top + 1));
+        if (!expanded)
+            geometry.notes.setHeight(std::min(geometry.notes.height(), 2 * small_metrics.lineSpacing()));
         if (expanded) {
             geometry.shows_more = true;
         } else if (!notes.isEmpty() && geometry.text_width > 0) {
             // "mehr" only when the notes are longer than the two visible lines.
-            const auto height = notesHeight(small_metrics, index, notes, geometry.text_width);
-            geometry.shows_more = height > 2 * small_metrics.lineSpacing() + 2;
+            geometry.shows_more = notes.size() > 2048 ||
+                notesHeight(small_metrics, index, notes, geometry.text_width) >
+                    2 * small_metrics.lineSpacing() + 2;
         }
         int more_width = 0;
         if (geometry.shows_more) {
             const auto label = more_label(expanded);
             more_width = small_metrics.horizontalAdvance(label) + 8;
-            geometry.more = QRect(geometry.area.right() - more_width,
+            geometry.more = QRect(geometry.left + geometry.text_width - more_width,
                                   geometry.area.top() + 40, more_width, 16);
         }
         geometry.date_width =
@@ -427,22 +438,24 @@ private:
     int cardHeight(const QStyleOptionViewItem& option, const QModelIndex& index) const {
         // Neueste-Karte: Show-Titel ueber Folgentitel, angerissene 2-Zeilen-
         // Vorschau; aufgeklappt waechst die Karte auf die vollen Notizen.
+        if (index.data(DescriptionRole).toString().isEmpty()) return 64;
         if (!index.data(ExpandedRole).toBool()) return 100;
         auto small = option.font;
         small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
         const QFontMetrics metrics(small);
         // sizeHint() often sees no width; a typical page width keeps the estimate
         // close, and paintCard() clips to the real rect either way.
-        const int card_width = option.rect.width() > 0 ? option.rect.width() : 640;
-        const int width = std::max(200, card_width - 6 - 8 - 44 - 10 - 24 - 8 - 40);
+        auto measured = option;
+        if (measured.rect.width() <= 0) measured.rect = QRect(0, 0, 640, 100);
+        const int width = std::max(1, cardGeometry(measured, index).text_width);
         const auto notes = index.data(DescriptionRole).toString();
-        return std::clamp(57 + notesHeight(metrics, index, notes, width) + 26, 100, 420);
+        return std::max(100, 57 + notesHeight(metrics, index, notes, width) + 26);
     }
 
     // Card of the flat "Ungespielt"/"Geladene"/"Neueste" list: artwork on the left,
     // the show's name above the episode title, then date and a two-line preview,
     // with the length and the play glyph right-aligned - the layout the
-    // reference's unplayed list shows. A tap (not a hover popup) expands the
+    // reference's unplayed list shows. Only the explicit notes link expands the
     // preview to the full notes.
     void paintCard(QPainter* painter, const QStyleOptionViewItem& option,
                    const QModelIndex& index) const {
@@ -450,20 +463,16 @@ private:
         initStyleOption(&background, index);
         // Same as the row above: the card paints the cover itself, so the style must not
         // paint it as well (podcastShowDelegate.py:34-38, item_delegate.hpp).
-        const auto icon = take_item_decoration(background);
-        auto* style = background.widget ? background.widget->style() : QApplication::style();
-        style->drawControl(QStyle::CE_ItemViewItem, &background, painter, background.widget);
+        auto icon = take_item_decoration(background);
+        if (icon.isNull()) icon = fallbackArtwork();
+        paint_item_background(painter, option, index);
 
         const auto geometry = cardGeometry(option, index);
         if (geometry.text_width <= 0) return;
 
-        const bool selected = (option.state & QStyle::State_Selected) != 0;
-        const auto primary =
-            option.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
-        auto muted = primary;
-        muted.setAlphaF(0.62f);
-        // The show's name is the accent line of the card; "Link" is the palette's blue.
-        const auto show_color = selected ? primary : option.palette.color(QPalette::Link);
+        const QColor primary(style::text_primary());
+        const QColor muted(style::text_secondary());
+        const QColor show_color(style::accent());
         const bool expanded = index.data(ExpandedRole).toBool();
 
         auto small = option.font;
@@ -484,7 +493,7 @@ private:
                               geometry.text_width));
 
         auto title_font = option.font;
-        title_font.setWeight(QFont::Bold);
+        title_font.setWeight(QFont::Medium);
         painter->setFont(title_font);
         painter->setPen(primary);
         painter->drawText(QRect(geometry.left, geometry.area.top() + 17, geometry.text_width, 22),
@@ -499,7 +508,9 @@ private:
                           Qt::AlignLeft | Qt::AlignVCenter,
                           index.data(DateTextRole).toString());
 
-        const auto notes = index.data(DescriptionRole).toString();
+        auto notes = index.data(DescriptionRole).toString();
+        // A collapsed preview never lays out an entire feed's long transcript.
+        if (!expanded) notes.truncate(2048);
         if (!notes.isEmpty()) {
             painter->save();
             painter->setClipRect(geometry.notes);
@@ -537,28 +548,10 @@ private:
                 // While the episode downloads, the glyph's place shows how far it got.
                 paintTransferRing(painter, option, geometry.play, role.toInt());
             } else {
-            const bool playable = index.data(PlayableRole).toBool();
-            QColor bubble = playable ? option.palette.color(QPalette::Link) : muted;
-            bubble.setAlphaF(playable ? 1.0f : 0.45f);
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(bubble);
-            painter->drawEllipse(geometry.play);
-            painter->setBrush(QColor(Qt::white));
-            const auto center = geometry.play.center();
-            if (playable) {
-                QPolygonF triangle;
-                triangle << QPointF(center.x() - 3, center.y() - 6)
-                         << QPointF(center.x() - 3, center.y() + 6)
-                         << QPointF(center.x() + 6, center.y());
-                painter->drawPolygon(triangle);
-            } else {
-                QPolygonF arrow;
-                arrow << QPointF(center.x() - 6, center.y() - 4)
-                      << QPointF(center.x() + 6, center.y() - 4)
-                      << QPointF(center.x(), center.y() + 5);
-                painter->drawPolygon(arrow);
-                painter->drawRect(QRect(center.x() - 6, center.y() + 6, 12, 2));
-            }
+                const auto symbol = index.data(PlayableRole).toBool()
+                                        ? style::Symbol::play : style::Symbol::download;
+                style::symbol_icon(symbol).paint(painter, geometry.play.adjusted(6, 6, -6, -6),
+                                                Qt::AlignCenter, QIcon::Selected);
             }
         }
         painter->restore();
@@ -571,20 +564,18 @@ private:
                                   const QRect& circle, int per_mille) {
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
-        auto accent = option.palette.color(QPalette::Link);
+        (void)option;
+        const QColor accent(style::accent());
         auto track = accent;
         track.setAlphaF(0.22f);
         // Same footprint as the play glyph (no 1px growth on download start):
         // pale disc, thin track, progress arc from 12 o'clock.
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(option.palette.color(QPalette::Base));
-        painter->drawEllipse(circle);
         const auto ring = circle.adjusted(3, 3, -3, -3);
         painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(track, 3.0));
+        painter->setPen(QPen(track, 2.0));
         painter->drawEllipse(ring);
         const int span = per_mille < 0 ? 270 * 16 : std::clamp(per_mille, 0, 1000) * 360 * 16 / 1000;
-        painter->setPen(QPen(accent, 3.0, Qt::SolidLine, Qt::RoundCap));
+        painter->setPen(QPen(accent, 2.0, Qt::SolidLine, Qt::RoundCap));
         painter->drawArc(ring, 90 * 16, -span); // clockwise from 12 o'clock
         painter->restore();
     }

@@ -12,6 +12,7 @@
 #include "design.hpp"
 #include "playlist_rules_dialog.hpp"
 #include "smart_rules.hpp"
+#include "sync_plan.hpp"
 #include "host_index_fixture.hpp"
 #include "playlist_store.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
@@ -389,23 +390,15 @@ int main(int argc, char** argv) {
             const bool light = arguments.contains(QStringLiteral("light"));
             Window window(english);
             window.resize(1400, 900);
-            // The wanted theme lands before the window shows, like the stored mode
-            // does at startup (main seeds Qt, retranslate applies the palette).
-            if (light)
-                deintunes::desktop::qt::style::apply_theme(
-                    &window, deintunes::desktop::qt::style::Theme::light);
+            // Use the production menu path, including persisted preference and
+            // regenerated icons. Changing only the sheet left dark-theme icons
+            // behind in light captures and was undone by source publication.
+            window.findChild<QAction*>(light ? "theme1" : "theme2")->trigger();
             window.show();
             settle(800);
             window.openDatabase(fixture_dir.path() +
                                 QStringLiteral("/iPod_Control/iTunes/iTunesDB"));
             settle(1500);
-            // After the publish: openDatabase ends in retranslate(), which repaints
-            // from the stored mode (dark in the fixture) and would undo the light
-            // choice above. Re-apply the wanted theme here; there is no overlay:
-            // the shipped sheet IS the final look.
-            if (light)
-                deintunes::desktop::qt::style::apply_theme(
-                    &window, deintunes::desktop::qt::style::Theme::light);
             settle();
             const QString dir = QStringLiteral("ui-shots/mockups");
             QDir().mkpath(dir);
@@ -422,6 +415,18 @@ int main(int argc, char** argv) {
             if (auto* podcasts = window.findChild<QPushButton*>(QStringLiteral("sidebarCategory1"))) podcasts->click();
             settle();
             grab(QStringLiteral("mockup-%1-podcasts").arg(tag));
+            if (auto* tree = window.findChild<QTreeView*>(QStringLiteral("podcastPageTree"));
+                tree && tree->model()->rowCount() > 0) {
+                const auto show = tree->model()->index(0, 0);
+                tree->expand(show); settle();
+                const auto episode = tree->model()->index(0, 0, show);
+                tree->setCurrentIndex(episode.isValid() ? episode : show); settle();
+                grab(QStringLiteral("mockup-final-podcasts-selected"));
+                window.findChild<QAction*>(QStringLiteral("podcastLatest"))->trigger(); settle();
+                tree->setCurrentIndex(tree->model()->index(0, 0)); settle();
+                grab(QStringLiteral("mockup-final-latest-selected"));
+                window.findChild<QAction*>(QStringLiteral("podcastSeries"))->trigger(); settle();
+            }
             if (auto* playlists_row =
                     window.findChild<QPushButton*>(QStringLiteral("sidebarCategory6"))) {
                 playlists_row->click();
@@ -453,7 +458,6 @@ int main(int argc, char** argv) {
             window.openHostIndex(index); settle(1200);
             if (auto* playlists = window.findChild<QPushButton*>(QStringLiteral("libraryLocal6"))) playlists->click();
             settle();
-            if (light) style::apply_theme(&window, style::Theme::light);
             grab(QStringLiteral("mockup-final-local-playlists"));
             return 0;
         }
@@ -610,6 +614,16 @@ int main(int argc, char** argv) {
                 }
             }
         }
+    }
+    // Include the per-device dialog before closing the report so its geometry
+    // participates in both the written findings and the language layout gates.
+    {
+        SyncSettingsDialog dialog(DeviceSyncPolicy{}, QJsonArray{}, english, {}, &window);
+        dialog.show(); settle();
+        shoot(&dialog, QStringLiteral("12-sync-settings"));
+        out << "\n\n########## sync-settings ##########\n";
+        dump(&dialog, out, 0, QString{});
+        dialog.hide();
     }
     // One compact list of everything the walk found: a reviewer reads this first,
     // the tree above is only needed to locate an entry.

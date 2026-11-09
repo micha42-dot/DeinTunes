@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "local_player.hpp"
+#include <algorithm>
 #if defined(_WIN32)
 #include <windows.h>
 #include <mmsystem.h>
+#include <digitalv.h>
 #endif
 
 namespace deintunes::desktop::qt {
@@ -34,14 +36,17 @@ bool LocalPlayer::start(const std::filesystem::path& file, std::int64_t from_ms)
     const auto text = file.wstring();
     MCI_OPEN_PARMSW open{};
     open.lpstrElementName = text.c_str();
-    auto result = mciSendCommandW(0, MCI_OPEN, MCI_OPEN_ELEMENT, reinterpret_cast<DWORD_PTR>(&open));
+    // MPEGVideo supports per-player SETAUDIO, including PCM WAV playback.
+    // Autodetected waveaudio can play WAV but cannot control its own volume.
+    open.lpstrDeviceType = L"MPEGVideo";
+    auto result = mciSendCommandW(0, MCI_OPEN, MCI_OPEN_ELEMENT | MCI_OPEN_TYPE,
+                                  reinterpret_cast<DWORD_PTR>(&open));
     if (result != 0) {
-        // The extension may not be registered with a device; the MPEG device
-        // covers MP3 and AAC files.
+        // Keep registered-format playback as a fallback. A driver that cannot
+        // change volume leaves that capability disabled rather than faking it.
         MCI_OPEN_PARMSW retry{};
         retry.lpstrElementName = text.c_str();
-        retry.lpstrDeviceType = const_cast<wchar_t*>(L"MPEGVideo");
-        result = mciSendCommandW(0, MCI_OPEN, MCI_OPEN_ELEMENT | MCI_OPEN_TYPE,
+        result = mciSendCommandW(0, MCI_OPEN, MCI_OPEN_ELEMENT,
                                  reinterpret_cast<DWORD_PTR>(&retry));
         if (result != 0) return false;
         device_ = retry.wDeviceID;
@@ -51,6 +56,13 @@ bool LocalPlayer::start(const std::filesystem::path& file, std::int64_t from_ms)
     MCI_SET_PARMS set{};
     set.dwTimeFormat = MCI_FORMAT_MILLISECONDS;
     if (mciSendCommandW(device_, MCI_SET, MCI_SET_TIME_FORMAT, reinterpret_cast<DWORD_PTR>(&set)) != 0) {
+        stop();
+        return false;
+    }
+    volume_supported_ = set_volume(volume_);
+    if (!volume_supported_ && volume_ == 0) {
+        // A saved mute must never turn into audible playback on a fallback
+        // device that cannot honor it.
         stop();
         return false;
     }
@@ -78,6 +90,32 @@ void LocalPlayer::stop() {
     mciSendCommandW(device_, MCI_CLOSE, 0, reinterpret_cast<DWORD_PTR>(&generic));
     device_ = 0;
     paused_ = false;
+    volume_supported_ = false;
+}
+
+bool LocalPlayer::set_volume(int per_mille) {
+    const int next = std::clamp(per_mille, 0, 1000);
+    if (device_) {
+        MCI_DGV_SETAUDIO_PARMSW audio{};
+        audio.dwItem = MCI_DGV_SETAUDIO_VOLUME;
+        audio.dwValue = static_cast<DWORD>(next);
+        const auto result = mciSendCommandW(device_, MCI_SETAUDIO,
+            MCI_DGV_SETAUDIO_ITEM | MCI_DGV_SETAUDIO_VALUE,
+            reinterpret_cast<DWORD_PTR>(&audio));
+        volume_supported_ = result == 0;
+        if (result != 0) return false;
+    }
+    volume_ = next;
+    return true;
+}
+
+std::optional<int> LocalPlayer::device_volume() const {
+    if (!device_ || !volume_supported_) return std::nullopt;
+    MCI_DGV_STATUS_PARMSW status{};
+    status.dwItem = MCI_DGV_STATUS_VOLUME;
+    if (mciSendCommandW(device_, MCI_STATUS, MCI_STATUS_ITEM,
+                        reinterpret_cast<DWORD_PTR>(&status)) != 0) return std::nullopt;
+    return static_cast<int>(status.dwReturn);
 }
 
 bool LocalPlayer::playing() const {
@@ -111,6 +149,8 @@ void LocalPlayer::stop() {}
 bool LocalPlayer::playing() const { return false; }
 std::int64_t LocalPlayer::position_ms() const { return 0; }
 std::int64_t LocalPlayer::duration_ms() const { return 0; }
+bool LocalPlayer::set_volume(int per_mille) { volume_ = std::clamp(per_mille, 0, 1000); return false; }
+std::optional<int> LocalPlayer::device_volume() const { return std::nullopt; }
 
 #endif
 } // namespace deintunes::desktop::qt

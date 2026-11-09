@@ -130,7 +130,7 @@ public:
     // (podcastTree.py:176: `child.setIcon(0, group.icon(0))`).
     std::function<QIcon(const PodcastFeed&)> artwork_for;
     // Catalogue rows of one show that the current filter lets through.
-    std::vector<int> visibleEpisodes(int feed_row) const;
+    const std::vector<int>& visibleEpisodes(int feed_row) const;
 
 private:
     void rebuildLatest();
@@ -144,6 +144,8 @@ private:
     bool has_details(int feed_row, int episode_row) const;
 
     std::vector<PodcastFeed> feeds_;
+    // Computed once per filter/catalogue, not once per index/parent/rowCount call.
+    mutable std::vector<std::optional<std::vector<int>>> visible_;
     // All visible episodes across the subscriptions, newest first; the `latest`
     // presentation is exactly this list.
     std::vector<std::pair<int, int>> latest_;

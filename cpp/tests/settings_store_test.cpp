@@ -43,6 +43,7 @@ void checks() {
     require(store.loaded() && store.loadError().isEmpty(), "a missing file must not be an error");
     require(store.language() == "de" && store.themeMode() == "auto" && store.logDirectory().isEmpty(),
             "the defaults differ from the reference");
+    require(store.playbackVolume() == 70, "The initial playback volume is not usable");
     require(store.showArtworkInTracklist() && store.quickActions() &&
                 store.backupDirectory().isEmpty() && store.maxBackups() == 5 &&
                 store.windowWidth() == 1280 && store.windowHeight() == 720,
@@ -71,12 +72,14 @@ void checks() {
     require(store.themeMode() == "dark", "the legacy theme field was not used");
     store.setThemeMode("light");
     store.setLogDirectory("D:/Logs");
+    store.setPlaybackVolume(35);
     QString error;
     require(store.save(error), "saving failed: " + error.toStdString());
 
     // ── Round trip: changed values survive, unknown keys too. ──
     SettingsStore again;
     again.load();
+    require(again.playbackVolume() == 35, "The player volume did not survive an atomic settings save");
     require(again.language() == "en" && again.themeMode() == "light" && again.logDirectory() == "D:/Logs",
             "the changed values did not survive the save");
     QFile file(again.path());
@@ -197,6 +200,18 @@ void checks() {
         SettingsStore cleared;
         cleared.load();
         require(cleared.backupDirectory().isEmpty(), "clearing the backup folder left a key");
+    }
+
+    // Mute must persist as zero; malformed preferences must not silently turn
+    // playback up to full volume.
+    {
+        SettingsStore volume; volume.load(); volume.setPlaybackVolume(0);
+        QString error; require(volume.save(error), "Cannot persist muted playback");
+        SettingsStore muted; muted.load(); require(muted.playbackVolume() == 0, "Mute did not persist");
+        for (const auto& malformed : {QJsonValue("loud"), QJsonValue(-1), QJsonValue(101), QJsonValue(12.5)}) {
+            write_text(muted.path(), QJsonDocument(QJsonObject{{"playback_volume", malformed}}).toJson());
+            muted.load(); require(muted.playbackVolume() == 70, "Invalid volume has no safe default");
+        }
     }
 
     // ── A redirect at the default location switches the directory. ──

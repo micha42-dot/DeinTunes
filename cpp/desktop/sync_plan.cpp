@@ -4,11 +4,13 @@
 // The full sync setup lives here too: SyncSettingsDialog (QDialog) with the
 // music mode, the podcast mode, the folder list and the mode explanation.
 #include "sync_plan.hpp"
+#include "design.hpp"
 #include "podcast_plan.hpp"
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -190,25 +192,31 @@ SyncSettingsDialog::SyncSettingsDialog(const DeviceSyncPolicy& policy, const QJs
                                        bool english, BrowseCallback browse, QWidget* parent)
     : QDialog(parent), english_(english), browse_(std::move(browse)) {
     setObjectName(QStringLiteral("syncSettingsDialog"));
+    resize(560, 360);
     auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(20, 20, 20, 20);
+    layout->setSpacing(12);
+    if (!parent) style::apply_theme(this, style::active_theme);
 
-    auto* music_row = new QHBoxLayout();
+    auto* modes = new QFormLayout;
+    modes->setHorizontalSpacing(16);
+    modes->setVerticalSpacing(12);
+    modes->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     auto* music_label = new QLabel(this);
     music_label->setObjectName(QStringLiteral("syncMusicLabel"));
     music_mode_ = new QComboBox(this);
     music_mode_->setObjectName(QStringLiteral("syncMusicMode"));
-    music_row->addWidget(music_label, 0);
-    music_row->addWidget(music_mode_, 1);
-    layout->addLayout(music_row);
+    music_label->setBuddy(music_mode_);
+    modes->addRow(music_label, music_mode_);
 
-    auto* podcast_row = new QHBoxLayout();
     auto* podcast_label = new QLabel(this);
     podcast_label->setObjectName(QStringLiteral("syncPodcastLabel"));
     podcast_mode_ = new QComboBox(this);
     podcast_mode_->setObjectName(QStringLiteral("syncPodcastMode"));
-    podcast_row->addWidget(podcast_label, 0);
-    podcast_row->addWidget(podcast_mode_, 1);
-    layout->addLayout(podcast_row);
+    podcast_label->setBuddy(podcast_mode_);
+    modes->addRow(podcast_label, podcast_mode_);
+    layout->addLayout(modes);
+    layout->addSpacing(4);
 
     auto* folders_label = new QLabel(this);
     folders_label->setObjectName(QStringLiteral("syncFoldersLabel"));
@@ -216,6 +224,7 @@ SyncSettingsDialog::SyncSettingsDialog(const DeviceSyncPolicy& policy, const QJs
     folder_list_ = new QListWidget(this);
     folder_list_->setObjectName(QStringLiteral("syncFolders"));
     folder_list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    folder_list_->setMinimumHeight(100);
     layout->addWidget(folder_list_, 1);
 
     auto* folder_buttons = new QHBoxLayout();
@@ -228,25 +237,7 @@ SyncSettingsDialog::SyncSettingsDialog(const DeviceSyncPolicy& policy, const QJs
     folder_buttons->addStretch(1);
     layout->addLayout(folder_buttons);
 
-    folders_hint_ = new QLabel(this);
-    folders_hint_->setObjectName(QStringLiteral("syncFoldersHint"));
-    folders_hint_->setWordWrap(true);
-    folders_hint_->setEnabled(false);
-    layout->addWidget(folders_hint_);
-
-    explanation_ = new QLabel(this);
-    explanation_->setObjectName(QStringLiteral("syncExplanation"));
-    explanation_->setTextFormat(Qt::PlainText);
-    explanation_->setWordWrap(true);
-    explanation_->setEnabled(false);
-    layout->addWidget(explanation_, 1);
-
-    playlist_note_ = new QLabel(this);
-    playlist_note_->setObjectName(QStringLiteral("syncPlaylistNote"));
-    playlist_note_->setWordWrap(true);
-    playlist_note_->setEnabled(false);
-    layout->addWidget(playlist_note_);
-
+    layout->addSpacing(4);
     buttons_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons_->setObjectName(QStringLiteral("syncSettingsButtons"));
     layout->addWidget(buttons_);
@@ -296,8 +287,6 @@ void SyncSettingsDialog::retranslate() {
         remove_button_->setText(sync_dialog_remove_folder(english_));
         remove_button_->setEnabled(folder_list_ != nullptr && !folder_list_->selectedItems().isEmpty());
     }
-    if (explanation_ != nullptr) explanation_->setText(sync_dialog_explanation(english_));
-    if (playlist_note_ != nullptr) playlist_note_->setText(sync_dialog_playlist_note(english_));
     if (buttons_ != nullptr) {
         if (auto* cancel = buttons_->button(QDialogButtonBox::Cancel))
             cancel->setText(english_ ? QStringLiteral("Cancel") : QStringLiteral("Abbrechen"));
@@ -310,10 +299,6 @@ void SyncSettingsDialog::refreshFolders() {
     folder_list_->clear();
     for (const auto& entry : folders_)
         folder_list_->addItem(sync_dialog_folder_line(entry, english_));
-    if (folders_hint_ != nullptr) {
-        folders_hint_->setText(sync_dialog_no_folders_hint(english_));
-        folders_hint_->setVisible(folders_.empty());
-    }
     if (remove_button_ != nullptr) remove_button_->setEnabled(!folder_list_->selectedItems().isEmpty());
 }
 
