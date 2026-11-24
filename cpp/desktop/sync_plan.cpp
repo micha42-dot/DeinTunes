@@ -192,10 +192,11 @@ SyncSettingsDialog::SyncSettingsDialog(const DeviceSyncPolicy& policy, const QJs
                                        bool english, BrowseCallback browse, QWidget* parent)
     : QDialog(parent), english_(english), browse_(std::move(browse)) {
     setObjectName(QStringLiteral("syncSettingsDialog"));
-    resize(560, 360);
+    resize(560, 328);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(20, 20, 20, 20);
-    layout->setSpacing(12);
+    constexpr int inset = style::design::SECTION_GAP;
+    layout->setContentsMargins(inset, inset, inset, inset);
+    layout->setSpacing(style::design::CONTENT_GAP);
     if (!parent) style::apply_theme(this, style::active_theme);
 
     auto* modes = new QFormLayout;
@@ -216,30 +217,33 @@ SyncSettingsDialog::SyncSettingsDialog(const DeviceSyncPolicy& policy, const QJs
     podcast_label->setBuddy(podcast_mode_);
     modes->addRow(podcast_label, podcast_mode_);
     layout->addLayout(modes);
-    layout->addSpacing(4);
 
     auto* folders_label = new QLabel(this);
     folders_label->setObjectName(QStringLiteral("syncFoldersLabel"));
-    layout->addWidget(folders_label);
     folder_list_ = new QListWidget(this);
     folder_list_->setObjectName(QStringLiteral("syncFolders"));
     folder_list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    folder_list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    folder_list_->setTextElideMode(Qt::ElideMiddle);
+    folder_list_->setUniformItemSizes(true);
     folder_list_->setMinimumHeight(100);
-    layout->addWidget(folder_list_, 1);
 
-    auto* folder_buttons = new QHBoxLayout();
+    auto* folder_header = new QHBoxLayout;
+    folder_header->setSpacing(style::design::CONTROL_GAP);
+    folder_header->addWidget(folders_label);
+    folder_header->addStretch(1);
     add_button_ = new QPushButton(this);
     add_button_->setObjectName(QStringLiteral("syncFolderAdd"));
     remove_button_ = new QPushButton(this);
     remove_button_->setObjectName(QStringLiteral("syncFolderRemove"));
-    folder_buttons->addWidget(add_button_);
-    folder_buttons->addWidget(remove_button_);
-    folder_buttons->addStretch(1);
-    layout->addLayout(folder_buttons);
+    folder_header->addWidget(add_button_);
+    folder_header->addWidget(remove_button_);
+    layout->addLayout(folder_header);
+    layout->addWidget(folder_list_, 1);
 
-    layout->addSpacing(4);
     buttons_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons_->setObjectName(QStringLiteral("syncSettingsButtons"));
+    buttons_->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("syncSettingsAccept"));
     layout->addWidget(buttons_);
 
     folders_ = normalize_media_folder_entries(folders);
@@ -297,8 +301,10 @@ void SyncSettingsDialog::retranslate() {
 void SyncSettingsDialog::refreshFolders() {
     if (folder_list_ == nullptr) return;
     folder_list_->clear();
-    for (const auto& entry : folders_)
-        folder_list_->addItem(sync_dialog_folder_line(entry, english_));
+    for (const auto& entry : folders_) {
+        auto* item = new QListWidgetItem(sync_dialog_folder_line(entry, english_), folder_list_);
+        item->setToolTip(item->text());
+    }
     if (remove_button_ != nullptr) remove_button_->setEnabled(!folder_list_->selectedItems().isEmpty());
 }
 

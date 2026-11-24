@@ -3,12 +3,65 @@
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QEvent>
+#include <QIconEngine>
 #include <QLineEdit>
+#include <QPixmapCache>
 
 int qInitResources_deintunes_controls();
 
 namespace deintunes::desktop::qt::style {
 namespace {
+// Render at the requested display size so a 32 px thumbnail and a 72 px
+// cover share the same corner radius. Qt bounds the cache across all covers.
+class CoverIconEngine final : public QIconEngine {
+public:
+    explicit CoverIconEngine(const QPixmap& source) : source_(source) {}
+
+    QIconEngine* clone() const override { return new CoverIconEngine(source_); }
+
+    QSize actualSize(const QSize& size, QIcon::Mode, QIcon::State) override {
+        return source_.size().scaled(size, Qt::KeepAspectRatio);
+    }
+
+    void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override {
+        const auto cover = scaledPixmap(rect.size(), mode, state, painter->device()->devicePixelRatioF());
+        if (cover.isNull()) return;
+        QRectF target(QPointF{}, cover.deviceIndependentSize());
+        target.moveCenter(QRectF(rect).center());
+        painter->drawPixmap(target, cover, cover.rect());
+    }
+
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
+        return scaledPixmap(size, mode, state, 1.0);
+    }
+
+    QPixmap scaledPixmap(const QSize& size, QIcon::Mode, QIcon::State, qreal scale) override {
+        const auto pixels = source_.size().scaled(size * scale, Qt::KeepAspectRatio);
+        if (pixels.isEmpty()) return {};
+        const auto key = QStringLiteral("deintunes-cover:%1:%2x%3@%4")
+            .arg(source_.cacheKey()).arg(pixels.width()).arg(pixels.height()).arg(scale, 0, 'g', 12);
+        QPixmap cover;
+        if (QPixmapCache::find(key, &cover)) return cover;
+
+        cover = QPixmap(pixels);
+        cover.fill(Qt::transparent);
+        QPainter painter(&cover);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        const qreal radius = design::CHIP_RADIUS * scale;
+        QPainterPath clip;
+        clip.addRoundedRect(QRectF(cover.rect()), radius, radius);
+        painter.setClipPath(clip);
+        painter.drawPixmap(cover.rect(), source_);
+        painter.end();
+        cover.setDevicePixelRatio(scale);
+        QPixmapCache::insert(key, cover);
+        return cover;
+    }
+
+private:
+    QPixmap source_;
+};
+
 // QSpinBox places its internal editor at x=0 on Windows. Its QSS padding
 // does not consistently become a text inset, unlike an ordinary QLineEdit.
 class NumericInputInsets final : public QObject {
@@ -26,6 +79,11 @@ protected:
     }
 };
 }
+
+QIcon cover_icon(const QPixmap& source) {
+    return source.isNull() ? QIcon{} : QIcon(new CoverIconEngine(source));
+}
+
 QString style_sheet() {
     static const auto resources = ::qInitResources_deintunes_controls();
     (void)resources;
@@ -79,6 +137,8 @@ QPushButton:disabled, QToolButton:disabled { background: {background_alt}; color
 QPushButton[primary="true"] { background: {accent}; color: {primary_text}; border-color: {accent}; font-weight: 600; }
 QPushButton[primary="true"]:hover { background: {accent_light}; border-color: {accent_light}; }
 QPushButton[primary="true"]:disabled { background: {background_alt}; color: {text_disabled}; border-color: {border_subtle}; }
+#smartPlaylistAccept:enabled, #syncSettingsAccept:enabled { background: {accent}; color: {primary_text}; border-color: {accent}; font-weight: 600; }
+#smartPlaylistAccept:enabled:hover, #syncSettingsAccept:enabled:hover { background: {accent_light}; border-color: {accent_light}; }
 QPushButton[danger="true"] { color: {danger}; }
 QDialogButtonBox QPushButton { min-width: 72px; }
 #podsyncLibrary QPushButton, #sidebar QPushButton {
@@ -92,6 +152,8 @@ QDialogButtonBox QPushButton { min-width: 72px; }
  text-align: center; min-height: 18px; max-height: 18px; padding: 4px 8px;
  border: 1px solid {border_default}; background: {surface}; }
 #sidebarDeviceActions QPushButton:disabled { background: transparent; color: {text_disabled}; border-color: {border_subtle}; }
+#sidebarDeviceActions QPushButton:enabled:hover, #podsyncLibrary #podcastPageRefresh:enabled:hover { background: {surface_hover}; }
+#sidebarDevice { background: {surface_raised}; border: 1px solid {border_subtle}; border-radius: {panel_radius}px; }
 #sidebarDeviceName { font-size: 11pt; font-weight: 600; }
 #sidebarStorageLabel, #sidebarDatabaseLabel { font-size: 9pt; font-weight: 500; color: {text_secondary}; }
 #sidebar QToolButton#sidebarTechToggle { border: none; padding-left: 0; background: transparent; }
@@ -103,10 +165,14 @@ QDialogButtonBox QPushButton { min-width: 72px; }
 #libraryPageTitle, #podcastPageTitle, #photoPageTitle, #settingsPageTitle, #syncPageTitle, #deviceTitle, #viewTitle { font-size: 14pt; font-weight: 600; }
 #libraryEmpty, #podcastEmpty { background: transparent; }
 #libraryEmptyTitle, #podcastEmptyTitle { font-size: 20pt; font-weight: 600; }
-#libraryEmptyHint, #podcastEmptyHint, #libraryStatus { color: {text_secondary}; font-size: 9pt; }
+#libraryEmptyHint, #libraryStatus { color: {text_secondary}; font-size: 9pt; }
+#settingsScroll, #settingsContent { background: {canvas}; }
+QWidget[settingsSection="true"] { background: {surface_raised}; border: 1px solid {border_subtle}; border-radius: {panel_radius}px; }
+QLabel[sectionHeading="true"] { font-size: 10pt; font-weight: 600; }
+#settingsPath { color: {text_secondary}; font-size: 9pt; }
 #libraryGroupPane, #devicePlaylistPane { background: {surface_raised}; border-right: 1px solid {border_subtle}; }
 #libraryPlaylists, #libraryGroups, #devicePlaylists { background: transparent; }
-#libraryPlaylistsHeader, #devicePlaylistsHeader { color: {text_secondary}; font-size: 10pt; font-weight: 600; }
+#libraryPlaylists::item, #devicePlaylists::item { min-height: 20px; }
 #podcastModeRow QPushButton { padding: 4px 6px; background: transparent; border-color: transparent; color: {text_secondary}; }
 #podcastModeRow QPushButton:checked { background: {selection}; color: {text_primary}; border-color: {border_default}; }
 #podcastModeRow #podcastPageSubscribe { background: {accent}; color: {primary_text}; border-color: {accent}; }
@@ -130,6 +196,8 @@ QTableView::item:selected, QTreeView::item:selected, QListView::item:selected { 
 QListView::item:selected { border-left: 2px solid {accent}; }
 QTreeView::branch:selected { background: {selection}; }
 QHeaderView::section { background: {surface_raised}; color: {text_secondary}; border: none; border-bottom: 1px solid {border_subtle}; padding: 6px 10px; font-size: 9pt; font-weight: 600; }
+#trackTable QHeaderView::up-arrow, #libraryTable QHeaderView::up-arrow { image: url({arrow_up}); width: 10px; height: 10px; }
+#trackTable QHeaderView::down-arrow, #libraryTable QHeaderView::down-arrow { image: url({arrow_down}); width: 10px; height: 10px; }
 QTableCornerButton::section { background: {surface_raised}; border: none; }
 QMenuBar { background: transparent; color: {text_secondary}; }
 QMenuBar::item { padding: 6px; background: transparent; }
@@ -148,7 +216,7 @@ QTabBar::tab:selected { background: {selection}; color: {text_primary}; }
 #syncFolders { border: 1px solid {border_default}; border-radius: 8px; padding: 4px; }
 #syncFoldersLabel { font-weight: 600; }
 #smartRulesRoot, #smartRuleItems, #smartRuleRow { background: transparent; border: none; }
-#smartRuleGroup { background: {background_alt}; border-left: 2px solid {border_default}; border-radius: 4px; }
+#smartRuleGroup { background: {background_alt}; border-left: 2px solid {border_default}; border-radius: {control_radius}px; }
 #smartRuleAddRow, #smartRuleRemove, #smartRuleAdd, #smartRuleAddNested, #smartRuleRemoveGroup {
  min-width: 24px; max-width: 24px; min-height: 24px; max-height: 24px; padding: 1px; }
 QToolTip { background: {surface}; color: {text_primary}; border: 1px solid {border_default}; padding: 4px 6px; }

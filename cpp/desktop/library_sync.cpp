@@ -170,7 +170,7 @@ LibrarySyncOutcome build_library_sync(const LibrarySyncRequest& request,
     if (request.policy.music == SyncMode::manual) {
         // A manual policy plans nothing (sync_policy.py:169); the preview still
         // reports the device rows it looked at.
-        outcome.deviceRows = read_device_library_tracks(database).size();
+        outcome.deviceRows = database.tracks.size();
         bind_review(outcome.review, request.devicePath, request.deviceKey, request.generation);
         return outcome;
     }

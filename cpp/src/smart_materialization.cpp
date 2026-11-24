@@ -55,7 +55,7 @@ std::uint64_t database_number(const DatabaseContent& database, const RecordIndex
 }
 static PlaylistMaterialization materialize_flat_impl(
     const RecordDocument& source, std::span<const SmartTrack> tracks,
-    std::span<const std::uint64_t> selection, std::stop_token stop, bool require_smart) {
+    std::span<const std::uint64_t> selection, std::stop_token stop, bool require_smart, bool allow_repeated = false) {
     cancelled(stop);
     if (tracks.size() > max_tracks || selection.size() > max_tracks || source.entries.size() > max_tracks)
         throw DatabaseError(DatabaseErrorCode::too_large, 0, "Too many smart playlist tracks");
@@ -68,7 +68,7 @@ static PlaylistMaterialization materialize_flat_impl(
             !by_id.emplace(static_cast<std::uint32_t>(track.track_id), &track).second)
             throw std::invalid_argument("Missing, duplicate or nondevice track identity");
     }
-    std::unordered_map<std::uint32_t, const RecordDocument*> retained;
+    std::unordered_map<std::uint32_t, std::vector<const RecordDocument*>> retained;
     retained.reserve(source.entries.size());
     std::vector<std::uint32_t> previous;
     previous.reserve(source.entries.size());
@@ -79,8 +79,9 @@ static PlaylistMaterialization materialize_flat_impl(
             number(entry.header, "unk0x24_group_persistent_id"))
             throw std::invalid_argument("Grouped smart playlist entries require a separate materializer");
         const auto track = by_id.find(id);
-        if (track == by_id.end() || !retained.emplace(id, &entry).second)
+        if (track == by_id.end() || (!allow_repeated && retained.contains(id)))
             throw std::invalid_argument("Stale or repeated smart playlist track reference");
+        retained[id].push_back(&entry);
         const auto persistent = number(entry.header, "track_persistent_id");
         if (persistent && persistent != track->second->persistent_id)
             throw std::invalid_argument("Playlist track persistent identity differs from the source track");
@@ -99,6 +100,7 @@ static PlaylistMaterialization materialize_flat_impl(
     result.trailing_bytes = source.trailing_bytes; result.playlist_string_count_bias = source.playlist_string_count_bias;
     result.entries.reserve(selection.size());
     std::unordered_set<std::uint32_t> selected;
+    std::unordered_map<std::uint32_t, std::size_t> used;
     selected.reserve(selection.size());
     std::vector<std::uint32_t> ordered;
     ordered.reserve(selection.size());
@@ -107,10 +109,11 @@ static PlaylistMaterialization materialize_flat_impl(
         if (!value || value > std::numeric_limits<std::uint32_t>::max()) throw std::invalid_argument("Selection lacks device track identity");
         const auto id = static_cast<std::uint32_t>(value);
         const auto track = by_id.find(id);
-        if (track == by_id.end() || !selected.insert(id).second) throw std::invalid_argument("Missing or repeated selected track");
+        if (track == by_id.end() || (!selected.insert(id).second && !allow_repeated)) throw std::invalid_argument("Missing or repeated selected track");
         const auto old = retained.find(id);
-        if (old != retained.end()) {
-            auto entry = *old->second; position(entry, static_cast<std::uint32_t>(ordered.size())); result.entries.push_back(std::move(entry));
+        const auto occurrence = used[id]++;
+        if (old != retained.end() && occurrence < old->second.size()) {
+            auto entry = *old->second[occurrence]; position(entry, static_cast<std::uint32_t>(ordered.size())); result.entries.push_back(std::move(entry));
         } else {
             PlaylistEntryValues entry;
             entry.track_id = id; entry.position = static_cast<std::uint32_t>(ordered.size()); entry.track_persistent_id = track->second->persistent_id;
@@ -119,7 +122,10 @@ static PlaylistMaterialization materialize_flat_impl(
         }
         ordered.push_back(id);
     }
-    for (const auto id : previous) if (!selected.contains(id)) output.removed_track_ids.push_back(id);
+    for (const auto id : previous) {
+        if (used[id]) --used[id];
+        else output.removed_track_ids.push_back(id);
+    }
     output.selection_changed = previous != ordered;
     cancelled(stop);
     output.bytes = write_record(result);
@@ -127,8 +133,8 @@ static PlaylistMaterialization materialize_flat_impl(
     cancelled(stop); return output;
 }
 PlaylistMaterialization materialize_flat_playlist(const RecordDocument& source, std::span<const SmartTrack> tracks,
-    std::span<const std::uint64_t> selection, std::stop_token stop) {
-    return materialize_flat_impl(source, tracks, selection, stop, false);
+    std::span<const std::uint64_t> selection, std::stop_token stop, bool allow_repeated_tracks) {
+    return materialize_flat_impl(source, tracks, selection, stop, false, allow_repeated_tracks);
 }
 SmartPlaylistMaterialization materialize_smart_playlist(const RecordDocument& source, std::span<const SmartTrack> tracks,
     std::span<const std::uint64_t> selection, std::stop_token stop) {

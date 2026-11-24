@@ -43,7 +43,7 @@ std::vector<std::uint8_t> author_new_playlist_row(const NewManagedPlaylist& play
         throw std::invalid_argument("A new playlist needs a managed playlist id");
     if (playlist.title.empty())
         throw std::invalid_argument("A new playlist needs a title");
-    if (playlist.tracks.empty())
+    if (playlist.tracks.empty() && !options.allow_empty)
         throw std::invalid_argument("A new playlist needs at least one track");
     for (const auto& track : playlist.tracks)
         if (!track.track_id)

@@ -23,6 +23,8 @@
 
 namespace deintunes::desktop::qt::style {
 
+QIcon cover_icon(const QPixmap& source);
+
 // ── type and control scale (native/src/iopenpod/gui/styles.py:376-442) ──────
 namespace metrics {
 // Text roles use points consistently (styles.py:420-434).
@@ -106,7 +108,6 @@ inline constexpr int ART_ROW_HEIGHT = 36;       // MBListView.py:2025 (ART_THUMB
 inline constexpr int TEXT_ROW_HEIGHT = 28;      // the list without the artwork column
 inline constexpr int PODCAST_TREE_ICON = 32;    // podcastTree.py:81
 inline constexpr int PODCAST_ROW_ICON = 32;     // podcastShowDelegate.py:49 (episode row)
-inline constexpr int PODCAST_CARD_ICON = 44;    // the port's card (podcastShowDelegate.py:62: 40)
 inline constexpr int PODCAST_FEED_ICON = 36;    // podcastBrowser.py:1837 (show list)
 inline constexpr int PODCAST_FEED_ROW_HEIGHT = 48;  // the port's two-line show row (§89)
 } // namespace design
@@ -190,7 +191,7 @@ inline QString expand_tokens(QString css) {
         {"font_sidebar_section", QString::number(metrics::FONT_SIDEBAR_SECTION)},
         {"font_browser_title", QString::number(metrics::FONT_BROWSER_TITLE)},
         {"control_radius", QString::number(design::CONTROL_RADIUS)},
-        {"panel_radius", QString::number(design::CONTROL_RADIUS)},
+        {"panel_radius", QString::number(design::PANEL_RADIUS)},
         {"sidebar_row_radius", QString::number(design::CONTROL_RADIUS)},
         {"sidebar_row_padding", QString::number(design::SIDEBAR_ROW_PADDING)},
         {"scrollbar_w", QString::number(metrics::SCROLLBAR_W)},

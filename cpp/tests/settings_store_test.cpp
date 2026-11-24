@@ -73,6 +73,9 @@ void checks() {
     store.setThemeMode("light");
     store.setLogDirectory("D:/Logs");
     store.setPlaybackVolume(35);
+    require(store.backupReminder(), "The reminder should be enabled by default");
+    store.setBackupReminder(false);
+    store.setBackupReminderAt("serial:test", 1790000000);
     QString error;
     require(store.save(error), "saving failed: " + error.toStdString());
 
@@ -80,6 +83,8 @@ void checks() {
     SettingsStore again;
     again.load();
     require(again.playbackVolume() == 35, "The player volume did not survive an atomic settings save");
+    require(!again.backupReminder() && again.backupReminderAt("serial:test") == 1790000000 &&
+            again.backupReminderAt("serial:other") == 0, "The device reminder settings did not round-trip");
     require(again.language() == "en" && again.themeMode() == "light" && again.logDirectory() == "D:/Logs",
             "the changed values did not survive the save");
     QFile file(again.path());

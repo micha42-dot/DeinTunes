@@ -19,11 +19,13 @@
 #include "sync_policy.hpp"
 #include "transfer.hpp"
 #include <QAbstractTableModel>
+#include <QCache>
 #include <QJsonObject>
 #include <QMainWindow>
 #include <QIcon>
 #include <QImage>
 #include <QPixmap>
+#include <QThreadPool>
 #include <QTimer>
 #include <QTranslator>
 #include <atomic>
@@ -97,6 +99,9 @@ public:
     int columnCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
     Qt::ItemFlags flags(const QModelIndex& index) const override;
+    QStringList mimeTypes() const override;
+    QMimeData* mimeData(const QModelIndexList& indexes) const override;
+    Qt::DropActions supportedDragActions() const override { return Qt::CopyAction; }
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
     void sort(int column, Qt::SortOrder order) override;
     void replace(std::shared_ptr<const LibrarySnapshot> snapshot, std::shared_ptr<const std::vector<std::size_t>> rows);
@@ -206,7 +211,8 @@ private:
     // "open the iPod's category" must find the device even while a PC index is open.
     std::optional<std::filesystem::path> deviceRootOf(
         const std::shared_ptr<const LibrarySnapshot>& snapshot) const;
-    void startTransfer(const QStringList& files, ipod::MediaKind kind);
+    void startTransfer(const QStringList& files, ipod::MediaKind kind, bool direct = false);
+    void beginTransferProgress(const QString& database, int files);
     void pollTransfer();
     // The strip above the pages: heading per stage, the file the run is copying and the
     // share it already has. `maximum` 0 means the size is unknown (busy bar).
@@ -245,10 +251,14 @@ private:
     // playlists (authored in the app) and a pick filters the list to its members. The
     // reference's widget also carries its own heading with a "new" button; the port's
     // Datei > Neu entries create the playlists that appear here.
-    void refreshLocalPlaylists();
+    void refreshLocalPlaylists(std::int64_t select_id = 0);
     void renameLocalPlaylist();
     void addFilesToLocalPlaylist();
     void applyLocalPlaylist();
+    std::shared_ptr<const LibrarySnapshot> localPlaylistSource();
+    void inspectDevicePlaylist(bool edit);
+    void copyLocalSmartPlaylistToDevice();
+    std::optional<std::uint64_t> device_playlist_after_reload_;
     // The page's navigation pane shows the album/artist list and/or the playlists and
     // stays hidden while both are empty (localPlaylists.py:165).
     void updateLibraryNavigation();
@@ -272,7 +282,7 @@ private:
     // Artwork of one show: decoded once per file and cached; empty when the feed has
     // no artwork file (podcastTree.py:188-194 puts the picture on the show row).
     QIcon podcastIcon(const PodcastFeed& feed);
-    void refreshPodcastViews();
+    void refreshPodcastViews(bool library_files_changed = false);
     // The podcast page without subscriptions: it names the empty catalogue and offers
     // "Podcast abonnieren…" and the import of an OPML/iTunes subscription file.
     void updatePodcastEmptyState();
@@ -342,7 +352,7 @@ private:
     void startNextPodcastDownload();
     // "Auf den iPod": one batch for every downloaded row, the same transfer the drop
     // and the Device menu use (podcastTree.py:211, podcastBrowser.py:3006-3025).
-    void transferPodcastRows(std::vector<PodcastRow> rows);
+    void transferPodcastRows(std::vector<PodcastRow> rows, bool whole_show = false);
     // podcastTree.py:208 "Wiedergeben": a downloaded episode plays through the local
     // player, the same device the library list uses.
     void playPodcastEpisode(const PodcastRow& row);
@@ -360,7 +370,7 @@ private:
     // `feed_row` names the show a show row stands for, so a show without episodes
     // still offers its own entries.
     void addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>& rows,
-                                  int feed_row = -1);
+                                  int feed_row = -1, bool whole_show = false);
     // "Podcastinformationen…": author, feed URL, category, language and episode count
     // of one show in a read-only dialog.
     void showPodcastInformation(int feed_row);
@@ -463,6 +473,7 @@ private:
     // settings.json `show_art_in_tracklist`: the artwork column moves the fields, so a
     // change re-applies the stored widths (MBListView.py:663-676).
     void applyShowArtworkSetting();
+    void updateTrackSortIndicators();
     // settings.json `podsync_quick_actions`: the compact episode card hides its
     // play/download button while the switch is off (podcastBrowser.py:676-678).
     void applyQuickActionsSetting();
@@ -505,6 +516,7 @@ private:
     // (backupBrowser.py, backup_store.hpp).
     void showLibraryMaintenance();
     void showDeviceBackups();
+    void checkBackupReminder(const std::shared_ptr<const LibrarySnapshot>& device);
     // Number of stored playlists; 0 when the store cannot be read.
     int localPlaylistCount();
     // "Musikordner festlegen…" (settings_schema.py:214-215,
@@ -517,6 +529,9 @@ private:
     void removeFromPlaylist();
     // Removes the selected rows from the PC index (the files stay untouched).
     void removeFromIndex();
+    void removeIndexEntries(const std::shared_ptr<const LibrarySnapshot>& source,
+                            const std::vector<std::filesystem::path>& files);
+    void showDuplicateTracks();
     // The iPod tag profile of the open device (family/generation from SysInfo,
     // SQLite from the .itlp directory, shuffle from the family). A default profile
     // when nothing is open.
@@ -665,6 +680,9 @@ private:
     // Thumbnail of one row for the artwork column: decoded once per (device, image)
     // pair, cached, and empty when the track has no artwork or the file is unreadable.
     QIcon artworkIcon(const LibraryTrack& track);
+    QIcon localArtworkIcon(const std::filesystem::path& file);
+    void startLocalArtworkBatch();
+    void invalidateLocalArtwork();
     // The parsed ArtworkDB of the open device, re-read only when the file changed.
     // Every row asks for a preview; parsing a multi-megabyte database per row made
     // scrolling a device library slow.
@@ -707,6 +725,8 @@ private:
     LibraryReader reader_;
     std::shared_ptr<const LibrarySnapshot> snapshot_, candidate_;
     std::shared_ptr<const LibrarySnapshot> host_snapshot_, device_snapshot_;
+    mutable std::weak_ptr<const LibrarySnapshot> sidebar_mask_snapshot_;
+    mutable int sidebar_category_mask_ = 0;
     LibraryFilter host_filter_, device_filter_;
     LibraryFilter committed_, requested_;
     std::uint64_t ticket_ = 0;
@@ -747,6 +767,7 @@ private:
     // Worker that decodes the visible thumbnails: it fills `artwork_prefetch_` and
     // flips the atomic flag, exactly like the import and integrity workers.
     struct ArtworkPrefetch {
+        std::weak_ptr<const LibrarySnapshot> source;
         std::map<std::uint32_t, QImage> images;
         bool ok = false;
     };
@@ -755,6 +776,12 @@ private:
     std::thread artwork_thread_;
     std::mutex artwork_mutex_;
     QTimer artwork_poll_;
+    QCache<QString, QIcon> local_artwork_cache_{512};
+    std::set<QString> local_artwork_pending_;
+    std::deque<QString> local_artwork_queue_;
+    std::uint64_t local_artwork_generation_ = 0;
+    bool local_artwork_running_ = false;
+    QThreadPool local_artwork_pool_;
     // Podcast artwork by file path; the same rule applies to an unreadable picture.
     std::map<std::string, QIcon> podcast_icon_cache_;
     // Identified device model, cached per opened device folder. SysInfo is
@@ -824,10 +851,12 @@ private:
     // Ported options of the reference's settings page: artwork column, quick buttons,
     // backup root and snapshots per device.
     QCheckBox* settings_show_art_ = nullptr, *settings_quick_actions_ = nullptr;
+    QCheckBox* settings_backup_reminder_ = nullptr;
     QLineEdit* settings_backup_dir_ = nullptr;
     QSpinBox* settings_max_backups_ = nullptr;
     // "Schnell-Buttons in Zeilen" (podsyncHeader.py:80) mirrors the settings row.
     QAction* view_quick_actions_ = nullptr;
+    QAction* show_duplicates_ = nullptr;
     // Library page: album/artist grouping (libraryChrome.py:30-33).
     QComboBox* library_group_ = nullptr;
     QListWidget* library_groups_ = nullptr;
@@ -899,6 +928,8 @@ private:
     // keeps the two tables; both read the same catalogue.
     PodcastTreeModel* podcast_tree_ = nullptr;
     QTreeView* podcast_tree_view_ = nullptr;
+    QLineEdit* podcast_filter_ = nullptr;
+    QString podcast_searches_[2]; // Independent PC/device search state.
     // The library pane's two faces and its subscription list ("Podcastreihen" beside
     // the episode list, localPodcastBrowser.py).
     QStackedWidget* library_pane_stack_ = nullptr;
@@ -922,10 +953,10 @@ private:
     // Show the pane list picked (-1 = none), as a row of the catalogue.
     int podcast_show_row_ = -1;
     // A custom "Neueste Podcasts" range the user typed (0 = the "…" entry is unused).
-    int podcast_latest_custom_days_ = 0;
     // The page's empty state: no stored subscription, so the page offers to add one.
     QWidget* podcast_empty_ = nullptr;
-    QPushButton* podcast_empty_subscribe_ = nullptr, *podcast_empty_restore_ = nullptr;
+    int podcast_latest_custom_days_ = 0;
+    QPushButton* podcast_empty_restore_ = nullptr;
     QDockWidget* podcast_dock_ = nullptr;
     QTableView* podcast_feed_table_ = nullptr;
     QTableView* podcast_episode_table_ = nullptr;
@@ -995,5 +1026,6 @@ private:
     std::vector<int> playback_queue_;
     int playback_index_ = -1;
     std::optional<LibraryTrack> playback_current_;
+    QIcon playback_cover_;
 };
 } // namespace deintunes::desktop::qt

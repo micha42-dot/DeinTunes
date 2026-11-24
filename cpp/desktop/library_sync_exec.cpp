@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 #include "library_sync_exec.hpp"
-#include "deintunes/ipod/media_removal.hpp"
-#include "deintunes/ipod/media_transfer.hpp"
 #include <QFileInfo>
 #include <cctype>
 #include <system_error>
@@ -45,21 +43,16 @@ LibrarySyncActions plan_library_sync_actions(const SyncReview& review) {
         if (!item.selected) continue;
         switch (item.action) {
         case SyncAction::remove:
-            // sync_executor.py removes the row first so the copy that follows
-            // has room for a replaced file.
             if (item.trackId != 0) actions.remove_track_ids.push_back(item.trackId);
             actions.bytes_remove += item.bytes;
             break;
         case SyncAction::update_file:
             if (item.trackId != 0) actions.remove_track_ids.push_back(item.trackId);
             actions.bytes_remove += item.bytes;
-            if (!item.sourcePath.isEmpty()) {
-                actions.add_files << item.sourcePath;
-                actions.bytes_add += static_cast<quint64>(QFileInfo(item.sourcePath).size());
-            }
+            actions.add_files << item.sourcePath;
+            actions.bytes_add += static_cast<quint64>(QFileInfo(item.sourcePath).size());
             break;
         case SyncAction::add:
-            if (item.sourcePath.isEmpty() || !QFileInfo::exists(item.sourcePath)) break;
             actions.add_files << item.sourcePath;
             actions.bytes_add += static_cast<quint64>(QFileInfo(item.sourcePath).size());
             break;
@@ -70,42 +63,6 @@ LibrarySyncActions plan_library_sync_actions(const SyncReview& review) {
         }
     }
     return actions;
-}
-
-LibrarySyncRemovalResult apply_library_sync_removals(
-    const ipod::DeviceInfo& device, const ipod::DatabaseContent& database,
-    const std::vector<std::uint32_t>& track_ids, std::int64_t now,
-    const ipod::DeviceTimeContext& device_time, std::stop_token stop) {
-    LibrarySyncRemovalResult result;
-    if (track_ids.empty()) {
-        result.ok = true;
-        return result;
-    }
-    try {
-        ipod::MediaRemovalOptions options(now);
-        options.device_time = device_time;
-        options.stop = stop;
-        // A draft is either consistent or throws; nothing is written here.
-        const auto draft = ipod::prepare_media_removal(database, track_ids, options);
-        if (draft.removed.empty()) {
-            // Every requested row disappeared from the snapshot: nothing to do.
-            result.ok = true;
-            return result;
-        }
-        ipod::RemovalCommitRequest request;
-        const auto bytes = draft.database->bytes();
-        request.database.assign(bytes.begin(), bytes.end());
-        for (const auto& removed : draft.removed)
-            request.device_locations.push_back(removed.device_location);
-        const auto commit = ipod::commit_removal(device, request, stop);
-        result.ok = true;
-        result.removed = commit.files_removed;
-        result.backup = commit.backup;
-    } catch (const std::exception& failure) {
-        result.ok = false;
-        result.error = QString::fromUtf8(failure.what());
-    }
-    return result;
 }
 
 std::vector<ipod::TransferSource> library_sync_transfer_sources(const LibrarySyncActions& actions) {

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include <stdexcept>
 
 namespace deintunes::desktop::qt {
 namespace {
@@ -112,6 +113,7 @@ SmartRuleRowWidget::SmartRuleRowWidget(const std::vector<PlaylistOption>& playli
         // describe it, so they reset (playlistEditor.py:579-583).
         rule_.field_id = static_cast<std::uint32_t>(field_->currentData().toUInt());
         populate_actions();
+        rule_.action_id = static_cast<std::uint32_t>(action_->currentData().toUInt());
         rule_.from_value = rule_.to_value = rule_.from_date = rule_.to_date = 0;
         rule_.from_units = rule_.to_units = 0;
         rule_.string_value.clear();
@@ -119,7 +121,17 @@ SmartRuleRowWidget::SmartRuleRowWidget(const std::vector<PlaylistOption>& playli
         if (changed) changed();
     });
     connect(action_, &QComboBox::currentIndexChanged, this, [this] {
-        rule_.action_id = static_cast<std::uint32_t>(action_->currentData().toUInt());
+        // The value still lives in the old operator's widgets. Read it before
+        // replacing those widgets; otherwise changing "contains" to "is"
+        // silently restores the value from the last saved document.
+        const auto action = static_cast<std::uint32_t>(action_->currentData().toUInt());
+        {
+            const QSignalBlocker block(action_);
+            action_->setCurrentIndex(action_->findData(rule_.action_id));
+            rule_ = rule();
+            action_->setCurrentIndex(action_->findData(action));
+        }
+        rule_.action_id = action;
         rebuild();
         if (changed) changed();
     });
@@ -265,6 +277,7 @@ void SmartRuleRowWidget::rebuild() {
             connect(unit_, &QComboBox::currentIndexChanged, this, notify);
         } else {
             date_from_ = new QDateTimeEdit(value_);
+            date_from_->setTimeZone(QTimeZone::UTC);
             date_from_->setCalendarPopup(true);
             date_from_->setDisplayFormat(text_("dd.MM.yyyy", "yyyy-MM-dd"));
             date_from_->setDateTime(utc_date(rule_.from_value));
@@ -272,6 +285,7 @@ void SmartRuleRowWidget::rebuild() {
             connect(date_from_, &QDateTimeEdit::dateTimeChanged, this, notify);
             if (smart_action_is_range(action_id)) {
                 date_to_ = new QDateTimeEdit(value_);
+                date_to_->setTimeZone(QTimeZone::UTC);
                 date_to_->setCalendarPopup(true);
                 date_to_->setDisplayFormat(text_("dd.MM.yyyy", "yyyy-MM-dd"));
                 date_to_->setDateTime(utc_date(rule_.to_value));
@@ -355,14 +369,17 @@ SmartRule SmartRuleRowWidget::rule() const {
             rule.to_value = k_spl_date_identifier;
         } else {
             if (date_from_ != nullptr) {
-                const auto unix_seconds = date_from_->dateTime().toSecsSinceEpoch();
-                rule.from_value = smart_mac_start(unix_seconds);
-                rule.to_value = smart_mac_end(unix_seconds);
+                const auto first = QDateTime(date_from_->date(), QTime(0, 0), QTimeZone::UTC).toSecsSinceEpoch();
+                rule.from_value = smart_mac_start(first);
+                rule.to_value = smart_mac_end(first);
+                if (rule.action_id == 0x10 || rule.action_id == 0x02000010)
+                    rule.from_value = rule.to_value;
                 rule.from_units = 1;
                 rule.to_units = 1;
             }
             if (date_to_ != nullptr) {
-                rule.to_value = smart_mac_end(date_to_->dateTime().toSecsSinceEpoch());
+                const auto last = QDateTime(date_to_->date(), QTime(0, 0), QTimeZone::UTC).toSecsSinceEpoch();
+                rule.to_value = smart_mac_end(last);
                 rule.to_units = 1;
             }
         }
@@ -373,9 +390,11 @@ SmartRule SmartRuleRowWidget::rule() const {
     case SmartFieldType::integer:
     case SmartFieldType::playlist:
     case SmartFieldType::unknown:
-        if (from_ != nullptr) rule.from_value = smart_raw_number(field_id, from_->value());
+        if (from_ != nullptr && from_->value() != smart_display_number(field_id, rule_.from_value))
+            rule.from_value = smart_raw_number(field_id, from_->value());
         if (to_ != nullptr && smart_action_is_range(rule.action_id))
-            rule.to_value = smart_raw_number(field_id, to_->value(), true);
+            if (to_->value() != smart_display_number(field_id, rule_.to_value))
+                rule.to_value = smart_raw_number(field_id, to_->value(), true);
         break;
     }
     return rule;
@@ -628,9 +647,11 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
     // top of the list, "Alle Medien" removes it. The root group always matches
     // ALL (AND); nested groups keep their own Alle/Beliebige box.
     auto* rules_header = new QHBoxLayout();
-    auto* match_lead = new QLabel(text_("Entspricht", "Match"), this);
-    match_lead->setObjectName(QStringLiteral("smartRulesMatchLabel"));
-    rules_header->addWidget(match_lead);
+    match_rules_ = new QCheckBox(text_("Entspricht", "Match"), this);
+    match_rules_->setObjectName(QStringLiteral("smartMatchRules"));
+    match_rules_->setChecked(true);
+    rules_header->addWidget(match_rules_);
+    connect(match_rules_, &QCheckBox::toggled, this, [this] { update_ok(); });
     rules_ = new SmartRuleGroupWidget(playlists, text, true, this);
     rules_->changed = [this] { update_ok(); };
     connect(title_, &QLineEdit::textChanged, this, [this] { update_ok(); });
@@ -741,6 +762,7 @@ SmartPlaylistDialog::SmartPlaylistDialog(const std::vector<PlaylistOption>& play
         QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons_->setObjectName(QStringLiteral("smartPlaylistButtons"));
     buttons_->button(QDialogButtonBox::Ok)->setText(text_("OK", "OK"));
+    buttons_->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("smartPlaylistAccept"));
     buttons_->button(QDialogButtonBox::Cancel)->setText(text_("Abbrechen", "Cancel"));
     connect(buttons_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons_, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -762,7 +784,7 @@ void SmartPlaylistDialog::sync_limit_state() {
     limit_type_->setEnabled(limited);
     limit_sort_->setEnabled(limited);
     if (auto* label = findChild<QLabel*>(QStringLiteral("smartLimitSortLabel"))) label->setEnabled(limited);
-    checked_only_->setEnabled(limited || checked_only_->isChecked());
+    checked_only_->setEnabled(true);
 }
 
 void SmartPlaylistDialog::apply_media_kind() {
@@ -770,7 +792,7 @@ void SmartPlaylistDialog::apply_media_kind() {
     const auto kind = media_kind_->currentData().toULongLong();
     if (kind == 0) media_rule_.reset();
     else if (!media_rule_ || media_rule_->from_value != kind) {
-        SmartRule rule; rule.field_id = 0x3Cu; rule.action_id = 1;
+        SmartRule rule = media_rule_.value_or(SmartRule{}); rule.field_id = 0x3Cu; rule.action_id = 1;
         rule.from_value = rule.to_value = kind; rule.from_units = rule.to_units = 1;
         media_rule_ = std::move(rule);
     }
@@ -790,6 +812,10 @@ void SmartPlaylistDialog::set_payload(const QJsonObject& payload) {
     set_extra(payload);
     title_->setText(payload.value(QStringLiteral("Title")).toString());
     const auto rules = payload.value(QStringLiteral("smart_playlist_rules"));
+    if (!rules.isUndefined()) {
+        if (!rules.isObject()) throw std::invalid_argument("Invalid smart playlist rules document");
+        validate_smart_rules_shape(rules.toObject());
+    }
     auto group = rules.isObject() ? parse_smart_rules(rules.toObject()) : SmartRuleGroup{};
     // Keep an imported OR document equivalent under the required AND root.
     if (group.conjunction == QLatin1String("OR")) {
@@ -816,7 +842,8 @@ void SmartPlaylistDialog::set_payload(const QJsonObject& payload) {
     const auto& prefs = stored_preferences_;
     {
         const QSignalBlocker a(limit_check_), b(limit_value_), c(limit_type_), d(limit_sort_),
-            e(live_update_), f(checked_only_);
+            e(live_update_), f(checked_only_), g(match_rules_);
+        match_rules_->setChecked(prefs.check_rules);
         limit_check_->setChecked(prefs.check_limits);
         limit_value_->setValue(static_cast<int>(std::max<std::int64_t>(1, prefs.limit_value)));
         if (const auto index = limit_type_->findData(prefs.limit_type); index >= 0)
@@ -832,6 +859,13 @@ void SmartPlaylistDialog::set_payload(const QJsonObject& payload) {
 }
 
 void SmartPlaylistDialog::update_ok() {
+    if (match_rules_) {
+        const bool enabled = match_rules_->isChecked();
+        if (rules_) rules_->setEnabled(enabled);
+        if (media_kind_) media_kind_->setEnabled(enabled);
+        if (add_rule_button_) add_rule_button_->setEnabled(enabled);
+        if (add_group_button_) add_group_button_->setEnabled(enabled);
+    }
     // A playlist without a title cannot be stored; the reference checks the same.
     if (buttons_ != nullptr)
         if (auto* ok = buttons_->button(QDialogButtonBox::Ok))
@@ -843,6 +877,14 @@ void SmartPlaylistDialog::add_rule(const SmartRule& rule) {
     update_ok();
 }
 
+void SmartPlaylistDialog::set_preview(std::function<void(const QJsonObject&)> preview) {
+    auto* button = buttons_->addButton(text_("Vorschau…", "Preview…"), QDialogButtonBox::ActionRole);
+    button->setObjectName(QStringLiteral("smartPlaylistPreview"));
+    connect(button, &QPushButton::clicked, this, [this, preview = std::move(preview)] {
+        preview(payload());
+    });
+}
+
 SmartPreferences SmartPlaylistDialog::preferences() const {
     auto prefs = stored_preferences_;
     prefs.check_limits = limit_check_->isChecked();
@@ -851,8 +893,7 @@ SmartPreferences SmartPlaylistDialog::preferences() const {
     prefs.limit_sort = static_cast<std::uint32_t>(limit_sort_->currentData().toLongLong());
     prefs.live_update = live_update_->isChecked();
     prefs.match_checked_only = checked_only_->isChecked();
-    // check_rules is not edited here (iTunes has no such switch either); the
-    // stored value survives through extra_/set_payload.
+    prefs.check_rules = match_rules_->isChecked();
     return prefs;
 }
 

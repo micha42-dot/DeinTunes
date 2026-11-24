@@ -374,6 +374,58 @@ void removal_checks() {
     request.device_locations = {};
     rejects([&] { commit_removal(info, request, {}); }, "An empty removal was accepted");
 }
+void mixed_write_checks() {
+    Temporary temp;
+    const auto device = make_device(temp.path, fixture_database(0));
+    const auto info = inspect_device(device.root);
+    const auto original = read_file(info.database_path);
+    const auto folder = info.ipod_control / "Music" / "F00";
+    std::filesystem::create_directories(folder);
+    const Bytes payload{1, 2, 3, 4};
+    write_bytes(folder / "OLD.mp3", payload);
+    const auto staged = device.staged / "NEW.mp3";
+    write_bytes(staged, payload);
+
+    auto draft = fixture_database(0);
+    const auto db = read_database(draft);
+    const auto& record = db.tracks.front();
+    const auto location = write_mhod_text(2, ":iPod_Control:Music:F00:NEW.mp3");
+    const auto at = record.metadata.back().chunk.offset;
+    std::copy(location.begin(), location.end(), draft.begin() + static_cast<std::ptrdiff_t>(at));
+    TransferCommitRequest request;
+    request.expected_source = original;
+    request.database = draft;
+    request.staged_files = {staged};
+    request.device_locations = {":iPod_Control:Music:F00:NEW.mp3"};
+    request.remove_locations = {":iPod_Control:Music:F00:OLD.mp3"};
+
+    std::stop_source stop;
+    rejects([&] { commit_transfer(info, request, stop.get_token(),
+        [&](std::size_t, std::uintmax_t bytes) { if (bytes > 0) stop.request_stop(); }); },
+        "A cancelled payload write reached the database swap");
+    require(read_file(info.database_path) == original && read_file(folder / "OLD.mp3") == payload &&
+            !std::filesystem::exists(folder / "NEW.mp3"), "Cancellation damaged the old state or left a partial file");
+
+    auto shared_path = request;
+    shared_path.database = original;
+    shared_path.staged_files.clear();
+    shared_path.device_locations.clear();
+    require(commit_transfer(info, shared_path).files_removed == 0 && read_file(folder / "OLD.mp3") == payload,
+            "A path still referenced by the new database was deleted");
+
+    auto stale = original;
+    stale[31] ^= 1;
+    request.expected_source = stale;
+    rejects([&] { commit_transfer(info, request); }, "A stale reviewed batch reached the payload write");
+    require(read_file(info.database_path) == original && !std::filesystem::exists(folder / "NEW.mp3"),
+            "Stale sync modified the device");
+
+    request.expected_source = original;
+    const auto result = commit_transfer(info, request);
+    require(result.files_removed == 1 && result.files_written == 1 && result.cleanup_errors.empty() &&
+            read_file(folder / "NEW.mp3") == payload && !std::filesystem::exists(folder / "OLD.mp3"),
+            "Mixed sync did not install the replacement before deleting the obsolete file");
+}
 void eject_checks() {
     Temporary temp;
     // Nothing is guessed: an empty or missing path is refused outright.
@@ -486,11 +538,39 @@ void play_count_checks() {
     require(rated_value("rating") == 60, "The device rating was not taken over");
     require(rated_value("app_rating") == 20, "The replaced rating was not kept as app_rating");
 }
+void database_edit_checks() {
+    Temporary temp;
+    const auto original = fixture_database(1, 20);
+    const auto device = make_device(temp.path, original);
+    const auto info = inspect_device(device.root);
+    const auto before = read_file(info.database_path);
+    const auto expected = decode_itunes_database(before).bytes;
+    auto draft = expected;
+    const auto parsed = read_database(draft);
+    draft.at(parsed.tracks[0].chunk.offset + 31) = 60;
+    const auto payload_path = info.root / "iPod_Control" / "Music" / "F00" / "OLD.mp3";
+    std::filesystem::create_directories(payload_path.parent_path()); write_text(payload_path, "unchanged payload");
+    const auto result = commit_database_edit(info, expected, draft);
+    require(std::filesystem::is_regular_file(result.backup) && read_file(payload_path) == Bytes({'u','n','c','h','a','n','g','e','d',' ','p','a','y','l','o','a','d'}),
+        "Database-only edit removed media or omitted its backup");
+    const auto saved = read_file(info.database_path);
+    require(saved != before && verify_hash58(saved, info.identity.firewire_id), "Database-only edit was not signed and written");
+    rejects([&] { (void)commit_database_edit(info, expected, draft); }, "A stale reviewed source overwrote the newer device database");
+    require(read_file(info.database_path) == saved, "Rejected stale edit changed the database");
+    auto changed_identity = saved;
+    put(changed_identity, parsed.tracks[0].chunk.offset + 16, 2);
+    rejects([&] { (void)commit_database_edit(info, saved, changed_identity); }, "Database-only edit changed track identities");
+    require(read_file(info.database_path) == saved && read_file(payload_path).size() == 17, "Rejected edit touched media");
+    RemovalCommitRequest removal; removal.database = saved;
+    rejects([&] { (void)commit_removal(info, removal); }, "The dedicated removal API accepts an empty deletion request");
+}
 int main() {
     try {
         checks();
         play_count_checks();
         removal_checks();
+        mixed_write_checks();
+        database_edit_checks();
         eject_checks();
         std::cout << "Validated device inspection, exclusive lock, HASH58 and HASH72 signing, atomic database "
                      "replacement, Play Counts folding/clearing, removal, safe eject refusals, backup and "

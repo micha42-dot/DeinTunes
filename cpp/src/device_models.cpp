@@ -62,6 +62,22 @@ std::optional<DeviceModel> device_model(std::string_view model_number) {
     return std::nullopt;
 }
 
+std::optional<DeviceVideoProfile> device_video_profile(const DeviceModel& model) {
+    // Apple's 5th generation specs include the original 320×240 Baseline profile.
+    // Use it on both revisions, including units with older firmware.
+    if (model.family == "iPod" && (model.generation == "5th Gen" || model.generation == "5.5th Gen"))
+        return DeviceVideoProfile{320, 240, 13, 768, 160};
+    // The Low-Complexity profile is common to the Classic and video-capable nanos.
+    if ((model.family == "iPod Classic" && (model.generation == "6th Gen" ||
+            model.generation == "6.5th Gen" || model.generation == "7th Gen")) ||
+        (model.family == "iPod Nano" && (model.generation == "3rd Gen" ||
+            model.generation == "4th Gen" || model.generation == "5th Gen")))
+        return DeviceVideoProfile{640, 480, 30, 1500, 160};
+    if (model.family == "iPod Nano" && model.generation == "7th Gen")
+        return DeviceVideoProfile{720, 576, 30, 2500, 256};
+    return std::nullopt;
+}
+
 std::span<const std::uint32_t> device_cover_art_formats(std::string_view family,
                                                         std::string_view generation) {
     const auto formats_of = [](const detail::DeviceArtworkRow& row) {

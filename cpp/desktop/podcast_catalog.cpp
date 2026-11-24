@@ -80,6 +80,7 @@ void PodcastCatalog::close() {
     done_ = false;
     // A closed catalogue must not keep the store suspended for its next opening.
     store_suspended_ = false;
+    running_.store(false, std::memory_order_release);
 }
 
 bool PodcastCatalog::opened() const {
@@ -120,7 +121,15 @@ std::optional<PodcastFeed> PodcastCatalog::feed(int index) const {
 
 PodcastProgress PodcastCatalog::progress() const {
     std::lock_guard lock(mutex_);
-    return progress_;
+    auto result = progress_;
+    // Callers use active() as their "is a task running" guard (window.cpp), so a
+    // worker that is still inside store() must keep reporting active. Without
+    // this, the final write looks like idle and a second task starts on top of it.
+    if (running_.load(std::memory_order_acquire) && !result.active() &&
+        result.task != PodcastTask::done && result.task != PodcastTask::failed &&
+        result.task != PodcastTask::cancelled)
+        result.task = PodcastTask::saving;
+    return result;
 }
 
 std::optional<PodcastProgress> PodcastCatalog::take_finished() {
@@ -132,6 +141,13 @@ std::optional<PodcastProgress> PodcastCatalog::take_finished() {
     has_finished_ = false;
     done_ = false;
     return result;
+}
+
+bool PodcastCatalog::busy() const {
+    // running_ is cleared with release ordering at the very end of the worker;
+    // the acquire load pairs with it, so a false answer means the thread is gone.
+    // take_finished() must not be used for this: it also clears the result state.
+    return running_.load(std::memory_order_acquire);
 }
 
 void PodcastCatalog::publish(PodcastTask task) {
@@ -179,9 +195,16 @@ void PodcastCatalog::flush_store() {
 }
 
 void PodcastCatalog::launch(PodcastTask task, int feed_index, int episode_index, Work work) {
+    // Callers run on the GUI thread. Joining a *running* task freezes the window
+    // for as long as that task needs (a store() or an artwork download can take
+    // minutes), so a busy catalogue refuses the new task and the caller retries.
+    if (busy()) throw UserError("podcast/busy", "Es läuft noch eine Aufgabe.");
+    // A finished worker is joined instantly; this only reaps the handle so the
+    // assignment below cannot replace a joinable thread (§101).
     if (worker_.joinable()) worker_.join();
     stop_ = std::make_shared<std::stop_source>();
     done_ = false;
+    running_.store(true, std::memory_order_release);
     {
         std::lock_guard lock(mutex_);
         finished_ = {};
@@ -194,9 +217,17 @@ void PodcastCatalog::launch(PodcastTask task, int feed_index, int episode_index,
     worker_ = std::thread([this, task, work = std::move(work), stop = stop_] {
         try {
             work(stop->get_token());
+        } catch (const UserError& failure) {
+            finish(task, {}, failure.what());
         } catch (const std::exception& failure) {
             finish(task, {}, failure.what());
+        } catch (...) {
+            finish(task, {}, "Unbekannter Fehler.");
         }
+        // The thread is finished from here on, even if the work returned without
+        // calling finish(); launch() relies on this flag instead of a join.
+        done_.store(true, std::memory_order_release);
+        running_.store(false, std::memory_order_release);
     });
 }
 

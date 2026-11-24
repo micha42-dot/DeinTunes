@@ -497,11 +497,11 @@ void apply_mp4(MediaFileTags& tags, const std::string& type, std::uint32_t kind,
         }
         return;
     }
-    if (type == "tvsn") {
-        if (kind == 21 || kind == 22) {
+    if (type == "tvsn" || type == "tves") {
+        if ((kind == 21 || kind == 22) && size <= sizeof(std::uint32_t)) {
             std::uint32_t value = 0;
-            for (std::size_t at = 0; at < size && at < 8; ++at) value = (value << 8) | data[at];
-            tags.tv_season = value;
+            for (std::size_t at = 0; at < size; ++at) value = (value << 8) | data[at];
+            (type == "tvsn" ? tags.tv_season : tags.tv_episode) = value;
         }
         return;
     }

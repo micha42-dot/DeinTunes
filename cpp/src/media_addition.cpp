@@ -99,7 +99,9 @@ std::string_view extension_for(std::string_view filetype) {
     if (filetype == "mp3") return ".mp3";
     if (filetype == "m4a") return ".m4a";
     if (filetype == "m4b") return ".m4b";
-    throw std::invalid_argument("Media authoring supports MP3, M4A and M4B only");
+    if (filetype == "mp4") return ".mp4";
+    if (filetype == "m4v") return ".m4v";
+    throw std::invalid_argument("Unsupported media container");
 }
 // Python's device writer accepts :iPod_Control:Music:F00..F99:NAME.ext.
 void validate_location(std::string_view value, std::string_view filetype) {
@@ -126,6 +128,12 @@ void budget_text(std::size_t& used, std::string_view value) {
     used += value.size();
 }
 void validate_input(const NewMediaTrack& track, std::size_t& text_bytes) {
+    if (track.kind != MediaKind::music && track.kind != MediaKind::podcast &&
+        track.kind != MediaKind::audiobook && !is_video(track.kind))
+        throw std::invalid_argument("Unsupported media kind");
+    const bool video = is_video(track.kind);
+    if (video != (track.filetype == "mp4" || track.filetype == "m4v"))
+        throw std::invalid_argument("The file container does not match the selected media kind");
     const std::string* fields[]{&track.title, &track.device_location, &track.artist, &track.album, &track.album_artist,
         &track.genre, &track.composer, &track.comment, &track.grouping, &track.category, &track.description,
         &track.subtitle, &track.show_name, &track.episode_id, &track.network_name, &track.keywords, &track.sort_show,
@@ -138,7 +146,8 @@ void validate_input(const NewMediaTrack& track, std::size_t& text_bytes) {
     (void)strict_url(16, track.podcast_rss_url);
     if (track.title.empty() || trim_unicode_whitespace(track.title) != track.title)
         throw std::invalid_argument("New media needs a nonempty normalized title");
-    if (!track.size_bytes || !track.duration_ms || !track.bitrate_kbps || track.bitrate_kbps > 640 || track.year > 9999 ||
+    if (!track.size_bytes || !track.duration_ms || !track.bitrate_kbps ||
+        track.bitrate_kbps > (video ? 3000U : 640U) || track.year > 9999 ||
         (track.total_tracks && track.track_number > track.total_tracks) ||
         (track.total_discs && track.disc_number > track.total_discs))
         throw std::invalid_argument("Invalid media facts");
@@ -153,6 +162,10 @@ void validate_input(const NewMediaTrack& track, std::size_t& text_bytes) {
         throw std::invalid_argument("Only podcast records may carry podcast URLs");
     if (track.kind == MediaKind::podcast && track.filetype != "mp3" && track.filetype != "m4a")
         throw std::invalid_argument("Podcast episodes must be MP3 or M4A");
+    if (track.kind != MediaKind::tv_show && (track.season_number || track.episode_number))
+        throw std::invalid_argument("Season and episode numbers require a TV show");
+    if (track.kind == MediaKind::tv_show && track.show_name.empty())
+        throw std::invalid_argument("A TV episode needs a show name in its metadata");
     // Chapter markers are optional. When present they must already be a usable
     // timeline because the device writer authors them verbatim: bounded starts,
     // strictly increasing, trimmed nonempty titles and no NUL bytes.
@@ -175,6 +188,8 @@ std::uint32_t filetype_code(std::string_view filetype) {
     if (filetype == "mp3") return 0x4D503320;  // "MP3 "
     if (filetype == "m4a") return 0x4D344120;  // "M4A "
     if (filetype == "m4b") return 0x4D344220;  // "M4B "
+    if (filetype == "m4v") return 0x4D345620;  // "M4V "
+    if (filetype == "mp4") return 0x4D503420;  // "MP4 "
     throw std::invalid_argument("Unsupported media file type");
 }
 std::uint32_t audio_format_flag(std::string_view filetype) {
@@ -189,6 +204,7 @@ void set_sort_indicators(RecordDocument& track, const NewMediaTrack& input) {
 }
 void set_playback_flags(RecordDocument& track, MediaKind kind) {
     set_record_unsigned(track, "media_type", static_cast<std::uint32_t>(kind));
+    set_record_unsigned(track, "movie_flag", is_video(kind) ? 1 : 0);
     const bool spoken = kind != MediaKind::music;
     set_record_unsigned(track, "skip_when_shuffling", spoken ? 1 : 0);
     set_record_unsigned(track, "remember_position", spoken ? 1 : 0);
@@ -394,6 +410,10 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
             set_record_unsigned(track, name, value);
         }
         set_record_float(track, "sample_rate_2", static_cast<float>(input.sample_rate_hz));
+        if (input.kind == MediaKind::tv_show) {
+            set_record_unsigned(track, "season_number", input.season_number);
+            set_record_unsigned(track, "episode_number", input.episode_number);
+        }
         set_playback_flags(track, input.kind);
         set_sort_indicators(track, input);
         if (track.header.size() >= 484) set_record_unsigned(track, "artist_id_ref", artist_id);
@@ -422,6 +442,7 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
         new_index.genre = input.genre; new_index.album_artist = input.album_artist; new_index.composer = input.composer;
         new_index.track_number = input.track_number; new_index.disc_number = input.disc_number;
         new_index.show_name = input.show_name; new_index.sort_show = input.sort_show;
+        new_index.season_number = input.season_number; new_index.episode_number = input.episode_number;
         library_tracks.push_back(std::move(new_index));
         appended[1].push_back(write_record(track));
         if (new_album) {
@@ -507,6 +528,8 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
     if (finalize_categories) {
         for (const auto type : options.music_categories) category_types.emplace(type, MediaKind::music);
         for (const auto type : options.audiobook_categories) category_types.emplace(type, MediaKind::audiobook);
+        category_types.emplace(2, MediaKind::movie);
+        category_types.emplace(3, MediaKind::tv_show);
     }
     auto categories = category_edits(podcast.database, added, category_types, options.stop);
     auto current = std::move(podcast.database);
@@ -574,12 +597,21 @@ MediaRemovalDraft prepare_media_removal(const DatabaseContent& source,
     std::vector<LibraryIndexTrack> kept;
     kept.reserve(source.tracks.size() - removed_ids.size());
     std::set<std::uint64_t> album_ids, artist_ids;
+    std::set<std::uint64_t> retired_persistent_ids;
+    std::map<std::uint64_t, std::uint64_t> album_representatives;
     for (std::size_t at = 0; at < source.tracks.size(); ++at) {
         check(options.stop);
         const auto& row = source.tracks[at];
-        if (removed_ids.contains(static_cast<std::uint32_t>(number(source, row.chunk, "track_id")))) continue;
+        const auto persistent = number(source, row.chunk, "db_track_id");
+        if (removed_ids.contains(static_cast<std::uint32_t>(number(source, row.chunk, "track_id")))) {
+            if (persistent) retired_persistent_ids.insert(persistent);
+            continue;
+        }
         kept.push_back(std::move(library_tracks.at(at)));
-        if (const auto album = number(source, row.chunk, "album_id")) album_ids.insert(album);
+        if (const auto album = number(source, row.chunk, "album_id")) {
+            album_ids.insert(album);
+            if (persistent) album_representatives.try_emplace(album, persistent);
+        }
         if (const auto artist = number(source, row.chunk, "artist_id_ref")) artist_ids.insert(artist);
     }
     const auto identities = smart_tracks_from_database(source, options.device_time, options.stop);
@@ -701,9 +733,19 @@ MediaRemovalDraft prepare_media_removal(const DatabaseContent& source,
                     continue;
                 }
             } else if (type == 4) {
-                if (!album_ids.contains(number(source, record, "album_id"))) {
+                const auto id = number(source, record, "album_id");
+                if (!album_ids.contains(id)) {
                     changed = true;
                     ++result.removed_albums;
+                    continue;
+                }
+                if (retired_persistent_ids.contains(number(source, record, "album_track_db_id"))) {
+                    auto album = document(source, record);
+                    const auto representative = album_representatives.find(id);
+                    set_record_unsigned(album, "album_track_db_id",
+                        representative == album_representatives.end() ? 0 : representative->second);
+                    edit.records.push_back(write_record(album));
+                    changed = true;
                     continue;
                 }
             } else if (type == 8) {

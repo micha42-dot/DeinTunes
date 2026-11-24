@@ -601,7 +601,7 @@ void check_actions() {
     QDir(base).removeRecursively();
     write_file(base + "/one.mp3", 40);
     const auto actions = plan_library_sync_actions(review);
-    // A replacement leaves its old row behind before the new copy arrives.
+    // A replacement carries both actions in one reviewed plan.
     require(actions.remove_track_ids == std::vector<std::uint32_t>({12, 14}),
             "the removals of the plan differ");
     require(actions.add_files == QStringList({base + "/one.mp3", base + "/one.mp3"}),
@@ -617,11 +617,11 @@ void check_actions() {
     require(plan_library_sync_actions(review).remove_track_ids ==
                 std::vector<std::uint32_t>({14}),
             "a deselected removal reached the plan");
-    // An addition whose file disappeared is dropped instead of failing later.
+    // A vanished file stays in the plan so the worker can refuse the batch.
     review.items[0].selected = true;
     review.items[0].sourcePath = base + "/gone.mp3";
-    require(plan_library_sync_actions(review).add_files.size() == 1,
-            "a missing addition file reached the plan");
+    require(plan_library_sync_actions(review).add_files.size() == 2,
+            "a missing addition was silently dropped from the reviewed plan");
     QDir(base).removeRecursively();
 }
 

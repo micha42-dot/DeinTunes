@@ -6,6 +6,7 @@
 #include "playcounts.hpp"
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace deintunes::ipod {
@@ -71,6 +72,8 @@ struct TransferCommitRequest {
     std::vector<std::string> device_locations;        // ":iPod_Control:Music:F00:NAME.ext"
     std::vector<std::uint8_t> database;               // unsigned draft from the author
     std::vector<ArtworkFile> artwork;                 // written before the database
+    std::span<const std::uint8_t> expected_source;    // decoded database the draft was made from
+    std::vector<std::string> remove_locations;       // unreferenced payloads, after the database swap
 };
 struct TransferCommitResult {
     std::filesystem::path backup, database;
@@ -78,6 +81,8 @@ struct TransferCommitResult {
     std::size_t artwork_files_written = 0;
     bool compressed = false;
     std::uint16_t hashing_scheme = 0;
+    std::size_t files_removed = 0;
+    std::vector<std::filesystem::path> cleanup_errors;
 };
 // Writes the staged payload and then the database. Order:
 //   1. take the writer lock; 2. validate the request against the device;
@@ -86,16 +91,17 @@ struct TransferCommitResult {
 //      artwork files (shards before ArtworkDB, each verified before replacing
 //      and backed up); 7. keep one database backup, write a temporary file,
 //      re-read and parse it, then replace the database atomically;
-//   8. release the lock.
-// Any failure or cancellation removes new payload files, restores replaced
-// artwork files, restores the previous database and deletes temporary files.
+//   8. clean up approved, unreferenced payloads and release the lock.
+// Before the swap, failure or cancellation rolls back new payloads and artwork.
+// After the swap, cleanup failures leave unreferenced media and are reported.
 // Existing media payload files are never overwritten. HASH72 devices are signed
 // and verified (hash72.hpp); HASHAB devices are rejected explicitly: their
 // signature needs the device's USB UUID and the HASHAB master key, and the only
 // reference that ships with the port is a WASM blob without sources
 // (DESKTOP-PLAN.md §45).
 TransferCommitResult commit_transfer(const DeviceInfo& device, const TransferCommitRequest& request,
-    std::stop_token stop = {});
+    std::stop_token stop = {},
+    const std::function<void(std::size_t, std::uintmax_t)>& copied = {});
 
 // Folding the device's own session deltas back into the database.
 struct PlayCountCommitResult {
@@ -117,6 +123,15 @@ struct PlayCountCommitResult {
 // replace the database; 7. clear the sync state. A failed replacement restores
 // the previous database; the sync state is only touched once it is in place.
 PlayCountCommitResult commit_play_counts(const DeviceInfo& device, const DeviceTimeContext& time,
+    std::stop_token stop = {});
+
+// A database-only edit never creates/removes media files. The decoded source
+// must still match the reviewed snapshot under the writer lock. Track IDs,
+// persistent identities and file locations must remain unchanged. This is the
+// commit route for playlist and metadata edits, not the media-removal API.
+struct DatabaseEditCommitResult { std::filesystem::path backup, database; };
+DatabaseEditCommitResult commit_database_edit(const DeviceInfo& device,
+    std::span<const std::uint8_t> expected_source, std::span<const std::uint8_t> replacement,
     std::stop_token stop = {});
 
 // Removing tracks: the database is replaced first, the payload files follow.

@@ -1,4 +1,5 @@
 import io, re
+from pathlib import Path
 txt = open(r'C:/Program Files/iTunes/iTunes.Resources/de.lproj/Localizable.strings', encoding='utf-16').read()
 pairs = re.findall(r'"([A-Za-z0-9]+)"\s*=\s*"(.*?)";', txt, flags=re.S)
 byval = {}
@@ -8,7 +9,7 @@ wanted = ('Zuletzt hinzugef\u00fcgt', 'Favoritenalbum', 'Zu Favoriten hinzugef\u
           'Satzname', 'Werk', 'Satznummer', 'Sendung', 'Staffel', 'K\u00e4ufe',
           'Compilation', 'Playlist', 'Markiert', 'Datenrate', 'H\u00f6chster',
           'Meistgespielt', 'Am wenigsten gespielt', 'Niedrigste')
-out = io.open(r'C:\Users\Michael\Desktop\Open Code Projects\podsync\cpp\itkeys.txt',
+out = io.open(Path(__file__).with_name('itkeys.txt'),
               'w', encoding='utf-8')
 for w in wanted:
     keys = byval.get(w, [])

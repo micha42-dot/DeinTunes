@@ -10,13 +10,19 @@ namespace deintunes::ipod {
 namespace {
 constexpr std::size_t kMhfdHeader = 132;
 constexpr std::size_t kHeaderSpan = 16; // magic + header_len + total_len + type
+// mhba fixed fields the summary reads: the last is previous_album_id at +60..63.
+constexpr std::size_t kMhbaFixed = 64;
 
 std::uint32_t le32(const std::vector<std::uint8_t>& bytes, std::size_t at) {
+    // The Photo Database is untrusted device content: a scalar read past the
+    // buffer must yield a value, never a read out of bounds (§102).
+    if (at > bytes.size() || bytes.size() - at < 4) return 0;
     return static_cast<std::uint32_t>(bytes[at]) | (static_cast<std::uint32_t>(bytes[at + 1]) << 8) |
            (static_cast<std::uint32_t>(bytes[at + 2]) << 16) |
            (static_cast<std::uint32_t>(bytes[at + 3]) << 24);
 }
 std::uint16_t le16(const std::vector<std::uint8_t>& bytes, std::size_t at) {
+    if (at > bytes.size() || bytes.size() - at < 2) return 0;
     return static_cast<std::uint16_t>(bytes[at] | (bytes[at + 1] << 8));
 }
 bool magic(const std::vector<std::uint8_t>& bytes, std::size_t at, const char* text) {
@@ -172,10 +178,12 @@ PhotoDatabaseSummary read_photo_database(const std::filesystem::path& device_roo
                 const auto list_header = le32(bytes, child + 4);
                 const auto count = le32(bytes, child + 8);
                 for (std::size_t at = child + list_header; summary.albums.size() < count;) {
-                    if (!magic(bytes, at, "mhba") || at + 31 > bytes.size()) break;
+                    // mhba: the fixed part the summary reads reaches +63, so a
+                    // record shorter than that must end the list, not the buffer.
+                    if (!magic(bytes, at, "mhba") || at + kMhbaFixed > bytes.size()) break;
                     const auto album_header = le32(bytes, at + 4);
                     const auto album_total = le32(bytes, at + 8);
-                    if (album_total < 31 || at + album_total > bytes.size()) break;
+                    if (album_total < kMhbaFixed || at + album_total > bytes.size()) break;
                     PhotoAlbumEntry album;
                     album.album_id = le32(bytes, at + 20);
                     album.album_type = bytes[at + 30];
@@ -213,10 +221,11 @@ PhotoDatabaseSummary read_photo_database(const std::filesystem::path& device_roo
                 // mhlf -> mhif: format id at +16, payload size at +20.
                 const auto list_header = le32(bytes, child + 4);
                 const auto count = le32(bytes, child + 8);
-                for (std::size_t at = child + list_header; at + 24 <= child + dataset_total;) {
+                const auto formats_end = std::min(offset + dataset_total, bytes.size());
+                for (std::size_t at = child + list_header; at + 24 <= formats_end;) {
                     if (!magic(bytes, at, "mhif")) break;
                     const auto format_total = le32(bytes, at + 8);
-                    if (format_total < 24 || at + format_total > child + dataset_total) break;
+                    if (format_total < 24 || format_total > formats_end - at) break;
                     summary.model.format_sizes.emplace_back(
                         static_cast<std::int32_t>(le32(bytes, at + 16)), le32(bytes, at + 20));
                     at += format_total;

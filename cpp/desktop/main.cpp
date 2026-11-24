@@ -51,7 +51,6 @@ int main(int argc, char** argv) {
     // (theme_icon mit Glyphen-Fallback), also erzwingen wir ihre Anzeige.
     application.setAttribute(Qt::AA_DontShowIconsInMenus, false);
     QCoreApplication::setApplicationName("DeinTunes"); QCoreApplication::setOrganizationName("DeinTunes");
-    QCoreApplication::setApplicationVersion("0.1.0-cpp-preview");
     QCommandLineParser parser; parser.addHelpOption(); parser.addVersionOption();
     parser.addOption({"language", "UI language: de or en", "language", "de"}); parser.addPositionalArgument("database", "Read an iTunesDB/iTunesCDB file", "[database]");
     parser.addOption({"pc-index", "Read an existing PC media-index.sqlite3 file", "path"});

@@ -22,6 +22,12 @@ struct DeviceModel {
 // prefix match in table order. Nullopt when nothing matches.
 std::optional<DeviceModel> device_model(std::string_view model_number);
 
+struct DeviceVideoProfile {
+    std::uint32_t width, height, h264_level, video_kbps, audio_kbps;
+};
+// A verified subset of the model's H.264 Baseline playback capabilities.
+std::optional<DeviceVideoProfile> device_video_profile(const DeviceModel& model);
+
 // Cover-art format IDs a family/generation pair supports. Empty span when the
 // pair is unknown or the device has no artwork at all.
 std::span<const std::uint32_t> device_cover_art_formats(std::string_view family,

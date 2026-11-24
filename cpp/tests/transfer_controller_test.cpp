@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // End-to-end check of the transfer controller against a simulated device.
 #include "transfer.hpp"
+#include "library_sync_exec.hpp"
 #include "deintunes/ipod/hash58.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include <algorithm>
@@ -133,9 +134,7 @@ void write_device(const std::filesystem::path& root, const Bytes& database, cons
         << "FirewireGuid: 0011223344556677\nModelNumStr: " << model << "\n";
     write_bytes(root / "iPod_Control" / "iTunes" / "iTunesDB", database);
 }
-TransferProgress run_controller(TransferController& controller, const std::filesystem::path& root,
-                                std::vector<std::filesystem::path> files, deintunes::ipod::MediaKind kind) {
-    controller.start(root, std::move(files), kind);
+TransferProgress wait_for_transfer(TransferController& controller) {
     TransferProgress progress;
     for (int attempt = 0; attempt < 600; ++attempt) {
         progress = controller.progress();
@@ -179,14 +178,7 @@ int main() {
 
         TransferController controller;
         controller.start(root, {mp3}, deintunes::ipod::MediaKind::podcast);
-        TransferProgress progress;
-        for (int attempt = 0; attempt < 600; ++attempt) {
-            progress = controller.progress();
-            if (progress.stage == TransferStage::done || progress.stage == TransferStage::failed ||
-                progress.stage == TransferStage::cancelled)
-                break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
+        const auto progress = wait_for_transfer(controller);
         require(progress.stage == TransferStage::done,
             progress.message.empty() ? "Transfer did not finish" : progress.message.c_str());
         require(progress.files == 1 && progress.files_done == 1, "Transfer did not report its file");
@@ -202,6 +194,44 @@ int main() {
         // A finished result is reported exactly once.
         require(controller.take_finished().has_value(), "Finished result was not reported");
         require(!controller.take_finished().has_value(), "Finished result was reported twice");
+        {
+            using namespace deintunes::ipod;
+            const auto reviewed = std::make_shared<const DatabaseContent>(parsed);
+            const auto id = static_cast<std::uint32_t>(
+                std::get<std::uint64_t>(*parsed.field(parsed.tracks[0].chunk, "track_id")));
+            const auto existing = root / "iPod_Control" / "Music" / "F00" / "0000.mp3";
+            const auto original_payload = read_bytes(existing);
+            const auto invalid = temp.path / "invalid.mp3";
+            write_bytes(invalid, Bytes{1, 2, 3});
+            controller.start_reviewed(root, {{mp3, MediaKind::podcast, {}},
+                                           {invalid, MediaKind::podcast, {}}}, {id}, reviewed);
+            require(wait_for_transfer(controller).stage == TransferStage::failed,
+                    "A reviewed sync accepted a broken addition");
+            require(read_bytes(database_path) == committed && read_bytes(existing) == original_payload,
+                    "A failed addition damaged the reviewed database or existing payload");
+            LibrarySyncActions disappeared;
+            disappeared.add_files << QString::fromStdWString((temp.path / "vanished.mp3").wstring());
+            disappeared.remove_track_ids = {id};
+            controller.start_reviewed(root, disappeared, reviewed);
+            require(wait_for_transfer(controller).stage == TransferStage::failed,
+                    "A reviewed sync accepted an addition which had disappeared");
+            require(read_bytes(database_path) == committed && read_bytes(existing) == original_payload,
+                    "A vanished addition damaged the reviewed database or existing payload");
+            const auto replacement = temp.path / "Replacement.mp3";
+            write_mp3(replacement);
+            controller.start_reviewed(root, {{replacement, MediaKind::podcast, {}}}, {id}, reviewed);
+            const auto replaced = wait_for_transfer(controller);
+            require(replaced.stage == TransferStage::done, replaced.message.c_str());
+            require(!std::filesystem::exists(existing), "The replaced payload is still present");
+            const auto updated = read_bytes(database_path);
+            require(updated != committed && verify_hash58(updated, firewire) &&
+                    read_database(updated).tracks.size() == 1 &&
+                    read_bytes(database_path.parent_path() / "iTunesDB.deintunes-backup") == committed,
+                    "The reviewed sync did not write exactly one replacement and backup");
+            controller.start_reviewed(root, {}, {id}, reviewed);
+            require(wait_for_transfer(controller).stage == TransferStage::failed && read_bytes(database_path) == updated,
+                    "A stale review replaced the newer device database");
+        }
         // A second device receives the same episode with its embedded cover.
         {
             auto cover_database = fixture_database();
@@ -211,8 +241,8 @@ int main() {
             const auto covered = temp.path / "Episode 2.mp3";
             write_mp3_with_cover(covered, cover_bitmap());
             TransferController second;
-            const auto finish = run_controller(second, cover_root, {covered},
-                                               deintunes::ipod::MediaKind::podcast);
+            second.start(cover_root, {mp3, covered}, deintunes::ipod::MediaKind::podcast);
+            const auto finish = wait_for_transfer(second);
             require(finish.stage == TransferStage::done,
                 finish.message.empty() ? "Cover transfer did not finish" : finish.message.c_str());
             require(finish.message.find("mit Cover") != std::string::npos, "Cover was not reported");
@@ -224,15 +254,46 @@ int main() {
             require(shards >= 1, "No artwork shard was written");
             const auto linked = deintunes::ipod::read_database(
                 read_bytes(cover_root / "iPod_Control" / "iTunes" / "iTunesDB"));
-            require(linked.tracks.size() == 1, "Cover transfer did not add its track");
-            const auto link = linked.field(linked.tracks[0].chunk, "artwork_id_ref");
+            require(linked.tracks.size() == 2, "Cover transfer did not add its tracks");
+            const auto unrelated = linked.field(linked.tracks[0].chunk, "artwork_id_ref");
+            require(!unrelated || std::get<std::uint64_t>(*unrelated) == 0, "Unrelated track received this cover");
+            const auto link = linked.field(linked.tracks[1].chunk, "artwork_id_ref");
             require(link && std::holds_alternative<std::uint64_t>(*link) &&
                         std::get<std::uint64_t>(*link) == 1,
                 "Track was not linked to the new artwork");
-            const auto count = linked.field(linked.tracks[0].chunk, "artwork_count");
+            const auto count = linked.field(linked.tracks[1].chunk, "artwork_count");
             require(count && std::holds_alternative<std::uint64_t>(*count) &&
                         std::get<std::uint64_t>(*count) == 1,
                 "artwork_count was not written");
+        }
+        {
+            using namespace deintunes::ipod;
+            const auto video_root = temp.path / "video-ipod";
+            write_device(video_root, database, "MB029");
+            TransferController video;
+            video.start(video_root, {std::filesystem::path(DEINTUNES_VIDEO_FIXTURE)}, MediaKind::tv_show);
+            const auto finish = wait_for_transfer(video);
+            require(finish.stage == TransferStage::done, finish.message.c_str());
+            const auto stored = read_bytes(video_root / "iPod_Control" / "iTunes" / "iTunesDB");
+            const auto db = read_database(stored);
+            require(verify_hash58(stored, firewire) && db.tracks.size() == 1,
+                    "The video transfer did not commit a signed database");
+            const auto& track = db.tracks.front();
+            const auto number = [&](const char* name) {
+                return std::get<std::uint64_t>(*db.field(track.chunk, name));
+            };
+            require(number("media_type") == 0x40 && number("movie_flag") == 1 &&
+                    number("season_number") == 2 && number("episode_number") == 3,
+                    "TV kind, video flag or episode numbers were lost during transfer");
+            require(read_bytes(video_root / "iPod_Control" / "Music" / "F00" / "0000.mp4") ==
+                    read_bytes(std::filesystem::path(DEINTUNES_VIDEO_FIXTURE)),
+                    "The transferred video differs from the real source");
+            const auto audio_root = temp.path / "audio-only-ipod";
+            write_device(audio_root, database, "M9282");
+            video.start(audio_root, {std::filesystem::path(DEINTUNES_VIDEO_FIXTURE)}, MediaKind::movie);
+            require(wait_for_transfer(video).stage == TransferStage::failed &&
+                    read_bytes(audio_root / "iPod_Control" / "iTunes" / "iTunesDB") == database,
+                    "An audio-only iPod was modified by a video transfer");
         }
         std::cout << "Validated controller end-to-end transfer with cover art: probe, stage, author, "
                      "sign, commit\n";

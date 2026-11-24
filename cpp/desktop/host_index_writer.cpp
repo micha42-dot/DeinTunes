@@ -222,7 +222,7 @@ QByteArray metadata_json(const std::filesystem::path& file, const std::filesyste
                                        : QString());
     row.insert("show_name", nullable(tags.show_name));
     row.insert("season_number", nullable(tags.tv_season, tags.tv_season != 0));
-    row.insert("episode_number", QJsonValue(QJsonValue::Null));
+    row.insert("episode_number", nullable(tags.tv_episode, tags.tv_episode != 0));
     row.insert("episode_id", nullable(tags.episode_id));
     row.insert("description", nullable(tags.description));
     row.insert("network_name", nullable(tags.network_name));

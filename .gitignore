@@ -15,6 +15,9 @@ native/qa/
 .installer-test*/
 coverage/
 *.log
+/build*.err
+/build*.pid
+/build*.flag
 .env*
 .codex/
 .agents/

@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT
-// Cover thumbnails of the device list: one parsed ArtworkDB per device file, a bounded
-// icon cache and a worker that decodes the visible rows off the GUI thread.
+// Cover thumbnails from embedded PC tags and the device's ArtworkDB.
 //
 // Split out of window.cpp (DESKTOP-PLAN.md §84): the block only needs members, Qt and
 // the ipod artwork reader, so it does not have to live in the 8.800-line window unit.
 #include "window.hpp"
 #include "deintunes/ipod/artwork_preview.hpp"
+#include "deintunes/ipod/media_transfer.hpp"
+#include "design.hpp"
 #include "window_support.hpp"
+#include <QBuffer>
 #include <QIcon>
 #include <QImage>
+#include <QImageReader>
 #include <QPixmap>
+#include <QTableView>
 #include <filesystem>
 #include <set>
 #include <thread>
@@ -20,10 +24,85 @@ namespace deintunes::desktop::qt {
 
 using detail::path;
 
+namespace {
+QImage read_local_cover(const QString& file) {
+    try {
+        const auto tags = ipod::read_media_tags(path(file));
+        if (tags.cover_art.empty()) return {};
+        QBuffer buffer;
+        buffer.setData(QByteArray::fromRawData(reinterpret_cast<const char*>(tags.cover_art.data()),
+                                              static_cast<qsizetype>(tags.cover_art.size())));
+        if (!buffer.open(QIODevice::ReadOnly)) return {};
+        QImageReader reader(&buffer);
+        reader.setAutoTransform(true);
+        const auto size = reader.size();
+        if (!size.isValid()) return {};
+        constexpr int edge = 160;
+        if (size.width() > edge || size.height() > edge)
+            reader.setScaledSize(size.scaled(edge, edge, Qt::KeepAspectRatio));
+        return reader.read();
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+}
+
+QIcon Window::localArtworkIcon(const std::filesystem::path& file) {
+    const auto key = path(file);
+    if (const auto* icon = local_artwork_cache_.object(key)) return *icon;
+    // DecorationRole is requested on the GUI thread. Queue only requested
+    // covers and cap outstanding work during fast scrolling.
+    if (local_artwork_queue_.size() < 64 && local_artwork_pending_.insert(key).second) {
+        local_artwork_queue_.push_back(key);
+        startLocalArtworkBatch();
+    }
+    return {};
+}
+
+void Window::startLocalArtworkBatch() {
+    if (local_artwork_running_ || local_artwork_queue_.empty()) return;
+    local_artwork_running_ = true;
+    const auto generation = local_artwork_generation_;
+    std::vector<QString> files;
+    while (!local_artwork_queue_.empty() && files.size() < 8) {
+        files.push_back(std::move(local_artwork_queue_.front()));
+        local_artwork_queue_.pop_front();
+    }
+    local_artwork_pool_.start([this, generation, files = std::move(files)] {
+        std::vector<std::pair<QString, QImage>> covers;
+        covers.reserve(files.size());
+        for (const auto& file : files) covers.emplace_back(file, read_local_cover(file));
+        QMetaObject::invokeMethod(this, [this, generation, covers = std::move(covers)] {
+            local_artwork_running_ = false;
+            if (generation == local_artwork_generation_) {
+                for (const auto& [file, image] : covers) {
+                    local_artwork_pending_.erase(file);
+                    local_artwork_cache_.insert(file, new QIcon(style::cover_icon(QPixmap::fromImage(image))));
+                }
+                // Only pixels changed. Repaint the visible cells without
+                // asking the proxy to refilter a potentially large library.
+                if (snapshot_ && snapshot_->host_index) {
+                    table_->viewport()->update();
+                    if (auto* library = findChild<QTableView*>(QStringLiteral("libraryTable")))
+                        library->viewport()->update();
+                }
+                refreshPlaybackBar();
+            }
+            startLocalArtworkBatch();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Window::invalidateLocalArtwork() {
+    ++local_artwork_generation_;
+    local_artwork_cache_.clear();
+    local_artwork_pending_.clear();
+    local_artwork_queue_.clear();
+}
+
 QIcon Window::artworkIcon(const LibraryTrack& track) {
-    // MBListView.py:634-649: the list paints a small thumbnail per row. The port decodes
-    // the preview once per (device, image) and keeps a failed lookup empty - a PC row
-    // without artwork simply has no icon.
+    if (snapshot_ && snapshot_->host_index && track.local_path)
+        return localArtworkIcon(*track.local_path);
     const auto root = deviceRoot();
     if (!root || !track.artwork_id) return {};
     const std::pair<std::string, std::uint32_t> key{root->string(), *track.artwork_id};
@@ -41,7 +120,7 @@ QIcon Window::artworkIcon(const LibraryTrack& track) {
                     const QImage image(preview->rgb.data(), static_cast<int>(preview->width),
                                        static_cast<int>(preview->height), static_cast<int>(stride),
                                        QImage::Format_RGB888);
-                    icon = QIcon(QPixmap::fromImage(image));
+                    icon = style::cover_icon(QPixmap::fromImage(image));
                 }
             }
         }
@@ -105,8 +184,10 @@ void Window::requestArtworkPrefetch() {
     auto* mutex = &artwork_mutex_;
     const auto device_path = *root;
     // The worker reads and decodes only: QPixmap and QIcon stay on the GUI thread.
-    artwork_thread_ = std::thread([done, result, mutex, device_path, ids = std::move(ids)] {
+    artwork_thread_ = std::thread([done, result, mutex, device_path, ids = std::move(ids),
+                                   source = std::weak_ptr(snapshot_)] {
         ArtworkPrefetch local;
+        local.source = source;
         try {
             if (const auto catalog = ipod::read_artwork_catalog(device_path)) {
                 for (const auto id : ids) {
@@ -145,11 +226,15 @@ void Window::pollArtworkPrefetch() {
     }
     artwork_done_.reset();
     artwork_prefetch_.reset();
+    if (!snapshot_ || fetched.source.lock() != snapshot_) {
+        requestArtworkPrefetch();
+        return;
+    }
     if (!fetched.ok || fetched.images.empty()) return;
     const auto root = deviceRoot();
     const auto root_key = root ? root->string() : std::string{};
     for (const auto& [id, image] : fetched.images)
-        rememberArtwork({root_key, id}, QIcon(QPixmap::fromImage(image)));
+        rememberArtwork({root_key, id}, style::cover_icon(QPixmap::fromImage(image)));
     // The rows on screen repaint with the thumbnails the worker decoded.
     if (tracks_->rowCount() > 0 && tracks_->columnCount() > 0)
         emit tracks_->dataChanged(

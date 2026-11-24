@@ -512,12 +512,56 @@ void removal_checks() {
         "A repeated track identity was accepted");
     rejects([&] { prepare_media_removal(*additions.database, {}, removal); }, "An empty removal was accepted");
 }
+
+void video_checks() {
+    auto raw = database();
+    auto source = read_database(raw);
+    std::vector<DatabaseListEdit> lists;
+    for (const auto& list : source.index.datasets) {
+        if (list.type != 5) continue;
+        DatabaseListEdit edit{list.chunk.offset, {}};
+        for (const auto& row : list.records) edit.records.push_back(ExistingDatabaseRecord{row.offset});
+        edit.records.push_back(write_record(music_category(502, 2)));
+        edit.records.push_back(write_record(music_category(503, 3)));
+        lists.push_back(std::move(edit));
+    }
+    source = read_database(rebuild_database_lists(raw, lists).draft.bytes);
+    for (const auto version : {25U, 45U, 79U}) {
+        raw.assign(source.bytes().begin(), source.bytes().end());
+        put(raw, 16, version);
+        const auto db = read_database(raw);
+        auto movie = track(MediaKind::movie, ":iPod_Control:Music:F00:FILM.mp4", "Film");
+        movie.filetype = "mp4";
+        movie.bitrate_kbps = 1500;
+        auto series = track(MediaKind::tv_show, ":iPod_Control:Music:F00:SERIE.m4v", "Folge");
+        series.filetype = "m4v"; series.show_name = "Reihe";
+        series.season_number = 2; series.episode_number = 3;
+        const std::array<NewMediaTrack, 2> inputs{movie, series};
+        const auto result = prepare_media_batch_addition(db, inputs, options());
+        require(result.references.references_consistent() && result.database->tracks.size() == 2,
+                "Video authoring produced inconsistent device records");
+        const auto& stored = *result.database;
+        require(number(stored, stored.tracks[0].chunk, "media_type") == 2 &&
+                number(stored, stored.tracks[1].chunk, "media_type") == 0x40 &&
+                number(stored, stored.tracks[1].chunk, "movie_flag") == 1 &&
+                number(stored, stored.tracks[1].chunk, "season_number") == 2 &&
+                number(stored, stored.tracks[1].chunk, "episode_number") == 3 &&
+                metadata_text(stored, stored.tracks[1], 19) == "Reihe",
+                "Video kind, playback flag or TV metadata was not authored");
+        require(entry_track_ids(stored, find_playlist(stored, 5, 502)) ==
+                    std::vector<std::uint64_t>{result.tracks[0].track_id} &&
+                entry_track_ids(stored, find_playlist(stored, 5, 503)) ==
+                    std::vector<std::uint64_t>{result.tracks[1].track_id},
+                "Movie and TV browsing categories gained the wrong media kind");
+    }
+}
 } // namespace
 
 int main() {
     try {
         checks();
         removal_checks();
+        video_checks();
         std::cout << "Validated music, podcast and audiobook authoring, chapter timelines, device categories, "
                      "grouped podcast lists, format flags and rejection paths\n";
         return 0;

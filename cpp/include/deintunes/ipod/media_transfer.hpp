@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "media_addition.hpp"
+#include "device_models.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -8,7 +9,7 @@
 namespace deintunes::ipod {
 // Facts measured from the real media file, never from caller-supplied numbers.
 struct MediaFileFacts {
-    std::string filetype; // mp3, m4a, m4b
+    std::string filetype; // mp3, m4a, m4b, mp4, m4v
     std::uint32_t size_bytes = 0, duration_ms = 0, bitrate_kbps = 0, sample_rate_hz = 0;
     bool vbr = false;
 };
@@ -16,9 +17,8 @@ struct MediaProbeLimits {
     std::uintmax_t max_bytes = 2ULL * 1024 * 1024 * 1024;
     std::size_t max_frames = 4000000;
 };
-// Reads MPEG Layer III and MP4 audio files directly. Rejects unsupported,
-// truncated, inconsistent or implausible files instead of guessing. No external
-// tools, no network and no device access.
+// Measures MPEG Layer III audio and MP4 presentation duration. Transfer planning
+// additionally validates the video/audio codec configurations and sample tables.
 MediaFileFacts probe_media_file(const std::filesystem::path& file, MediaProbeLimits limits = {},
                                 std::stop_token stop = {});
 
@@ -47,10 +47,10 @@ struct MediaFileTags {
     bool has_rating = false;
     std::uint8_t rating = 0;
     std::uint32_t rating_counter = 0;
-    // MP4 "tvsn" season number; zero when absent.
-    std::uint32_t tv_season = 0;
+    // MP4 "tvsn" and "tves"; zero when absent.
+    std::uint32_t tv_season = 0, tv_episode = 0;
 };
-// Reads ID3v2 (MP3) or the MP4 "ilst" atoms (M4A/M4B). Unknown frames are
+// Reads ID3v2 (MP3) or the MP4 "ilst" atoms (M4A/M4B/MP4/M4V). Unknown frames are
 // ignored, malformed tag structures are rejected instead of guessed. No
 // network access; the file is only read.
 MediaFileTags read_media_tags(const std::filesystem::path& file,
@@ -77,6 +77,7 @@ struct TransferLimits {
     std::uintmax_t max_total_bytes = 4ULL * 1024 * 1024 * 1024;
     std::size_t max_files = 10000;
     std::uint32_t first_folder = 0, folder_count = 50; // F00..F49, as in the retained sync
+    std::optional<DeviceVideoProfile> video;
 };
 struct TransferPlan {
     std::vector<TransferEntry> entries; // exactly input order

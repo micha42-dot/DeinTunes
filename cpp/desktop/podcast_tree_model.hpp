@@ -11,7 +11,9 @@
 #include "podcast_feed.hpp"
 #include <QAbstractItemModel>
 #include <QIcon>
+#include <QMimeData>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <optional>
 #include <set>
@@ -85,6 +87,9 @@ public:
     // A description row is shown but not selectable, like the reference's detail
     // row (podcastTree.py:161-166).
     Qt::ItemFlags flags(const QModelIndex& index) const override;
+    QStringList mimeTypes() const override;
+    QMimeData* mimeData(const QModelIndexList& indexes) const override;
+    Qt::DropActions supportedDragActions() const override { return Qt::CopyAction; }
 
     void replace(std::vector<PodcastFeed> feeds);
     void language(bool english);
@@ -105,9 +110,14 @@ public:
     // "Neueste Podcasts": only episodes published within the last `days` days
     // (0 = every episode). The page's range box drives this.
     void latestDays(int days);
+    void search(const QString& text);
+    QString search() const { return search_; }
     int latestDays() const noexcept { return latest_days_; }
     // Materialises every remaining episode of one show ("alle Folgen laden").
     void fetchAll(int feed_row);
+    // Paging a PC show is explicit. Qt otherwise auto-fetches below the
+    // invisible root of the episode view.
+    void fetchEpisodePage(int feed_row);
     // Episodes of a show the current filter allows and the number already materialised.
     int visibleCount(int feed_row) const;
     int fetchedCount(int feed_row) const;
@@ -126,6 +136,7 @@ public:
 
     Location location(const QModelIndex& index) const;
     const PodcastFeed* feed(int row) const noexcept;
+    QModelIndex indexForFeed(int row) const { return showIndex(row); }
     // Artwork of a show row; an episode row shows the icon of its show
     // (podcastTree.py:176: `child.setIcon(0, group.icon(0))`).
     std::function<QIcon(const PodcastFeed&)> artwork_for;
@@ -134,6 +145,7 @@ public:
 
 private:
     void rebuildLatest();
+    void rebuildShows();
     QModelIndex showIndex(int feed_row) const;
     // Plain (tag-stripped) notes of one episode. The delegate measures and paints the
     // second line on every repaint, so the text is converted once instead of once per
@@ -144,6 +156,9 @@ private:
     bool has_details(int feed_row, int episode_row) const;
 
     std::vector<PodcastFeed> feeds_;
+    std::vector<int> visible_shows_;
+    QString search_;
+    QStringList search_terms_;
     // Computed once per filter/catalogue, not once per index/parent/rowCount call.
     mutable std::vector<std::optional<std::vector<int>>> visible_;
     // All visible episodes across the subscriptions, newest first; the `latest`
@@ -174,6 +189,12 @@ private:
     int show_only_ = -1;
     int episode_limit_ = 50;
     int latest_days_ = 0;
+};
+
+class PodcastEpisodeDrag final : public QMimeData {
+public:
+    PodcastTreeModel::Location location;
+    std::string feed_url, guid, downloaded_path;
 };
 
 } // namespace deintunes::desktop::qt

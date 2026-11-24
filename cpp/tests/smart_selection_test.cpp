@@ -122,8 +122,10 @@ void refusals() {
             "a payload without rules must be reported as not applicable");
     const auto off =
         select_smart_playlist(payload(QJsonArray{rule(0x04, 1, "Oasis")}, false), tracks, 0);
-    require(!off.applicable && off.error.isEmpty(),
-            "a playlist with its rules off must keep its membership");
+    require(off.applicable && off.error.isEmpty() && off.paths.size() == 3,
+            "Match unchecked must evaluate all candidates, not keep stale membership");
+    const auto malformed = select_smart_playlist(payload(QJsonArray{QStringLiteral("broken criterion")}), tracks, 0);
+    require(!malformed.error.isEmpty() && malformed.paths.empty(), "Malformed rules were silently changed into match-all");
 
     // The preferences keep the limit block the evaluator applies.
     const auto prefs = smart_preferences_of(QJsonObject{

@@ -48,6 +48,31 @@ int ink(const QImage& image, const QRect& rect, const QColor& color) {
             if (image.pixelColor(x, y) == color) ++count;
     return count;
 }
+
+void cover_icons() {
+    const QColor color("#a53972");
+    QPixmap source(32, 32); source.fill(color);
+    const auto icon = style::cover_icon(source);
+    for (const auto size : {32, 40, 72}) {
+        for (const auto scale : {1.0, 1.5, 2.0}) {
+            const auto normal = icon.pixmap(QSize(size, size), scale);
+            const auto selected = icon.pixmap(QSize(size, size), scale, QIcon::Selected);
+            const auto image = selected.toImage();
+            require(image.size() == QSize(size, size) * scale && selected.devicePixelRatio() == scale,
+                    "The cover is rendered at the wrong display size");
+            require(normal.cacheKey() == selected.cacheKey(),
+                    "Selecting an item rerenders or recolors its cover");
+            require(image.pixelColor(0, 0).alpha() == 0 &&
+                        image.pixelColor(image.width() - 1, image.height() - 1).alpha() == 0 &&
+                        image.pixelColor(image.width() / 2, 0) == color,
+                    "The cover lacks transparent rounded corners or loses artwork");
+        }
+    }
+    QPixmap landscape(60, 30); landscape.fill(color);
+    const auto thumbnail = style::cover_icon(landscape).pixmap(QSize(40, 40), 2.0);
+    require(thumbnail.deviceIndependentSize() == QSizeF(40, 20), "Cover aspect ratio changed");
+}
+
 void paint_and_interaction(bool captures) {
     for (const auto theme : {style::Theme::light, style::Theme::dark}) {
         QStandardItemModel model(1, 4);
@@ -58,21 +83,29 @@ void paint_and_interaction(bool captures) {
                       PodcastRowDelegate::DescriptionRole);
         model.setData(index, "09.11.2026", PodcastRowDelegate::DateTextRole);
         model.setData(index, "25 Min.", PodcastRowDelegate::DurationTextRole);
+        const QColor artwork("#a53972");
+        QPixmap source(32, 32); source.fill(artwork);
+        model.setData(index, style::cover_icon(source), Qt::DecorationRole);
         QTreeView view; view.setModel(&model); style::apply_theme(&view, theme); view.ensurePolished();
         PodcastRowDelegate delegate;
         QStyleOptionViewItem option;
         option.widget = &view; option.font = view.font(); option.rect = QRect(0, 0, 700, 100);
+        option.rect.setHeight(delegate.sizeHint(option, index).height());
         option.state = QStyle::State_Enabled | QStyle::State_Selected | QStyle::State_Active;
         option.palette = view.palette();
         // Custom text must stay readable even if Windows supplies an opposite
         // highlighted-text color while focus crosses between the two sidebars.
         option.palette.setColor(QPalette::HighlightedText, theme == style::Theme::light ? Qt::white : Qt::black);
-        QImage image(700, 100, QImage::Format_ARGB32_Premultiplied); image.fill(Qt::transparent);
+        QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied); image.fill(Qt::transparent);
         { QPainter painter(&image); delegate.paint(&painter, option, index); }
-        require(image.pixelColor(8, 92) == QColor(style::selection()), "Podcast selection paints stacked native highlights");
-        require(ink(image, QRect(6, 21, 500, 23), QColor(style::text_primary())) > 10,
+        require(image.pixelColor(8, image.height() - 5) == QColor(style::selection()), "Podcast selection paints stacked native highlights");
+        require(image.pixelColor(30, 7) == artwork && image.pixelColor(30, image.height() - 8) == artwork,
+                "Podcast cover does not span the usable row height");
+        require(image.pixelColor(10, 6) == QColor(style::selection()),
+                "Rounded podcast cover corner obscures the selection");
+        require(ink(image, QRect(95, 19, 500, 24), QColor(style::text_primary())) > 10,
                 "Selected podcast title does not use its contrast-safe foreground");
-        require(ink(image, QRect(6, 44, 400, 16), QColor(style::text_secondary())) > 5,
+        require(ink(image, QRect(95, 7, 400, 15), QColor(style::text_secondary())) > 5,
                 "Selected podcast date is not readable");
         int notes = 0, actions = 0;
         delegate.toggle_notes = [&](const QModelIndex&) { ++notes; };
@@ -84,16 +117,26 @@ void paint_and_interaction(bool captures) {
         };
         release(100, 25, Qt::LeftButton);
         require(notes == 0 && actions == 0, "Selecting a podcast automatically expands its notes");
-        release(680, 50, Qt::RightButton);
+        const int action_y = image.height() / 2;
+        release(680, action_y, Qt::RightButton);
         require(notes == 0 && actions == 0, "A right click triggers a podcast action");
-        release(680, 50, Qt::LeftButton);
+        release(680, action_y, Qt::LeftButton);
         require(actions == 1 && notes == 0, "The download control overlaps the notes link");
         bool found_link = false;
-        for (int x = 5; x < 650 && !found_link; ++x) {
-            release(x, 50, Qt::LeftButton);
-            found_link = notes == 1;
+        for (int y = action_y + 6; y < image.height() - 6 && !found_link; y += 3) {
+            for (int x = 96; x < 650 && !found_link; x += 3) {
+                release(x, y, Qt::LeftButton);
+                found_link = notes == 1;
+            }
         }
-        require(found_link, "The explicit notes link is unreachable");
+        require(found_link, "The inline notes link is unreachable");
+        model.setData(index, true, PodcastRowDelegate::ExpandedRole);
+        require(delegate.sizeHint(option, index).height() > image.height(),
+                "Expanded podcast notes do not reserve their full height");
+        model.setData(index, false, PodcastRowDelegate::ExpandedRole);
+        model.setData(index, QVariant{}, PodcastRowDelegate::DescriptionRole);
+        require(delegate.sizeHint(option, index).height() == image.height(),
+                "Artwork and title alignment change on rows without notes");
         if (captures) {
             QDir().mkpath("ui-shots/review");
             image.save(theme == style::Theme::light ? "ui-shots/review/podcast-selected-light.png" :
@@ -151,7 +194,7 @@ void large_catalogue() {
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
     try {
-        dates(); paint_and_interaction(application.arguments().contains("--screenshots")); large_catalogue();
+        dates(); cover_icons(); paint_and_interaction(application.arguments().contains("--screenshots")); large_catalogue();
         std::cout << "Validated localized dates, chronological sorting, podcast selection, explicit notes, download hit areas and column painting\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

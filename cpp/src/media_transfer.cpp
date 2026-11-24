@@ -309,8 +309,8 @@ MediaFileFacts probe_mp4(Reader& reader, bool audiobook_extension, const MediaPr
     facts.vbr = false;
     return facts;
 }
-// Video containers have no audio sample table to measure; the movie header's
-// presentation duration is what iTunesDB stores. Only the header is read.
+// The PC index needs presentation duration. Device transfer additionally validates
+// codecs and sample tables through inspect_ipod_video below.
 MediaFileFacts probe_mp4_video(Reader& reader, bool m4v_extension, const MediaProbeLimits& limits) {
     if (reader.size() > limits.max_bytes) throw std::runtime_error("MP4 file exceeds the byte budget");
     std::optional<Box> moov;
@@ -339,12 +339,309 @@ MediaFileFacts probe_mp4_video(Reader& reader, bool m4v_extension, const MediaPr
         duration = be32(bytes.data() + 16);
     }
     if (!timescale) throw std::runtime_error("MP4 movie header has no timescale");
+    if (duration > std::uint64_t(std::numeric_limits<std::uint32_t>::max()) * timescale / 1000)
+        throw std::runtime_error("MP4 video duration exceeds the device field");
     const auto duration_ms = duration * 1000 / timescale;
     if (!duration_ms) throw std::runtime_error("MP4 video duration is zero");
     MediaFileFacts facts;
     facts.filetype = m4v_extension ? "m4v" : "mp4";
     facts.size_bytes = static_cast<std::uint32_t>(reader.size());
     facts.duration_ms = static_cast<std::uint32_t>(duration_ms);
+    return facts;
+}
+
+Bytes box_payload(Reader& reader, const Box& box, std::size_t limit = 64 * 1024 * 1024) {
+    const auto size = box.size - box.header;
+    if (size > limit) throw std::runtime_error("MP4 metadata exceeds the inspection budget");
+    auto bytes = reader.read_bytes(box.offset + box.header, static_cast<std::size_t>(size));
+    if (bytes.size() != size) throw std::runtime_error("MP4 metadata is truncated");
+    return bytes;
+}
+Box required_child(Reader& reader, const Box& parent, std::string_view type) {
+    const auto result = child(reader, parent, type);
+    if (!result) throw std::runtime_error("MP4 is missing " + std::string(type));
+    return *result;
+}
+
+class VideoBits {
+public:
+    explicit VideoBits(std::span<const std::uint8_t> bytes, bool escaped = false) {
+        // SPS/PPS use escaped bytes; AAC configuration uses its original bits.
+        unsigned zeros = 0;
+        for (const auto byte : bytes) {
+            if (escaped && zeros == 2 && byte == 3) { zeros = 0; continue; }
+            data_.push_back(byte);
+            zeros = byte == 0 ? zeros + 1 : 0;
+        }
+    }
+    std::uint32_t read(unsigned count) {
+        if (count > 32 || count > data_.size() * 8 - at_) throw std::runtime_error("Truncated video configuration");
+        std::uint32_t value = 0;
+        for (unsigned bit = 0; bit < count; ++bit, ++at_)
+            value = (value << 1) | ((data_[at_ / 8] >> (7 - at_ % 8)) & 1);
+        return value;
+    }
+    std::uint32_t exp_golomb() {
+        unsigned zeros = 0;
+        while (!read(1)) if (++zeros > 24) throw std::runtime_error("Invalid video configuration");
+        return ((1U << zeros) - 1) + read(zeros);
+    }
+private:
+    Bytes data_;
+    std::size_t at_ = 0;
+};
+
+void inspect_avc(std::span<const std::uint8_t> bytes, const DeviceVideoProfile& profile,
+                 std::uint32_t width, std::uint32_t height) {
+    if (bytes.size() < 9 || bytes[0] != 1 || bytes[1] != 66 || bytes[3] > profile.h264_level ||
+        (bytes[4] & 3) != 3 || (bytes[5] & 31) != 1)
+        throw std::runtime_error("This iPod needs H.264 Baseline video with a supported level");
+    const auto size = (std::size_t(bytes[6]) << 8) | bytes[7];
+    if (size < 5 || size > bytes.size() - 8 || (bytes[8] & 31) != 7)
+        throw std::runtime_error("Invalid H.264 sequence parameter set");
+    if (bytes[9] != bytes[1] || bytes[10] != bytes[2] || bytes[11] != bytes[3])
+        throw std::runtime_error("Conflicting H.264 profile declarations");
+    VideoBits sps(bytes.subspan(9, size - 1), true);
+    (void)sps.read(24);
+    (void)sps.exp_golomb();
+    if (sps.exp_golomb() > 12) throw std::runtime_error("Unsupported H.264 frame numbering");
+    const auto order = sps.exp_golomb();
+    if (order == 0) {
+        if (sps.exp_golomb() > 12) throw std::runtime_error("Unsupported H.264 picture order");
+    } else if (order != 2) throw std::runtime_error("Unsupported H.264 picture order");
+    if (sps.exp_golomb() > 1) throw std::runtime_error("This iPod video profile supports one reference frame");
+    (void)sps.read(1);
+    const auto blocks_wide = std::uint64_t(sps.exp_golomb()) + 1;
+    const auto blocks_high = std::uint64_t(sps.exp_golomb()) + 1;
+    if (!sps.read(1)) throw std::runtime_error("Interlaced H.264 video needs conversion");
+    (void)sps.read(1);
+    std::uint64_t crop_width = 0, crop_height = 0;
+    if (sps.read(1)) {
+        crop_width = (std::uint64_t(sps.exp_golomb()) + sps.exp_golomb()) * 2;
+        crop_height = (std::uint64_t(sps.exp_golomb()) + sps.exp_golomb()) * 2;
+    }
+    if (crop_width >= blocks_wide * 16 || crop_height >= blocks_high * 16 ||
+        blocks_wide * 16 - crop_width != width || blocks_high * 16 - crop_height != height)
+        throw std::runtime_error("H.264 picture size does not match the video track");
+    const auto pps_at = 8 + size;
+    if (pps_at + 4 > bytes.size() || bytes[pps_at] != 1)
+        throw std::runtime_error("Invalid H.264 picture parameter set");
+    const auto pps_size = (std::size_t(bytes[pps_at + 1]) << 8) | bytes[pps_at + 2];
+    if (pps_size < 2 || pps_size > bytes.size() - pps_at - 3 ||
+        (bytes[pps_at + 3] & 31) != 8) throw std::runtime_error("Truncated H.264 picture parameters");
+    VideoBits pps(bytes.subspan(pps_at + 4, pps_size - 1), true);
+    (void)pps.exp_golomb();
+    (void)pps.exp_golomb();
+    if (pps.read(1)) throw std::runtime_error("H.264 CABAC video needs conversion");
+}
+
+struct AacConfig {
+    std::uint32_t rate = 0, channels = 0, max_bitrate = 0;
+};
+void inspect_es_descriptor(std::span<const std::uint8_t> bytes, unsigned depth, AacConfig& audio) {
+    if (depth > 4) throw std::runtime_error("AAC descriptor nesting exceeds the inspection budget");
+    while (!bytes.empty()) {
+        const auto tag = bytes.front();
+        bytes = bytes.subspan(1);
+        std::size_t size = 0;
+        unsigned length_bytes = 0;
+        std::uint8_t part;
+        do {
+            if (bytes.empty() || ++length_bytes > 4) throw std::runtime_error("Invalid AAC descriptor");
+            part = bytes.front(); bytes = bytes.subspan(1);
+            size = (size << 7) | (part & 127);
+        } while (part & 128);
+        if (size > bytes.size()) throw std::runtime_error("Truncated AAC descriptor");
+        auto body = bytes.first(size);
+        bytes = bytes.subspan(size);
+        if (tag == 3) {
+            if (body.size() < 3 || body[2] & 0xe0)
+                throw std::runtime_error("Unsupported MPEG-4 audio stream descriptor");
+            inspect_es_descriptor(body.subspan(3), depth + 1, audio);
+        } else if (tag == 4) {
+            if (body.size() < 13 || body[0] != 0x40 || (body[1] >> 2) != 5)
+                throw std::runtime_error("The video audio track must be AAC");
+            audio.max_bitrate = be32(body.data() + 5);
+            inspect_es_descriptor(body.subspan(13), depth + 1, audio);
+        } else if (tag == 5) {
+            if (audio.rate) throw std::runtime_error("Ambiguous AAC decoder configuration");
+            if (body.size() != 2 && body.size() != 5) throw std::runtime_error("Unsupported AAC configuration");
+            VideoBits config(body);
+            const auto object = config.read(5);
+            const auto rate = config.read(4);
+            constexpr std::uint32_t rates[]{96000, 88200, 64000, 48000, 44100, 32000, 24000,
+                                           22050, 16000, 12000, 11025, 8000, 7350};
+            audio.channels = config.read(4);
+            if (object != 2 || rate >= std::size(rates) || config.read(3) ||
+                audio.channels < 1 || audio.channels > 2)
+                throw std::runtime_error("The video audio track must be mono or stereo AAC-LC");
+            if (body.size() == 5 && (config.read(11) != 0x2b7 || config.read(5) != 5 ||
+                config.read(1) || config.read(7)))
+                throw std::runtime_error("HE-AAC video audio needs conversion");
+            audio.rate = rates[rate];
+        }
+    }
+}
+
+struct VideoSamples {
+    std::uint64_t duration = 0, bytes = 0;
+    std::uint32_t timescale = 0;
+};
+VideoSamples inspect_video_samples(Reader& reader, const Box& mdia, const Box& stbl,
+    const std::vector<Box>& payloads, const MediaProbeLimits& limits, bool video, std::stop_token stop) {
+    const auto mdhd = box_payload(reader, required_child(reader, mdia, "mdhd"), 64);
+    if (mdhd.size() < 20 || mdhd[0] > 1 || (mdhd[0] == 1 && mdhd.size() < 32))
+        throw std::runtime_error("Invalid video media duration");
+    VideoSamples result;
+    result.timescale = be32(mdhd.data() + (mdhd[0] ? 20 : 12));
+    result.duration = mdhd[0] ? be64(mdhd.data() + 24) : be32(mdhd.data() + 16);
+    if (!result.timescale || !result.duration) throw std::runtime_error("Video track has no duration");
+    const auto stsz = box_payload(reader, required_child(reader, stbl, "stsz"));
+    if (stsz.size() < 12) throw std::runtime_error("Truncated sample sizes");
+    const auto fixed = be32(stsz.data() + 4), count = be32(stsz.data() + 8);
+    if (!count || count > limits.max_frames || (!fixed && stsz.size() != 12ULL + count * 4ULL))
+        throw std::runtime_error("Video sample sizes exceed the inspection budget");
+    std::vector<std::uint32_t> sizes(count, fixed);
+    for (std::size_t i = 0; i < count; ++i) {
+        check(stop);
+        if (!fixed) sizes[i] = be32(stsz.data() + 12 + i * 4);
+        if (!sizes[i] || sizes[i] > 16 * 1024 * 1024) throw std::runtime_error("Invalid video sample size");
+        result.bytes += sizes[i];
+    }
+    const auto stts = box_payload(reader, required_child(reader, stbl, "stts"));
+    if (stts.size() < 8 || stts.size() != 8ULL + be32(stts.data() + 4) * 8ULL)
+        throw std::runtime_error("Invalid video sample timing");
+    std::uint64_t samples = 0, duration = 0;
+    for (std::size_t at = 8; at < stts.size(); at += 8) {
+        check(stop);
+        const auto number = be32(stts.data() + at), delta = be32(stts.data() + at + 4);
+        if (!number || !delta || (video && std::uint64_t(result.timescale) > std::uint64_t(delta) * 30))
+            throw std::runtime_error("The iPod supports video up to 30 frames per second");
+        if (samples > count || number > count - samples)
+            throw std::runtime_error("Video sample timing exceeds the sample count");
+        samples += number; duration += std::uint64_t(number) * delta;
+    }
+    if (samples != count || duration != result.duration) throw std::runtime_error("Inconsistent video timing");
+    const auto stsc = box_payload(reader, required_child(reader, stbl, "stsc"));
+    if (stsc.size() < 20 || stsc.size() != 8ULL + be32(stsc.data() + 4) * 12ULL)
+        throw std::runtime_error("Invalid video chunk map");
+    auto offsets = child(reader, stbl, "stco");
+    const bool wide = !offsets;
+    if (!offsets) offsets = child(reader, stbl, "co64");
+    if (!offsets) throw std::runtime_error("Video chunk offsets are missing");
+    const auto table = box_payload(reader, *offsets);
+    const auto stride = wide ? 8U : 4U;
+    if (table.size() < 8 || table.size() != 8ULL + be32(table.data() + 4) * std::uint64_t(stride))
+        throw std::runtime_error("Invalid video chunk offsets");
+    const auto chunks = be32(table.data() + 4);
+    if (!chunks || chunks > count) throw std::runtime_error("Invalid video chunk count");
+    std::uint32_t previous = 0;
+    for (std::size_t at = 8; at < stsc.size(); at += 12) {
+        const auto first = be32(stsc.data() + at);
+        if (first <= previous || first > chunks || (!previous && first != 1) ||
+            be32(stsc.data() + at + 8) != 1 || !be32(stsc.data() + at + 4))
+            throw std::runtime_error("Unsupported video sample description or chunk map");
+        previous = first;
+    }
+    std::size_t sample = 0, group = 8;
+    for (std::uint32_t chunk = 1; chunk <= chunks; ++chunk) {
+        check(stop);
+        while (group + 12 < stsc.size() && be32(stsc.data() + group + 12) <= chunk) group += 12;
+        const auto per_chunk = be32(stsc.data() + group + 4);
+        if (per_chunk > sizes.size() - sample) throw std::runtime_error("Video chunk has too many samples");
+        std::uint64_t length = 0;
+        for (std::uint32_t i = 0; i < per_chunk; ++i) length += sizes[sample++];
+        const auto at = table.data() + 8 + (chunk - 1) * stride;
+        const auto offset = wide ? be64(at) : be32(at);
+        const bool contained = std::any_of(payloads.begin(), payloads.end(), [&](const Box& payload) {
+            return offset >= payload.offset + payload.header && offset <= payload.offset + payload.size &&
+                   length <= payload.offset + payload.size - offset;
+        });
+        if (!contained) throw std::runtime_error("Video sample data is missing or truncated");
+    }
+    if (sample != count) throw std::runtime_error("Video sample chunks are incomplete");
+    return result;
+}
+
+MediaFileFacts inspect_ipod_video(Reader& reader, bool m4v, const DeviceVideoProfile& profile,
+                                  const MediaProbeLimits& limits, std::stop_token stop) {
+    auto facts = probe_mp4_video(reader, m4v, limits);
+    std::optional<Box> moov;
+    std::vector<Box> payloads;
+    for (std::uint64_t at = 0; at < reader.size();) {
+        check(stop);
+        const auto box = read_box(reader, at, reader.size());
+        if (!box) throw std::runtime_error("Invalid MP4 structure");
+        if (box->type == "moof") throw std::runtime_error("Fragmented MP4 video needs conversion");
+        if (box->type == "moov") {
+            if (moov) throw std::runtime_error("Ambiguous MP4 movie header");
+            moov = box;
+        }
+        if (box->type == "mdat") payloads.push_back(*box);
+        at += box->size;
+    }
+    if (!moov || payloads.empty()) throw std::runtime_error("MP4 media payload is missing");
+    unsigned videos = 0, audios = 0;
+    for (auto at = moov->offset + moov->header; at < moov->offset + moov->size;) {
+        check(stop);
+        const auto trak = read_box(reader, at, moov->offset + moov->size);
+        if (!trak) throw std::runtime_error("Invalid MP4 track");
+        at += trak->size;
+        if (trak->type != "trak") continue;
+        const auto mdia = required_child(reader, *trak, "mdia");
+        const auto handler = box_payload(reader, required_child(reader, mdia, "hdlr"), 1024);
+        if (handler.size() < 12) throw std::runtime_error("Truncated MP4 track handler");
+        const auto kind = std::string_view(reinterpret_cast<const char*>(handler.data() + 8), 4);
+        const bool video = kind == "vide";
+        if (!video && kind != "soun") throw std::runtime_error("Additional video tracks need conversion");
+        if ((video && ++videos > 1) || (!video && ++audios > 1))
+            throw std::runtime_error("The iPod transfer supports one picture and one audio track");
+        const auto stbl = required_child(reader, required_child(reader, mdia, "minf"), "stbl");
+        const auto stsd = required_child(reader, stbl, "stsd");
+        const auto header = reader.read_bytes(stsd.offset + stsd.header, 8);
+        if (header.size() != 8 || be32(header.data() + 4) != 1)
+            throw std::runtime_error("Multiple video sample descriptions need conversion");
+        const auto sample = read_box(reader, stsd.offset + stsd.header + 8, stsd.offset + stsd.size);
+        if (!sample) throw std::runtime_error("Invalid video sample description");
+        const auto data = box_payload(reader, *sample, 1024 * 1024);
+        if (data.size() < 8 || data[6] != 0 || data[7] != 1)
+            throw std::runtime_error("External video sample references are unsupported");
+        Box config = *sample;
+        if (video) {
+            if (sample->type != "avc1" || data.size() < 78) throw std::runtime_error("The iPod transfer needs H.264 video");
+            const auto width = (std::uint32_t(data[24]) << 8) | data[25];
+            const auto height = (std::uint32_t(data[26]) << 8) | data[27];
+            if (!width || !height || width > profile.width || height > profile.height)
+                throw std::runtime_error("Video resolution exceeds this iPod's playback limit");
+            config.header += 78;
+            inspect_avc(box_payload(reader, required_child(reader, config, "avcC"), 65536), profile, width, height);
+        } else {
+            if (sample->type != "mp4a" || data.size() < 28 || data[8] || data[9])
+                throw std::runtime_error("The iPod transfer needs an AAC audio track");
+            config.header += 28;
+            const auto esds = box_payload(reader, required_child(reader, config, "esds"), 65536);
+            if (esds.size() < 4) throw std::runtime_error("Truncated AAC decoder configuration");
+            AacConfig audio;
+            inspect_es_descriptor(std::span(esds).subspan(4), 0, audio);
+            if (!audio.rate || audio.rate > 48000 ||
+                audio.max_bitrate > profile.audio_kbps * 1000 ||
+                ((std::uint32_t(data[16]) << 8) | data[17]) != audio.channels ||
+                (be32(data.data() + 24) >> 16) != audio.rate)
+                throw std::runtime_error("AAC audio exceeds this iPod's playback limit");
+            facts.sample_rate_hz = audio.rate;
+        }
+        const auto measured = inspect_video_samples(reader, mdia, stbl, payloads, limits, video, stop);
+        const auto duration_ms = measured.duration * 1000.0 / measured.timescale;
+        const auto tolerance = video ? 100.0 : 100.0 + 2048.0 * 1000 / facts.sample_rate_hz;
+        if (duration_ms < facts.duration_ms - tolerance || duration_ms > facts.duration_ms + tolerance)
+            throw std::runtime_error("Edited video timelines need conversion before transfer");
+        const auto bitrate = measured.bytes * 8.0 * measured.timescale / measured.duration;
+        if (bitrate > (video ? profile.video_kbps : profile.audio_kbps) * 1000.0)
+            throw std::runtime_error("Video or audio bitrate exceeds this iPod's playback limit");
+    }
+    if (videos != 1 || audios != 1) throw std::runtime_error("The video needs a picture and AAC audio track");
+    facts.bitrate_kbps = static_cast<std::uint32_t>(std::max<std::uint64_t>(
+        1, (std::uint64_t(facts.size_bytes) * 8 + facts.duration_ms - 1) / facts.duration_ms));
     return facts;
 }
 std::string device_stem(std::uint64_t value) {
@@ -450,6 +747,15 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
         MediaProbeLimits probe_limits;
         probe_limits.max_bytes = std::min<std::uintmax_t>(limits.max_total_bytes, std::numeric_limits<std::uint32_t>::max());
         auto facts = probe_media_file(source.file, probe_limits, stop);
+        if (is_video(source.kind)) {
+            if (!limits.video) throw std::runtime_error("This iPod has no verified video playback profile");
+            if (facts.filetype != "mp4" && facts.filetype != "m4v")
+                throw std::runtime_error("Select an MP4 or M4V video for this destination");
+            Reader reader(source.file);
+            facts = inspect_ipod_video(reader, facts.filetype == "m4v", *limits.video, probe_limits, stop);
+        } else if (facts.filetype == "mp4" || facts.filetype == "m4v") {
+            throw std::runtime_error("Video files belong in Movies or TV Shows");
+        }
         auto track = source.metadata;
         track.kind = source.kind;
         track.filetype = facts.filetype;
@@ -492,6 +798,10 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
             fill(track.show_locale, tags.show_locale);
             fill(track.podcast_rss_url, tags.podcast_rss_url);
             if (!track.year) track.year = tags.year;
+            if (source.kind == MediaKind::tv_show) {
+                if (!track.season_number) track.season_number = tags.tv_season;
+                if (!track.episode_number) track.episode_number = tags.tv_episode;
+            }
             if (!track.track_number) track.track_number = tags.track_number;
             if (!track.total_tracks) track.total_tracks = tags.total_tracks;
             // The record defaults to disc 1/1, so only a real tag value wins.
@@ -507,7 +817,8 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
         }
         if (track.title.empty()) throw std::invalid_argument("Transfer source needs a nonempty title");
         if (track.filetype_description.empty())
-            track.filetype_description = facts.filetype == "mp3" ? "MPEG audio file" : "AAC audio file";
+            track.filetype_description = is_video(source.kind) ? "MPEG-4 video file" :
+                                        facts.filetype == "mp3" ? "MPEG audio file" : "AAC audio file";
         std::string location;
         for (unsigned attempt = 0; attempt < 1679616; ++attempt) {
             const auto index = counter++;

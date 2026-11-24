@@ -14,6 +14,8 @@
 #include <map>
 #include <set>
 #include <span>
+#include <cmath>
+#include <stdexcept>
 
 namespace deintunes::desktop::qt {
 namespace {
@@ -604,6 +606,40 @@ QJsonObject group_body(const SmartRuleGroup& group, int depth) {
 } // namespace
 
 SmartRuleGroup parse_smart_rules(const QJsonObject& value) { return parse_group(value, 0); }
+
+void validate_smart_rules_shape(const QJsonObject& value) {
+    std::size_t nodes = 0;
+    const auto numeric = [](const QJsonValue& item) {
+        if (item.isUndefined() || item.isBool()) return true;
+        if (item.isDouble()) return std::isfinite(item.toDouble()) && std::floor(item.toDouble()) == item.toDouble();
+        if (!item.isString()) return false;
+        bool signed_ok = false, unsigned_ok = false;
+        (void)item.toString().toLongLong(&signed_ok); (void)item.toString().toULongLong(&unsigned_ok);
+        return signed_ok || unsigned_ok;
+    };
+    std::function<void(const QJsonObject&, int)> check = [&](const QJsonObject& group, int depth) {
+        if (depth > 32 || ++nodes > 100000) throw std::invalid_argument("Smart playlist rule budget exceeded");
+        const auto conjunction = group.value("conjunction");
+        if ((!conjunction.isUndefined() && !conjunction.isString() && !conjunction.isDouble()) ||
+            (conjunction.isString() && conjunction.toString().trimmed().compare("AND", Qt::CaseInsensitive) != 0 && conjunction.toString().trimmed().compare("OR", Qt::CaseInsensitive) != 0))
+            throw std::invalid_argument("Invalid smart playlist conjunction");
+        if (!group.value("rules").isArray()) throw std::invalid_argument("Smart playlist criteria are not an array");
+        for (const auto& item : group.value("rules").toArray()) {
+            if (!item.isObject() || ++nodes > 100000) throw std::invalid_argument("Invalid smart playlist criterion");
+            const auto row = item.toObject();
+            if (row.contains("group")) { if (!row.value("group").isObject()) throw std::invalid_argument("Invalid nested rule group"); check(row.value("group").toObject(), depth + 1); continue; }
+            for (const auto* key : {"field_id", "action_id"}) {
+                const auto entry = row.value(QLatin1String(key));
+                if (entry.isUndefined() || entry.isBool() || !numeric(entry) || json_signed(entry) < 0 || json_unsigned(entry) > 0xffffffffu)
+                    throw std::invalid_argument("Invalid smart playlist field or operator");
+            }
+            if (row.contains("string_value") && !row.value("string_value").isString()) throw std::invalid_argument("Invalid smart playlist text criterion");
+            for (const auto* key : {"from_value", "to_value", "from_units", "to_units", "from_date", "to_date"})
+                if (!numeric(row.value(QLatin1String(key)))) throw std::invalid_argument("Invalid numeric smart playlist criterion");
+        }
+    };
+    check(value, 0);
+}
 
 QJsonObject smart_rules_json(const SmartRuleGroup& value) {
     // The root keeps its own unknown keys; conjunction and rules are written last

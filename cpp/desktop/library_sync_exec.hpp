@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: MIT
-// Applies an approved library sync review to the device. Reference:
-// sync/sync_executor.py (remove first, then copy, then rewrite the database once)
-// and sync_policy.py:178-186 (a manual import never inherits removals).
-//
-// The removals run through commit_removal(), the additions through the proven
-// transfer controller (inspect → probe → stage → author → commit with one
-// database write, backup included). Nothing here runs on the GUI thread.
+// Translates a reviewed library sync into additions and removals for the worker.
 #pragma once
 #include "sync_review.hpp"
-#include "deintunes/ipod/device_write.hpp"
+#include "deintunes/ipod/media_transfer.hpp"
 #include <QString>
 #include <QStringList>
 #include <cstdint>
@@ -42,20 +36,5 @@ LibrarySyncActions plan_library_sync_actions(const SyncReview& review);
 // unknown-metadata fallback). Technical facts are still measured by
 // plan_transfer() from the file.
 std::vector<ipod::TransferSource> library_sync_transfer_sources(const LibrarySyncActions& actions);
-
-struct LibrarySyncRemovalResult {
-    bool ok = false;
-    std::size_t removed = 0;
-    std::filesystem::path backup;
-    QString error;
-};
-
-// Removes the given device rows in one guarded commit: the database is
-// replaced first, the payload files follow (device_write.hpp). `now` is Unix
-// seconds; the device's own time context is used when the caller has it.
-LibrarySyncRemovalResult apply_library_sync_removals(
-    const ipod::DeviceInfo& device, const ipod::DatabaseContent& database,
-    const std::vector<std::uint32_t>& track_ids, std::int64_t now,
-    const ipod::DeviceTimeContext& device_time, std::stop_token stop = {});
 
 } // namespace deintunes::desktop::qt

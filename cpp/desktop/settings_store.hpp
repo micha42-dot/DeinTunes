@@ -75,6 +75,10 @@ public:
     // settings_schema.py:282: snapshots kept per device (1-10, the schema's default is 5).
     int maxBackups() const;
     void setMaxBackups(int value);
+    bool backupReminder() const;
+    void setBackupReminder(bool value);
+    qint64 backupReminderAt(const QString& device) const;
+    void setBackupReminderAt(const QString& device, qint64 timestamp);
     // settings_schema.py:271-272: the window opens with the last size (default 1280x720).
     int windowWidth() const;
     int windowHeight() const;

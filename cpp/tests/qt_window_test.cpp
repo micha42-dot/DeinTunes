@@ -12,9 +12,17 @@
 #include <QAbstractItemModelTester>
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QMimeData>
+#include <QUrl>
+#include <QDateTimeEdit>
+#include <QDialogButtonBox>
+#include <QTimeZone>
 #include <QDockWidget>
 #include <QElapsedTimer>
 #include <QFile>
@@ -264,7 +272,6 @@ void checks() {
     window.setPage(kPagePodcasts);
     require(window.findChild<QWidget*>("podcastEmpty")->isVisible() &&
                 window.findChild<QPushButton*>("podcastPageSubscribe")->isVisible() &&
-                !window.findChild<QPushButton*>("podcastEmptySubscribe")->isVisible() &&
                 window.findChild<QPushButton*>("podcastEmptyRestore")->isVisible() &&
                 !window.findChild<QTreeView*>("podcastPageTree")->isVisible(),
             "The empty podcast page does not offer adding a subscription");
@@ -293,7 +300,7 @@ void checks() {
     {
         QImage art(64, 64, QImage::Format_RGB32);
         art.fill(QColor(220, 30, 30));
-        const QIcon cover(QPixmap::fromImage(art));
+        const auto cover = style::cover_icon(QPixmap::fromImage(art));
         QStandardItemModel model;
         for (const bool with_notes : {false, true}) {
             auto* item = new QStandardItem(with_notes ? QStringLiteral("Episode")
@@ -459,11 +466,8 @@ void checks() {
         require(page->property("available").toBool(),
                 "A reference page does not report itself available");
     }
-    require(window.findChild<QLabel*>("syncPageNote") &&
-                !window.findChild<QLabel*>("syncPageNote")->isEnabled() &&
-                window.findChild<QLabel*>("syncPageNote")->text().contains(
-                    "library preview below only compares"),
-            "The sync page does not describe the real state");
+    require(window.findChild<QPushButton*>("librarySyncReview"),
+            "The library sync preview is missing");
     require(window.currentPage() == kPageDevice, "The window does not start on the device page");
     require(sidebar->selectedCategory() == kSidebarDeviceCategory,
             "The window starts with a category selected");
@@ -542,9 +546,8 @@ void checks() {
     window.setPage(kPageSync);
     window.setEnglish(false);
     require(window.currentPage() == kPageSync, "A language switch dropped the page");
-    require(window.findChild<QLabel*>("syncPageNote")->text().contains(
-                "Bibliotheks-Vorschau unten vergleicht"),
-            "The disabled page did not follow the language switch");
+    require(window.findChild<QLabel*>("syncPageTitle")->text() == QStringLiteral("Sync"),
+            "The sync page title is missing after switching language");
     // The photo page names what it really offers (import is ported, albums are not).
     require(window.findChild<QLabel*>("photoPageNote")->text().contains("Fotos hinzufügen") &&
                 !window.findChild<QLabel*>("photoPageNote")->text().contains("Foto-Schreibweg"),
@@ -694,8 +697,35 @@ void checks() {
             "An empty playlist hides the navigator and prevents switching or creating playlists");
     playlist_list->setCurrentRow(-1);
     settle(window);
-    require(library_view->model()->rowCount() == 1,
-            "Clearing the playlist pick did not restore the list");
+    require(library_view->model()->rowCount() == 3,
+            "Clearing the playlist pick did not restore all media candidates");
+    {
+        PlaylistStore store; std::string error;
+        require(store.open(error), "Cannot reopen the isolated playlist store");
+        for (const int kind : {2, 4}) {
+            QJsonObject payload{{"Title", QStringLiteral("Smart kind %1").arg(kind)},
+                {"smart_playlist_data", QJsonObject{{"check_rules", true}, {"live_update", true}}},
+                {"smart_playlist_rules", QJsonObject{{"conjunction", "AND"}, {"rules", QJsonArray{
+                    QJsonObject{{"field_id", 0x3c}, {"action_id", 1}, {"from_value", kind}, {"to_value", kind}}}}}},
+                // Deliberately stale stored membership must never be displayed.
+                {"local_paths", QJsonArray{QStringLiteral("C:/stale/music.mp3")}}};
+            require(store.save(QJsonDocument(payload).toJson(QJsonDocument::Compact).toStdString(), error) > 0,
+                "Cannot store Smart Playlist UI regression");
+        }
+    }
+    window.openHostIndex(host); settle(window);
+    window.findChild<QPushButton*>("libraryLocal6")->click(); settle(window);
+    for (int repeat = 0; repeat < 3; ++repeat) {
+        for (int row = 0; row < playlist_list->count(); ++row) {
+            const auto title = playlist_list->item(row)->text();
+            if (!title.startsWith("Smart kind")) continue;
+            playlist_list->setCurrentRow(row); settle(window);
+            require(library_view->model()->rowCount() == (title.endsWith('4') ? 1 : 0),
+                "A Smart Playlist shows Music, stale membership, or all rows instead of its actual matches");
+            if (title.endsWith('4')) require(library_view->model()->index(0, window.trackModel()->columnOf(TrackModel::Column::title)).data().toString() == "PC Track 2",
+                "A Podcast smart playlist did not display the actual Podcast row");
+        }
+    }
     {
         PlaylistStore store;
         std::string error;
@@ -952,6 +982,30 @@ void checks() {
         save_subscriptions(fs_path(device), std::vector<PodcastFeed>{feed});
         window.openDatabase(device + "/iPod_Control/iTunes/iTunesDB");
         settle(window);
+        {
+            QMimeData movie;
+            movie.setUrls({QUrl::fromLocalFile(temporary.filePath("movie.mp4"))});
+            auto* pane = dynamic_cast<Sidebar*>(window.findChild<QWidget*>("sidebar"));
+            require(pane != nullptr, "The device sidebar is missing");
+            const auto enter = [&](int category, const QMimeData& mime) {
+                auto* target = pane->categoryButton(category);
+                const auto point = pane->mapFromGlobal(target->mapToGlobal(target->rect().center()));
+                QDragEnterEvent event(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(pane, &event);
+                const bool accepted = event.isAccepted();
+                QDragLeaveEvent leave;
+                QApplication::sendEvent(pane, &leave);
+                return accepted;
+            };
+            require(!enter(kSidebarMusicCategory, movie),
+                    "The Music destination accepted an MP4 video");
+            require(enter(kSidebarMovieCategory, movie) && enter(kSidebarSeriesCategory, movie),
+                    "An empty Movies or TV Shows destination refused the video drag");
+            QMimeData audio;
+            audio.setUrls({QUrl::fromLocalFile(temporary.filePath("song.mp3"))});
+            require(!enter(kSidebarMovieCategory, audio) && enter(kSidebarMusicCategory, audio),
+                    "The sidebar accepted a media file in the wrong destination");
+        }
         require(eject_action->isEnabled(), "A device view does not offer eject");
         require(window.findChild<QAction*>("deviceIntegrity")->isEnabled(),
                 "An open device does not offer the integrity check");
@@ -1038,7 +1092,7 @@ void checks() {
         library_mode->setCurrentIndex(0); settle(window);
         require(library_hint->text().contains("manual"), "Switching back to manual was not stored");
 
-        // ── applying the review: removals first, then the copy ──────────────
+        // ── applying the review as one device database change ──────────────
         require(QFile::remove(music_folder + "/untagged.mp3"),
                 "Cannot drop the file that no probe would accept");
         QByteArray frames("\xff\xfb\x90\x00", 4);
@@ -1055,11 +1109,24 @@ void checks() {
         require(actions.remove_track_ids.size() == 1 && actions.add_files.size() == 1,
                 "The plan is not one removal plus one copy");
         QString apply_error;
+        QElapsedTimer applying;
+        applying.start();
+        qint64 tick = 0, longest_event_gap = 0;
+        QTimer heartbeat;
+        heartbeat.setTimerType(Qt::PreciseTimer);
+        heartbeat.setInterval(5);
+        QObject::connect(&heartbeat, &QTimer::timeout, [&] {
+            const auto next = applying.elapsed();
+            longest_event_gap = std::max(longest_event_gap, next - tick);
+            tick = next;
+        });
+        heartbeat.start();
         const auto started = window.applyLibrarySync(actions, &apply_error);
+        const auto kickoff = applying.elapsed();
         if (!started) std::cerr << "library sync: " << apply_error.toStdString() << '\n';
         require(started, "The library sync did not start");
-        // The removals commit synchronously; the copy runs on the transfer worker
-        // and reloads the database once it is done. Wait for that reload instead
+        // The transfer worker commits both actions and then reloads the database.
+        // Wait for that reload instead
         // of trusting the row count, which is already 2 before anything happens.
         bool copied = false;
         std::string titles;
@@ -1078,7 +1145,6 @@ void checks() {
             }
         });
         modal_guard.start(50);
-        QElapsedTimer applying; applying.start();
         while (applying.elapsed() < 30000) {
             QApplication::processEvents(QEventLoop::AllEvents, 20);
             QThread::msleep(1);
@@ -1091,6 +1157,11 @@ void checks() {
                 }
             if (copied) break;
         }
+        heartbeat.stop();
+        require(tick > 0, "The GUI event loop did not run during the reviewed transfer");
+        std::cout << "Reviewed sync fixture: start returned in " << kickoff
+                  << " ms, reloaded after " << applying.elapsed()
+                  << " ms, longest GUI heartbeat gap " << longest_event_gap << " ms\n";
         modal_guard.stop();
         require(window.lastError().isEmpty(), "The library sync reported an error");
         require(table->model()->rowCount() == 2, "The library sync did not apply");
@@ -1330,8 +1401,6 @@ void checks() {
             "The settings page does not name its file");
     // A change is written to the settings file of the data directory.
     settings_theme->setCurrentIndex(1); settle(window);
-    require(window.findChild<QLabel*>("settingsStatus")->text().contains("settings.json"),
-            "The settings page did not report the save");
     {
         QFile stored(window.findChild<QLabel*>("settingsPath")->text());
         require(stored.open(QIODevice::ReadOnly), "The settings file was not written");
@@ -1734,10 +1803,23 @@ void checks() {
                 "The podcast page tree is missing");
         require(page_tree->model()->rowCount() == 2,
                 "The podcast page does not list the subscription and the show the device carries");
-        // The device list is plain: a show row carries no preview picture (the PC
-        // catalogue keeps its thumbnails).
-        require(!page_tree->model()->index(0, 0).data(Qt::DecorationRole).isValid(),
-                "The device podcast list draws a thumbnail");
+        // Both sources share the artwork path. Missing artwork remains an empty
+        // icon; the delegate supplies its neutral podcast symbol, not a fake cover.
+        require(page_tree->model()->index(0, 0).data(Qt::DecorationRole).isValid(),
+                "The iPod podcast view does not support the same cover gutter as the PC view");
+        {
+            auto* search = window.findChild<QLineEdit*>("podcastFilter");
+            require(search && search->isVisible(), "The iPod podcast view has no visible search field");
+            window.findChild<QAction*>("findInView")->trigger();
+            require(window.focusWidget() == search, "Find does not focus the search of the active podcast view");
+            search->setText("there is no matching episode");
+            QElapsedTimer timer; timer.start();
+            while (timer.elapsed() < 240) { QApplication::processEvents(QEventLoop::AllEvents, 10); QThread::msleep(1); }
+            require(page_tree->model()->rowCount() == 0, "The real iPod podcast search did not filter its view");
+            search->clear(); timer.restart();
+            while (timer.elapsed() < 240) { QApplication::processEvents(QEventLoop::AllEvents, 10); QThread::msleep(1); }
+            require(page_tree->model()->rowCount() > 0, "Clearing the real iPod podcast search lost its catalogue");
+        }
         // Nothing on the device page is paged or polled: the device holds a finite number
         // of episodes, so the page lists all of them at once, offers no "Mehr laden"/
         // "alle Folgen laden" and no feed poll (that one belongs to the PC's list).
@@ -2230,6 +2312,21 @@ void checks() {
                     list->currentItem()->text() == QStringLiteral("Manual") &&
                     window.findChild<QLabel*>("viewTitle")->text() == QStringLiteral("Manual"),
                 "The playlist list did not open the first playlist");
+        for (const bool edit : {false, true}) {
+            bool inspected = false;
+            QTimer::singleShot(0, &window, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                auto* members = dialog->findChild<QListWidget*>("devicePlaylistMembers");
+                auto* name = dialog->findChild<QLineEdit*>("devicePlaylistName");
+                inspected = members && members->count() == 3 && name && name->isReadOnly() == !edit;
+                dialog->reject();
+            });
+            auto* action = window.findChild<QAction*>(edit ? "devicePlaylistEdit" : "devicePlaylistInspect");
+            require(action && action->isEnabled(), "The selected iPod playlist has no inspection/edit command");
+            action->trigger();
+            require(inspected, "The real iPod playlist inspector/editor did not open or lost repeated entries");
+        }
         // Every playlist of the list opens its own titles.
         int target = -1;
         for (int row = 0; row < list->count(); ++row)
@@ -2255,9 +2352,203 @@ void checks() {
                 "The window size was not remembered");
     }
 }
+
+void smart_playlist_window_workflow() {
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create isolated Smart Playlist profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    const auto index = profile.filePath("media-index.sqlite3");
+    host_fixture::write(index);
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    {
+        host_fixture::Connection connection(index);
+        QSqlQuery query(connection.database);
+        host_fixture::sql(query, "UPDATE tracks SET metadata=json_set(metadata,'$.is_podcast',json('true'),'$.is_audiobook',json('false')) WHERE id IN (3,4)");
+        host_fixture::sql(query, "UPDATE snapshots SET paths=(SELECT json_group_array(path) FROM tracks)");
+        const int days[]{1, 2, 10, 18};
+        for (int i = 0; i < 4; ++i) {
+            query.prepare("UPDATE tracks SET added=? WHERE id=?");
+            query.addBindValue(now - days[i] * 86400); query.addBindValue(i + 1);
+            require(query.exec(), "Cannot set distinct addition dates");
+        }
+    }
+    Window window(false); window.show(); window.openHostIndex(index); settle(window);
+    auto* list = window.findChild<QListWidget*>("libraryPlaylists");
+    auto* table = window.findChild<QTableView*>("libraryTable");
+    const auto edit = [&](const char* command, int days, bool absolute) {
+        bool configured = false;
+        QTimer guard;
+        QObject::connect(&guard, &QTimer::timeout, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (configured || dialog->objectName() != "smartPlaylistDialog") { dialog->reject(); return; }
+            auto* title = dialog->findChild<QLineEdit*>("smartPlaylistTitle");
+            auto* media = dialog->findChild<QComboBox*>("smartMediaKind");
+            auto* field = dialog->findChild<QComboBox*>("smartRuleField");
+            auto* action = dialog->findChild<QComboBox*>("smartRuleAction");
+            auto* buttons = dialog->findChild<QDialogButtonBox*>("smartPlaylistButtons");
+            if (!title || !media || !field || !action || !buttons) { dialog->reject(); return; }
+            if (title->text().isEmpty()) title->setText("Podcast-Zeitraum");
+            if (days != 7 && media->currentData().toULongLong() != 4) { dialog->reject(); return; }
+            media->setCurrentIndex(media->findData(QVariant::fromValue<qulonglong>(4)));
+            field->setCurrentIndex(field->findData(0x10u));
+            action->setCurrentIndex(action->findData(absolute ? 1u : 0x200u));
+            if (absolute) {
+                auto* date = dialog->findChild<QDateTimeEdit*>("smartRuleValue");
+                if (!date) { dialog->reject(); return; }
+                date->setDate(QDateTime::fromSecsSinceEpoch(now - 10 * 86400, QTimeZone::UTC).date());
+            } else {
+                auto* count = dialog->findChild<QSpinBox*>("smartRuleValue");
+                if (!count) { dialog->reject(); return; }
+                count->setValue(days);
+            }
+            configured = true;
+            buttons->button(QDialogButtonBox::Ok)->click();
+        });
+        guard.start(15);
+        window.findChild<QAction*>(command)->trigger();
+        guard.stop(); settle(window);
+        require(configured, "The real Smart Playlist editor did not expose the requested criteria");
+        require(list->currentItem() && list->currentItem()->text() == "Podcast-Zeitraum" && list->isVisible(),
+            "Saving Smart Playlist rules did not open the saved playlist");
+    };
+    const auto expect = [&](const QStringList& expected) {
+        QStringList actual;
+        const auto title = window.trackModel()->columnOf(TrackModel::Column::title);
+        for (int row = 0; row < table->model()->rowCount(); ++row) actual << table->model()->index(row, title).data().toString();
+        require(actual == expected, qPrintable(QStringLiteral("Expected Smart Playlist '%1', got '%2'").arg(expected.join(", "), actual.join(", "))));
+    };
+    edit("newSmartPlaylist", 7, false); expect({"PC Track 2"});
+    edit("playlistRules", 14, false); expect({"PC Track 2", "PC Track 3"});
+    edit("playlistRules", 1, false); expect({});
+    edit("playlistRules", 10, true); expect({"PC Track 3"});
+    window.close();
+}
+
+void local_cover_workflow() {
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create isolated cover profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    const auto index = profile.filePath("media-index.sqlite3");
+    host_fixture::write(index);
+    const auto media = profile.filePath(QStringLiteral("Straße 1.mp3"));
+    const auto write_cover = [&media](const QColor& color) {
+        QImage image(240, 240, QImage::Format_RGB32);
+        image.fill(color);
+        QBuffer image_bytes;
+        require(image_bytes.open(QIODevice::WriteOnly) && image.save(&image_bytes, "PNG"),
+                "Cannot encode cover fixture");
+        const auto syncsafe = [](qsizetype value) {
+            QByteArray size;
+            for (const int shift : {21, 14, 7, 0})
+                size.append(static_cast<char>((value >> shift) & 0x7f));
+            return size;
+        };
+        const auto picture = QByteArray("\0image/png\0\3\0", 13) + image_bytes.data();
+        const auto frame = QByteArray("APIC") + syncsafe(picture.size()) +
+                           QByteArray(2, '\0') + picture;
+        const auto tag = QByteArray("ID3\4\0\0", 6) + syncsafe(frame.size()) + frame;
+        QFile out(media);
+        require(out.open(QIODevice::WriteOnly) && out.write(tag) == tag.size(),
+                "Cannot write embedded cover fixture");
+    };
+    const QColor first("#a53972"), second("#185f90");
+    write_cover(first);
+    Window window(false);
+    window.show();
+    const auto expect_cover = [&](const QColor& color) {
+        window.openHostIndex(index);
+        settle(window);
+        window.findChild<QPushButton*>("libraryLocal0")->click();
+        settle(window);
+        const auto* model = window.trackModel();
+        const auto row = model->index(0, model->columnOf(TrackModel::Column::artwork));
+        QElapsedTimer timer;
+        timer.start();
+        QIcon icon;
+        do {
+            icon = row.data(Qt::DecorationRole).value<QIcon>();
+            QApplication::processEvents(QEventLoop::AllEvents, 10);
+            QThread::msleep(1);
+        } while (icon.isNull() && timer.elapsed() < 3000);
+        require(!icon.isNull(), "Embedded PC cover never reached the track list");
+        const auto image = icon.pixmap(QSize(32, 32), 1.0).toImage();
+        require(image.pixelColor(16, 16) == color && image.pixelColor(0, 0).alpha() == 0,
+                "The PC cover is stale or its corners are square");
+    };
+    expect_cover(first);
+    write_cover(second);
+    expect_cover(second);
+    window.close();
+}
+
+void podcast_series_window_workflow() {
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create isolated podcast profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    const auto library = profile.filePath("data/library");
+    std::vector<PodcastFeed> feeds(2);
+    for (int show = 0; show < 2; ++show) {
+        auto& feed = feeds[show];
+        feed.title = "Show " + std::to_string(show + 1);
+        feed.feed_url = "https://example.invalid/" + std::to_string(show);
+        for (int row = 0; row < (show == 0 ? 51 : 1); ++row) {
+            PodcastEpisode episode;
+            episode.guid = std::to_string(row);
+            episode.title = feed.title + " Episode " + std::to_string(row + 1);
+            episode.description = "Notes about the episode.";
+            feed.episodes.push_back(std::move(episode));
+        }
+    }
+    save_local_subscriptions(std::filesystem::path(library.toStdWString()), feeds);
+    Window window(false);
+    window.show();
+    window.findChild<QPushButton*>("libraryLocal1")->click();
+    settle(window);
+    auto* tree = window.findChild<QTreeView*>("podcastPageTree");
+    auto* list = window.findChild<QListWidget*>("libraryPodcastShows");
+    auto* model = static_cast<PodcastTreeModel*>(tree->model());
+    const auto verify = [&](int show, int episodes) {
+        const auto root = tree->rootIndex();
+        require(root.isValid() && model->location(root).feed == show &&
+                    model->rowCount(root) == episodes,
+                qPrintable(QStringLiteral("PC podcast series expects show %1 with %2 episodes, got %3 with %4")
+                    .arg(show).arg(episodes).arg(model->location(root).feed).arg(model->rowCount(root))));
+        const auto first = model->index(0, 0, root);
+        require(model->location(first).episode == 0 &&
+                    tree->visualRect(first).isValid() && !tree->visualRect(root).isValid(),
+                "The selected show's parent row is still visible");
+        require(tree->header()->length() == tree->viewport()->width(),
+                "The episode columns do not reach the edge of the list");
+    };
+    verify(0, 50);
+    const auto episode = model->index(0, 0, tree->rootIndex());
+    tree->expand(episode);
+    settle(window);
+    require(tree->isFirstColumnSpanned(0, episode) &&
+                tree->visualRect(model->index(0, 0, episode)).right() >= tree->viewport()->width() - 2,
+            "Expanded episode notes stop before the right edge");
+    window.findChild<QPushButton*>("podcastMoreEpisodes")->click();
+    settle(window);
+    verify(0, 51);
+    list->setCurrentRow(1);
+    settle(window);
+    verify(1, 1);
+    window.findChild<QPushButton*>("podcastModeLatest")->click();
+    settle(window);
+    require(!tree->rootIndex().isValid(), "The Latest view inherited the selected show");
+    window.findChild<QPushButton*>("podcastModeShows")->click();
+    settle(window);
+    verify(1, 1);
+    window.close();
+}
 }
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
-    try { checks(); std::cout << "Validated Qt model invariants, real DB loading, virtual rows, filters, playlists, Unicode, themes, sidebar pages, the podcast tree, failures and lifecycle\n"; return 0; }
+    if (application.arguments().contains(QStringLiteral("--podcast-series"))) {
+        try { podcast_series_window_workflow(); return 0; }
+        catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+    }
+    try { checks(); smart_playlist_window_workflow(); local_cover_workflow(); podcast_series_window_workflow(); std::cout << "Validated Qt model invariants, real DB loading, virtual rows, filters, playlists, Unicode, themes, sidebar pages, embedded covers, the podcast tree, failures and lifecycle\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

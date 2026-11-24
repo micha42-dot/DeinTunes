@@ -29,6 +29,12 @@ void checks() {
         "Prefix fallback did not match");
     require(!device_model("ZZZZZ").has_value(), "Unknown model number was invented");
     require(!device_model("").has_value(), "Empty model number was accepted");
+    require(device_video_profile(*classic)->width == 640, "Classic lost its video profile");
+    require(device_video_profile(*device_model("MA002"))->h264_level == 13,
+            "The original video iPod needs a Baseline Level 1.3 profile");
+    require(!device_video_profile(*device_model("M9282")), "A monochrome iPod was assigned video playback");
+    require(!device_video_profile(DeviceModel{"", "Unknown", "", "", ""}),
+            "An unknown model was assigned video playback");
 
     const auto covers = device_cover_art_formats("iPod Classic", "6th Gen");
     require(!covers.empty(), "Classic 6th Gen lost its cover formats");

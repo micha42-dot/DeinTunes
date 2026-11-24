@@ -81,7 +81,7 @@ void stored_payload() {
                 QStringLiteral("Favoriten"),
             "the stored title was not loaded");
     // Head line: "Entspricht [Alle Medien|Musik|..] für die folgenden Kriterien:".
-    require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchLabel")) != nullptr &&
+    require(dialog.findChild<QCheckBox*>(QStringLiteral("smartMatchRules")) != nullptr &&
                 dialog.findChild<QComboBox*>(QStringLiteral("smartMediaKind")) != nullptr &&
                 dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchTail")) != nullptr,
             "the rules panel has no iTunes match sentence");
@@ -135,6 +135,10 @@ void editing_rows() {
                 rules.entries[0].rule.action_id == 0x01000002 &&
                 rules.entries[0].rule.string_value == QStringLiteral("Jazz"),
             "the typed rule did not reach the payload");
+    auto* operation = dialog.findChild<QComboBox*>("smartRuleAction");
+    operation->setCurrentIndex(operation->findData(0x01000001u));
+    require(parse_smart_rules(dialog.payload().value("smart_playlist_rules").toObject()).entries[0].rule.string_value == "Jazz",
+            "Changing the operator discarded the value typed into the rule");
     require(payload.value(QStringLiteral("sort_order")).toInteger() == 1,
             "a new playlist must get the reference's sort order");
     require(!payload.contains(QStringLiteral("playlist_id")),
@@ -202,7 +206,7 @@ void single_column_dialog() {
             "the criteria rows still carry column captions");
     // Head line: "Entspricht [Alle Medien|Musik|..] für die folgenden Kriterien:"
     // directly above the criteria list.
-    require(dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchLabel")) != nullptr &&
+    require(dialog.findChild<QCheckBox*>(QStringLiteral("smartMatchRules")) != nullptr &&
                 dialog.findChild<QComboBox*>(QStringLiteral("smartMediaKind")) !=
                     nullptr &&
                 dialog.findChild<QLabel*>(QStringLiteral("smartRulesMatchTail")) != nullptr,
@@ -300,16 +304,24 @@ void loaded_rule_controls_and_preferences() {
     auto rules = payload.value("smart_playlist_rules").toObject();
     rules.insert("future_group", 29); payload.insert("smart_playlist_rules", rules);
     SmartPlaylistDialog dialog(options(), german()); dialog.set_payload(payload); dialog.show(); settle();
+    auto* match = dialog.findChild<QCheckBox*>("smartMatchRules");
+    require(match && !match->isChecked() && !dialog.findChild<QComboBox*>("smartMediaKind")->isEnabled(),
+            "Stored Match policy is invisible or ignored by the controls");
+    require(!dialog.payload().value("smart_playlist_data").toObject().value("check_rules").toBool(),
+            "Opening the editor changed the stored Match policy");
+    match->setChecked(true);
     auto* add = dialog.findChild<QToolButton*>("smartRuleAddRow");
     require(add != nullptr, "A loaded rule has no + control"); add->click(); settle();
     const auto result = dialog.payload();
     require(parse_smart_rules(result.value("smart_playlist_rules").toObject()).entries.size() == 2,
             "The + on a stored rule does not insert a rule");
-    require(!result.value("smart_playlist_data").toObject().value("check_rules").toBool() &&
+    require(result.value("smart_playlist_data").toObject().value("check_rules").toBool() &&
             result.value("smart_playlist_data").toObject().value("future_preference").toInt() == 47 &&
             result.value("smart_playlist_rules").toObject().value("future_group").toInt() == 29,
             "Editing discarded stored rule policy or future fields");
     auto* limited = dialog.findChild<QCheckBox*>("smartLimitCheck"); limited->setChecked(false);
+    require(dialog.findChild<QCheckBox*>("smartCheckedOnly")->isEnabled(),
+            "Checked-only must remain independent of the Limit option");
     require(!dialog.findChild<QComboBox*>("smartLimitSort")->isEnabled(), "Unlimited playlists keep their limit sorting enabled");
     limited->setChecked(true);
     require(dialog.findChild<QComboBox*>("smartLimitSort")->isEnabled(), "Limit sorting does not follow its checkbox");

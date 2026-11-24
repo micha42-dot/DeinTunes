@@ -135,18 +135,15 @@ public:
     // The stored payload may carry keys this dialog does not show; they survive.
     void set_extra(const QJsonObject& payload);
     void add_rule(const SmartRule& rule);
+    void set_preview(std::function<void(const QJsonObject&)> preview);
 
 private:
-    // No preview/summary/display-order: iTunes shows none of them; the payload
-    // keeps its values untouched in extra_ (see set_extra).
     void update_ok();
     // "Entspricht [Alle] [Musik|Podcast|..] der folgenden Kriterien:": second
     // box writes a Medienart rule (field 0x3C, action "ist") at the top of the
     // criteria list — "Alle" removes it again.
     void apply_media_kind();
-    // The "Begrenzen auf" switch owns the value, unit and sort fields; "Nur
-    // markierte Titel" belongs to the same block and stays greyed while the
-    // limit is off and it is not already active.
+    // Limits own their value, unit and sort. Checked-only is independent.
     void sync_limit_state();
     SmartPreferences preferences() const;
 
@@ -159,6 +156,7 @@ private:
     QToolButton* add_rule_button_ = nullptr;
     QToolButton* add_group_button_ = nullptr;
     QCheckBox* limit_check_ = nullptr;
+    QCheckBox* match_rules_ = nullptr;
     // Second box of the "Entspricht ..." head line: Medienart filter
     // (0 = Alle, no Medienart rule).
     QComboBox* media_kind_ = nullptr;

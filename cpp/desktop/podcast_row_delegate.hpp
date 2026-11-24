@@ -1,14 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Episode card of the flat podcast lists ("Neueste", "Ungespielt", "Geladene").
-//
-// Reference: gui/widgets/podcastShowDelegate.py:52-59 paints the title on the first line
-// and a muted, elided description on the second; podcastTree.py:179 gives the row 60 px
-// when the show notes exist and 40 px without them. The flat card stacks one more
-// line on top: the show name, then the episode, then two angerissene preview lines
-// whose explicit "mehr" link expands the full notes. Qt's default delegate
-// draws one line, which is why the port had put the description into a row of its own
-// below the episode - and that row repeated the episode name whenever a feed repeats
-// its title in the notes (287 of the user's 23259 episodes do).
+// Podcast series, episode rows and previews for the flat podcast lists.
 #pragma once
 #include "design.hpp"
 #include "item_delegate.hpp"
@@ -26,6 +17,8 @@
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QString>
+#include <QTextLayout>
+#include <QTreeView>
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -70,15 +63,11 @@ public:
 
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         // The description row below an episode grows with its wrapped text.
-        if (index.data(DetailRole).toBool()) {
-            auto size = QStyledItemDelegate::sizeHint(option, index);
-            size.setHeight(detailHeight(option, index));
-            return size;
-        }
+        if (index.data(DetailRole).toBool())
+            return QSize(0, detailHeight(option, index));
         // A flat row carries the show's name; it gets the card layout below.
         if (!index.data(ShowTitleRole).toString().isEmpty())
-            return QSize(QStyledItemDelegate::sizeHint(option, index).width(),
-                         cardHeight(option, index));
+            return QSize(0, cardHeight(option, index));
         auto size = QStyledItemDelegate::sizeHint(option, index);
         // podcastTree.py:179: 60 px with notes, 40 px without.
         size.setHeight(plain(index).isEmpty() ? 40 : 60);
@@ -207,7 +196,7 @@ public:
                         play_requested(index);
                         return true;
                     }
-                    if (geometry.shows_more && geometry.more.contains(position) && toggle_notes) {
+                    if (geometry.more.contains(position) && toggle_notes) {
                         toggle_notes(index);
                         return true;
                     }
@@ -235,14 +224,14 @@ private:
     static QIcon fallbackArtwork() {
         static std::map<style::Theme, QIcon> cache;
         if (const auto found = cache.find(style::active_theme); found != cache.end()) return found->second;
-        QPixmap tile(96, 96); tile.setDevicePixelRatio(2); tile.fill(Qt::transparent);
+        QPixmap tile(160, 160); tile.setDevicePixelRatio(2); tile.fill(Qt::transparent);
         QPainter painter(&tile); painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor(style::border_subtle()), 1));
-        painter.setBrush(QColor(style::surface_raised()));
-        painter.drawRoundedRect(QRectF(0.5, 0.5, 47, 47), 5, 5);
-        style::symbol_icon(style::Symbol::podcast).paint(&painter, QRect(12, 12, 24, 24));
+        painter.fillRect(QRect(0, 0, 80, 80), QColor(style::surface_raised()));
+        style::symbol_icon(style::Symbol::podcast).paint(&painter, QRect(32, 32, 16, 16));
         painter.end();
-        QIcon icon(tile); cache.emplace(style::active_theme, icon); return icon;
+        const auto icon = style::cover_icon(tile);
+        cache.emplace(style::active_theme, icon);
+        return icon;
     }
     // The wrapped height of a row's notes is asked for by paintCard(), the "mehr" test
     // and sizeHint() alike; wrapping the whole text for each of them is what made a
@@ -304,9 +293,11 @@ private:
         return font;
     }
     int detailTextWidth(const QStyleOptionViewItem& option) const {
-        // sizeHint() often sees no width; a typical page width keeps the estimate close,
-        // and the painter clips to the real rect either way.
-        return std::max(120, (option.rect.width() > 0 ? option.rect.width() : 640) - 20);
+        if (option.rect.width() > 0) return std::max(1, option.rect.width() - 20);
+        const auto* tree = qobject_cast<const QTreeView*>(option.widget);
+        // The notes span all columns. Leave room for a show, an episode and
+        // the notes' own indentation when measuring before the view lays out.
+        return std::max(1, (tree ? tree->viewport()->width() - 3 * tree->indentation() : 640) - 20);
     }
     int detailTextHeight(const QStyleOptionViewItem& option, const QModelIndex& index) const {
         const auto notes = index.data(Qt::DisplayRole).toString();
@@ -364,92 +355,120 @@ private:
         painter->restore();
     }
 
-    // Geometry shared by paintCard(), sizeHint() and editorEvent(): all three must
-    // agree on where the play glyph and the "mehr"/"weniger" link sit.
+    static constexpr int card_inset = 6;
+    static constexpr int preview_limit = 2048;
+
     struct CardGeometry {
-        QRect area;
         QRect icon;
+        QRect meta;
+        QRect title;
+        QRect duration;
         QRect play;
         QRect more;
         QRect notes;
-        int left = 0;
-        int text_width = 0;
-        int date_width = 0;
-        int duration_width = 0;
-        bool shows_more = false;
+        QString first_line;
+        QString second_line;
     };
 
-    CardGeometry cardGeometry(const QStyleOptionViewItem& option,
-                              const QModelIndex& index) const {
+    static int collapsedHeight(const QFontMetrics& title, const QFontMetrics& notes) {
+        return std::max(84, 2 * card_inset + notes.height() + title.height() + 7 + 2 * notes.lineSpacing());
+    }
+
+    CardGeometry cardGeometry(const QStyleOptionViewItem& option, const QModelIndex& index) const {
         CardGeometry geometry;
-        auto small = option.font;
-        small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
-        const QFontMetrics small_metrics(small);
-
-        geometry.area = option.rect.adjusted(6, 4, -8, -4);
-        geometry.left = geometry.area.left();
-        constexpr int kIconSize = style::design::PODCAST_CARD_ICON;
-        geometry.icon = QRect(geometry.left, geometry.area.top(), kIconSize, kIconSize);
-        geometry.left = geometry.icon.right() + 10;
-
-        constexpr int kPlaySize = 28;
-        const auto duration = index.data(DurationTextRole).toString();
-        geometry.duration_width =
-            duration.isEmpty() ? 0 : small_metrics.horizontalAdvance(duration) + 12;
-        if (quick_actions) {
-            geometry.play = QRect(geometry.area.right() - kPlaySize + 1,
-                                  geometry.area.center().y() - kPlaySize / 2, kPlaySize,
-                                  kPlaySize);
-            geometry.text_width =
-                std::max(0, geometry.play.left() - 8 - geometry.left - geometry.duration_width);
-        } else {
-            // No glyph: the text may use the right edge the button occupied.
-            geometry.text_width = std::max(
-                0, geometry.area.right() + 1 - geometry.left - geometry.duration_width);
-        }
-
+        const auto small = detailFont(option.font);
+        const QFontMetrics metrics(small);
+        const QFontMetrics title_metrics(option.font);
         const auto notes = index.data(DescriptionRole).toString();
         const bool expanded = index.data(ExpandedRole).toBool();
-        const int notes_top = geometry.area.top() + 57;
-        geometry.notes = QRect(geometry.left, notes_top, geometry.text_width,
-                               std::max(0, geometry.area.bottom() - notes_top + 1));
-        if (!expanded)
-            geometry.notes.setHeight(std::min(geometry.notes.height(), 2 * small_metrics.lineSpacing()));
+        const int height = collapsedHeight(title_metrics, metrics);
+        const auto area = option.rect.adjusted(10, card_inset, -10, -card_inset);
+        const int side = height - 2 * card_inset;
+        geometry.icon = QRect(area.topLeft(), QSize(side, side));
+        const int left = geometry.icon.right() + 1 + style::design::CONTENT_GAP;
+        const int center = option.rect.top() + height / 2;
+        int right = area.right() + 1;
+        constexpr int action_size = style::design::CONTROL_HEIGHT_SM;
+        if (quick_actions) {
+            geometry.play = QRect(right - action_size, center - action_size / 2,
+                                  action_size, action_size);
+            right = geometry.play.left() - style::design::CONTROL_GAP;
+        }
+        const auto duration = index.data(DurationTextRole).toString();
+        if (!duration.isEmpty()) {
+            const int width = metrics.horizontalAdvance(duration);
+            geometry.duration = QRect(right - width, center - metrics.height() / 2,
+                                      width, metrics.height());
+            right = geometry.duration.left() - style::design::CONTENT_GAP;
+        }
+        const int width = std::max(0, right - left);
+        geometry.meta = QRect(left, area.top() + 1, width, metrics.height());
+        geometry.title = QRect(left, geometry.meta.bottom() + 3, width, title_metrics.height());
+        const int notes_top = geometry.title.bottom() + 5;
+        geometry.notes = QRect(left, notes_top, width, 2 * metrics.lineSpacing());
+        if (width <= 0) return geometry;
+        if (notes.isEmpty()) {
+            const int shift = center - (geometry.meta.top() + geometry.title.bottom()) / 2;
+            geometry.meta.translate(0, shift);
+            geometry.title.translate(0, shift);
+            return geometry;
+        }
+
+        const int link_width = metrics.horizontalAdvance(more_label(expanded));
         if (expanded) {
-            geometry.shows_more = true;
-        } else if (!notes.isEmpty() && geometry.text_width > 0) {
-            // "mehr" only when the notes are longer than the two visible lines.
-            geometry.shows_more = notes.size() > 2048 ||
-                notesHeight(small_metrics, index, notes, geometry.text_width) >
-                    2 * small_metrics.lineSpacing() + 2;
+            geometry.notes.setHeight(notesHeight(metrics, index, notes, width));
+            geometry.more = QRect(left, geometry.notes.bottom() + 5, link_width, metrics.lineSpacing());
+            return geometry;
         }
-        int more_width = 0;
-        if (geometry.shows_more) {
-            const auto label = more_label(expanded);
-            more_width = small_metrics.horizontalAdvance(label) + 8;
-            geometry.more = QRect(geometry.left + geometry.text_width - more_width,
-                                  geometry.area.top() + 40, more_width, 16);
+
+        const auto preview = notes.left(preview_limit).simplified();
+        QTextLayout layout(preview, small);
+        QTextOption wrapping;
+        wrapping.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(wrapping);
+        layout.beginLayout();
+        auto first = layout.createLine();
+        if (first.isValid()) {
+            first.setLineWidth(width);
+            geometry.first_line = preview.left(first.textLength()).trimmed();
+            auto second = layout.createLine();
+            if (second.isValid()) {
+                second.setLineWidth(width);
+                const auto remainder = preview.mid(second.textStart()).trimmed();
+                const bool clipped = second.textStart() + second.textLength() < preview.size()
+                                     || notes.size() > preview_limit;
+                geometry.second_line = clipped
+                    ? metrics.elidedText(remainder, Qt::ElideRight, std::max(0, width - link_width - 8))
+                    : remainder;
+                if (clipped && width >= link_width) {
+                    const int offset = geometry.second_line.isEmpty() ? 0
+                        : metrics.horizontalAdvance(geometry.second_line) + 8;
+                    geometry.more = QRect(left + offset, notes_top + metrics.lineSpacing(),
+                                          link_width, metrics.lineSpacing());
+                }
+            }
         }
-        geometry.date_width =
-            std::max(0, geometry.text_width - (geometry.shows_more ? more_width + 8 : 0));
+        layout.endLayout();
+        if (geometry.second_line.isEmpty() && !geometry.more.isValid()) {
+            const int shift = center - (geometry.meta.top() + notes_top + metrics.height() - 1) / 2;
+            geometry.meta.translate(0, shift);
+            geometry.title.translate(0, shift);
+            geometry.notes.translate(0, shift);
+        }
         return geometry;
     }
 
     int cardHeight(const QStyleOptionViewItem& option, const QModelIndex& index) const {
-        // Neueste-Karte: Show-Titel ueber Folgentitel, angerissene 2-Zeilen-
-        // Vorschau; aufgeklappt waechst die Karte auf die vollen Notizen.
-        if (index.data(DescriptionRole).toString().isEmpty()) return 64;
-        if (!index.data(ExpandedRole).toBool()) return 100;
-        auto small = option.font;
-        small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
-        const QFontMetrics metrics(small);
-        // sizeHint() often sees no width; a typical page width keeps the estimate
-        // close, and paintCard() clips to the real rect either way.
+        const int collapsed = collapsedHeight(QFontMetrics(option.font),
+                                               QFontMetrics(detailFont(option.font)));
+        if (!index.data(ExpandedRole).toBool()) return collapsed;
         auto measured = option;
-        if (measured.rect.width() <= 0) measured.rect = QRect(0, 0, 640, 100);
-        const int width = std::max(1, cardGeometry(measured, index).text_width);
-        const auto notes = index.data(DescriptionRole).toString();
-        return std::max(100, 57 + notesHeight(metrics, index, notes, width) + 26);
+        if (measured.rect.width() <= 0) {
+            const auto* tree = qobject_cast<const QTreeView*>(option.widget);
+            measured.rect = QRect(0, 0, tree ? tree->columnWidth(index.column()) : 640, collapsed);
+        }
+        const auto geometry = cardGeometry(measured, index);
+        return std::max(collapsed, geometry.more.bottom() - measured.rect.top() + 1 + card_inset);
     }
 
     // Card of the flat "Ungespielt"/"Geladene"/"Neueste" list: artwork on the left,
@@ -468,73 +487,58 @@ private:
         paint_item_background(painter, option, index);
 
         const auto geometry = cardGeometry(option, index);
-        if (geometry.text_width <= 0) return;
-
         const QColor primary(style::text_primary());
         const QColor muted(style::text_secondary());
-        const QColor show_color(style::accent());
         const bool expanded = index.data(ExpandedRole).toBool();
-
-        auto small = option.font;
-        small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
+        const auto small = detailFont(option.font);
+        const QFontMetrics metrics(small);
 
         painter->save();
+        painter->setClipRect(option.rect, Qt::IntersectClip);
         painter->setRenderHint(QPainter::Antialiasing, true);
-        if (!icon.isNull()) icon.paint(painter, geometry.icon, Qt::AlignCenter);
+        icon.paint(painter, geometry.icon, Qt::AlignCenter);
 
-        auto show_font = small;
-        show_font.setWeight(QFont::DemiBold);
-        painter->setFont(show_font);
-        painter->setPen(show_color);
-        painter->drawText(QRect(geometry.left, geometry.area.top(), geometry.text_width, 16),
-                          Qt::AlignLeft | Qt::AlignVCenter,
-                          QFontMetrics(show_font).elidedText(
-                              index.data(ShowTitleRole).toString(), Qt::ElideRight,
-                              geometry.text_width));
-
+        const auto date = index.data(DateTextRole).toString();
+        const auto show = index.data(ShowTitleRole).toString();
+        auto meta = geometry.meta;
+        const auto date_suffix = date.isEmpty() ? QString{} : QStringLiteral("  ·  ") + date;
+        const int date_width = metrics.horizontalAdvance(date_suffix);
+        const auto show_text = metrics.elidedText(show, Qt::ElideRight, std::max(0, meta.width() - date_width));
+        painter->setFont(small);
+        painter->setPen(muted);
+        painter->drawText(meta, Qt::AlignLeft | Qt::AlignVCenter,
+                          show_text.isEmpty() ? metrics.elidedText(date, Qt::ElideRight, meta.width())
+                                              : show_text + date_suffix);
         auto title_font = option.font;
-        title_font.setWeight(QFont::Medium);
+        title_font.setWeight(QFont::DemiBold);
         painter->setFont(title_font);
         painter->setPen(primary);
-        painter->drawText(QRect(geometry.left, geometry.area.top() + 17, geometry.text_width, 22),
+        painter->drawText(geometry.title,
                           Qt::AlignLeft | Qt::AlignVCenter,
                           QFontMetrics(title_font).elidedText(
                               index.data(Qt::DisplayRole).toString(), Qt::ElideRight,
-                              geometry.text_width));
+                              geometry.title.width()));
 
         painter->setFont(small);
         painter->setPen(muted);
-        painter->drawText(QRect(geometry.left, geometry.area.top() + 40, geometry.date_width, 16),
-                          Qt::AlignLeft | Qt::AlignVCenter,
-                          index.data(DateTextRole).toString());
-
-        auto notes = index.data(DescriptionRole).toString();
-        // A collapsed preview never lays out an entire feed's long transcript.
-        if (!expanded) notes.truncate(2048);
-        if (!notes.isEmpty()) {
-            painter->save();
-            painter->setClipRect(geometry.notes);
+        if (expanded) {
             painter->drawText(geometry.notes, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
-                              notes);
-            painter->restore();
+                              index.data(DescriptionRole).toString());
+        } else {
+            const QPoint baseline(geometry.notes.left(), geometry.notes.top() + metrics.ascent());
+            painter->drawText(baseline, geometry.first_line);
+            painter->drawText(baseline + QPoint(0, metrics.lineSpacing()), geometry.second_line);
         }
 
-        if (geometry.shows_more) {
-            painter->setFont(small);
-            painter->setPen(show_color);
-            painter->drawText(geometry.more, Qt::AlignRight | Qt::AlignVCenter,
+        if (geometry.more.isValid()) {
+            painter->setPen(QColor(style::accent()));
+            painter->drawText(QPoint(geometry.more.left(), geometry.more.top() + metrics.ascent()),
                               more_label(expanded));
         }
-
-        const auto duration = index.data(DurationTextRole).toString();
-        if (!duration.isEmpty()) {
-            painter->setFont(small);
+        if (geometry.duration.isValid()) {
             painter->setPen(muted);
-            // Without the glyph the length keeps the card's right edge.
-            const int right = quick_actions ? geometry.play.left() - 8 : geometry.area.right();
-            painter->drawText(QRect(right - geometry.duration_width + 12,
-                                    geometry.area.top(), geometry.duration_width - 12, 16),
-                              Qt::AlignRight | Qt::AlignVCenter, duration);
+            painter->drawText(geometry.duration, Qt::AlignRight | Qt::AlignVCenter,
+                              index.data(DurationTextRole).toString());
         }
 
         // The play/download glyph: a downloaded episode plays, a missing one starts the
@@ -554,6 +558,9 @@ private:
                                                 Qt::AlignCenter, QIcon::Selected);
             }
         }
+        painter->setPen(QColor(style::border_subtle()));
+        const int bottom = option.rect.bottom();
+        painter->drawLine(geometry.icon.left(), bottom, option.rect.right() - 10, bottom);
         painter->restore();
     }
 

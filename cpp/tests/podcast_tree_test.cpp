@@ -5,6 +5,7 @@
 #include "podcast_model.hpp"
 #include <ctime>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -34,6 +35,8 @@ std::vector<PodcastFeed> catalogue() {
     first.episodes = {make_episode("A0", 1000, 90, podcast_status_downloaded),
                       make_episode("A1", 3000, 0, podcast_status_not_downloaded)};
     first.episodes[0].description = "<p>Hello &amp; welcome</p>";
+    first.episodes[0].guid = "episode-a0";
+    first.episodes[0].downloaded_path = "C:/Podcasts/A0.mp3";
     PodcastFeed second;
     second.feed_url = "https://example.test/b";
     second.title = "Show B";
@@ -78,6 +81,14 @@ void checks() {
     require(place.feed == 0 && place.episode == 0, "the first episode location is wrong");
     require(!place.isShow(), "an episode is not a show");
     require(model.location(show).isShow(), "a show row must report itself as one");
+    std::unique_ptr<QMimeData> drag(model.mimeData({first}));
+    const auto* episode = dynamic_cast<const PodcastEpisodeDrag*>(drag.get());
+    require(episode && episode->hasUrls() && episode->feed_url == "https://example.test/a" &&
+            episode->guid == "episode-a0" && episode->location.episode == 0,
+            "A downloaded episode drag must carry its real URI and podcast identity");
+    require(!(model.flags(show) & Qt::ItemIsDragEnabled) &&
+            !(model.flags(model.index(1, 0, show)) & Qt::ItemIsDragEnabled),
+            "A show or unavailable episode can start an instant drag");
     require(shown(model, model.index(0, 1, show)) == podcast_date_label(1000),
             "the episode date is wrong");
     require(shown(model, model.index(0, 2, show)) == "1:30", "the episode duration is wrong");
@@ -242,13 +253,13 @@ void checks() {
         require(shown(picked, picked.index(0, 0)) == "Show B",
                 "the single root row names the wrong show");
         picked.episodeLimit(1);
-        picked.fetchMore(picked.index(0, 0));
+        picked.fetchEpisodePage(1);
         require(picked.rowCount(picked.index(0, 0)) == 1 && picked.fetchedCount(1) == 1 &&
                     picked.visibleCount(1) == 2,
                 "the first page must stop at the limit");
-        require(picked.canFetchMore(picked.index(0, 0)),
-                "a show with rows left must offer the next page");
-        picked.fetchMore(picked.index(0, 0));
+        require(!picked.canFetchMore(picked.index(0, 0)),
+                "The PC episode list must not fetch another page automatically");
+        picked.fetchEpisodePage(1);
         require(picked.rowCount(picked.index(0, 0)) == 2 && !picked.canFetchMore(picked.index(0, 0)),
                 "the second page must add the rest");
         picked.episodeLimit(0);
@@ -276,8 +287,33 @@ void checks() {
         ranged.replace(fresh);
         ranged.latestDays(7);
         require(ranged.rowCount() == 1, "an episode from today must stay in the window");
+        ranged.presentation(PodcastPresentation::loaded);
+        PodcastTreeModel all_downloads;
+        all_downloads.replace(fresh);
+        all_downloads.presentation(PodcastPresentation::loaded);
+        require(ranged.rowCount() == all_downloads.rowCount(),
+                "The Latest date range also hides downloaded episodes");
     }
 
+    {
+        PodcastTreeModel searched; searched.replace(catalogue()); searched.search("b0");
+        require(searched.rowCount() == 1 && searched.location(searched.index(0,0)).feed == 1,
+            "Filtered shows lost their real catalogue identity");
+        const auto parent = searched.index(0,0); searched.fetchMore(parent);
+        const auto child = searched.index(0,0,parent);
+        require(searched.location(child).feed == 1 && searched.location(child).episode == 0 && searched.parent(child) == parent,
+            "Podcast search redirects episode actions to a different catalogue row");
+        searched.presentation(PodcastPresentation::latest);
+        require(searched.rowCount() == 1 && searched.location(searched.index(0,0)).feed == 1,
+            "Flat podcast search uses a different set of matches");
+        searched.search("Show B"); require(searched.rowCount() == 2, "Show-title search omits its episodes");
+        searched.search("no such episode"); require(searched.rowCount() == 0 && !searched.hasChildren({}), "No search matches falls back to all episodes");
+        searched.presentation(PodcastPresentation::shows);
+        require(searched.rowCount() == 0, "An unmatched search leaves empty show rows");
+        searched.search(""); require(searched.rowCount() == 2, "Clearing podcast search does not restore shows");
+        searched.showOnly(1); searched.search("b0"); require(searched.rowCount() == 1, "Search ignores the chosen subscription");
+        searched.search("a0"); require(searched.rowCount() == 0, "Searching one subscription leaks another's episodes");
+    }
     // ── An empty catalogue keeps the model quiet. ──
     model.replace({});
     require(model.rowCount() == 0, "an empty catalogue must not invent rows");

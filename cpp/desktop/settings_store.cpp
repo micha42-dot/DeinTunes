@@ -272,6 +272,24 @@ void SettingsStore::setMaxBackups(int value) {
     document_.insert(QStringLiteral("max_backups"), std::clamp(value, 1, 10));
 }
 
+bool SettingsStore::backupReminder() const {
+    return document_.value(QStringLiteral("backup_reminder_enabled")).toBool(true);
+}
+
+void SettingsStore::setBackupReminder(bool value) {
+    document_.insert(QStringLiteral("backup_reminder_enabled"), value);
+}
+
+qint64 SettingsStore::backupReminderAt(const QString& device) const {
+    return document_.value(QStringLiteral("device_backup_reminder_at")).toObject().value(device).toInteger();
+}
+
+void SettingsStore::setBackupReminderAt(const QString& device, qint64 timestamp) {
+    auto dates = document_.value(QStringLiteral("device_backup_reminder_at")).toObject();
+    dates.insert(device, timestamp);
+    document_.insert(QStringLiteral("device_backup_reminder_at"), dates);
+}
+
 namespace {
 
 // settings_schema.py:271-272 keeps the last window size; anything outside a usable

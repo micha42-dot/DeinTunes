@@ -164,6 +164,9 @@ struct SmartPreferences {
 // an empty group instead of throwing: the store may hold text the port does not
 // understand, and an editor must not fall over it.
 SmartRuleGroup parse_smart_rules(const QJsonObject& value);
+// Evaluation/editor entry points reject malformed documents instead of letting
+// the permissive legacy parser turn broken criteria into an empty match-all.
+void validate_smart_rules_shape(const QJsonObject& value);
 QJsonObject smart_rules_json(const SmartRuleGroup& value);
 SmartPreferences parse_smart_preferences(const QJsonObject& value);
 QJsonObject smart_preferences_json(const SmartPreferences& value);

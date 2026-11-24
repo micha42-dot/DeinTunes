@@ -33,6 +33,7 @@ struct NewPlaylistAuthoringOptions {
     std::uint32_t database_id = 0; // db_id_2 of the new row
     std::int64_t timestamp_unix = 0;
     DeviceTimeContext device_time = DeviceTimeContext::utc();
+    bool allow_empty = false;
 };
 
 // A complete MHYP row ready to append to dataset 2 or 3: header with the managed

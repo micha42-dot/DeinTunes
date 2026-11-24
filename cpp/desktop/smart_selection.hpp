@@ -19,11 +19,14 @@
 #include <QString>
 #include <cstdint>
 #include <span>
+#include <map>
+#include <utility>
 #include <stop_token>
 #include <string>
 #include <vector>
 
 namespace deintunes::desktop::qt {
+using PlaybackFacts = std::map<std::string, std::pair<std::int64_t, std::int64_t>>;
 
 // smart_playlist_data / smart_playlist_rules of a stored payload, as the native
 // structures the evaluator compiles.
@@ -34,9 +37,8 @@ struct SmartSelection {
     // The matching files in the evaluator's order, ready for `local_paths`.
     std::vector<std::string> paths;
     std::uint64_t rule_evaluations = 0;
-    // False when the playlist is not rule-driven (no rules object, or its rules
-    // are switched off). The reference then keeps the stored `local_paths`
-    // (local_playlists.py:155-160), so the caller must not touch them.
+    // False only for a regular playlist without a rules object. Unchecking
+    // Match still applies checked-only, limits and ordering to all candidates.
     bool applicable = true;
     // Why the playlist cannot be evaluated (an unsupported field, a missing
     // playlist, a broken rule). Empty on success.
@@ -49,6 +51,6 @@ SmartSelection select_smart_playlist(const QJsonObject& payload,
                                      std::span<const LibraryTrack> tracks,
                                      std::int64_t now_unix,
                                      const ipod::SmartMemberships& memberships = {},
-                                     std::stop_token stop = {});
+                                     std::stop_token stop = {}, const PlaybackFacts& playback = {});
 
 } // namespace deintunes::desktop::qt

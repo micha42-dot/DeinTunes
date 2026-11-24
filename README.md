@@ -8,22 +8,17 @@ Die [C++-Dokumentation](cpp/README.md) beschreibt Kern und Anwendung.
 Die [Desktop-Meilensteine](cpp/DESKTOP-PLAN.md) beschreiben die weitere
 Umstellung.
 
-Die **startbare C++-Anwendung** oeffnet echte iTunesDB-/iTunesCDB-Dateien.
-filtert und sortiert auf einem Hintergrundthread und zeigt Kategorien und Playlists.
-`Start-DeinTunes-CPP.vbs` oeffnet die lokale Vorschau ohne Terminal.
-Sie arbeitet ausschliesslich lesend.
-Kategorien stehen links, die geoeffnete iPod-Datenbank rechts.
+DeinTunes verwaltet die PC-Mediathek, Podcast-Abos und Playlists auch ohne iPod.
+Angeschlossene iPods erscheinen rechts. Medien lassen sich manuell übertragen oder
+nach Vorschau und Bestätigung synchronisieren. Die lokale Wiedergabe läuft im Player.
 Der private Qt-/MinGW-SDK liegt unter `cpp/.cache/qt-sdk` (ignoriert).
-Player und Geraete-Schreibweg folgen in Scheiben (Details: cpp/DESKTOP-PLAN.md).
-
-Native iPod-Verwaltung als C++-/Qt-Anwendung: Bibliothek, Podcastreihen und Playlists links.
 
 Hinweise fuer Beitraege: CONTRIBUTING.md; Veroeffentlichung: GITHUB.md. DeinTunes hiess bisher PodSync.
 
 ## Start unter Windows
 
 1. `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_cpp_desktop.ps1 -Deploy`
-2. `cpp/build-Qt-Release/app/DeinTunes.exe` starten.
+2. `Start-DeinTunes-CPP.vbs` öffnen. Der Starter öffnet `cpp/build-Qt-Release/app/DeinTunes.exe` ohne Terminal.
 3. `.venv` liefert nur die Build-Werkzeuge.
    Details stehen in CONTRIBUTING.md.
 

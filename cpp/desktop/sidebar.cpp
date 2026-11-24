@@ -189,8 +189,9 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     auto* device = new QWidget;
     device->setObjectName(QStringLiteral("sidebarDevice"));
     auto* device_layout = new QVBoxLayout(device);
-    device_layout->setContentsMargins(0, 0, 0, 0);
-    device_layout->setSpacing(2);
+    constexpr int device_inset = style::design::CONTENT_GAP;
+    device_layout->setContentsMargins(device_inset, device_inset, device_inset, style::design::CONTROL_GAP);
+    device_layout->setSpacing(4);
     buildDeviceCard(device_layout);
     layout->addWidget(device);
 
@@ -469,7 +470,6 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
     // sidebar.py:976-1021: one compact command group below the card. The buttons
     // keep the pane's quiet centred style from the sheet; nothing here tweaks
     // their font or padding on top of it.
-    const auto style_button = [](QPushButton*) {};
     auto* actions = new QWidget;
     actions->setObjectName(QStringLiteral("sidebarDeviceActions"));
     auto* actions_layout = new QVBoxLayout(actions);
@@ -489,7 +489,6 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
     connect(select_device_button_, &QPushButton::clicked, this, [this] {
         if (select_device_activated) select_device_activated();
     });
-    style_button(select_device_button_);
     eject_button_ = new QPushButton;                                // sidebar.py:190
     eject_button_->setObjectName(QStringLiteral("sidebarEject"));
     eject_button_->setCursor(Qt::PointingHandCursor);
@@ -497,7 +496,6 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
     connect(eject_button_, &QPushButton::clicked, this, [this] {
         if (eject_activated) eject_activated();
     });
-    style_button(eject_button_);
     select_row->addWidget(select_device_button_, 1);
     select_row->addWidget(eject_button_, 0);
     // The row's free space goes to the wider button alone; sharing it equally
@@ -511,7 +509,6 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
     connect(sync_settings_button_, &QPushButton::clicked, this, [this] {
         if (sync_settings_activated) sync_settings_activated();
     });
-    style_button(sync_settings_button_);
     actions_layout->addWidget(sync_settings_button_);
     layout->addWidget(actions);
 }

@@ -22,6 +22,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -30,6 +31,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollBar>
@@ -312,10 +314,20 @@ bool write(const QString& directory) {
     // Two subscriptions of this device, so the podcast page shows its left pane list with a
     // selected show, its episodes and the feed poll under the list instead of an empty page.
     if (!QDir().mkpath(directory + QStringLiteral("/iPod_Control/iOpenPodPodcasts"))) return false;
-    QFile subscriptions(directory +
-                        QStringLiteral("/iPod_Control/iOpenPodPodcasts/subscriptions.json"));
+    const auto podcast_dir = directory + QStringLiteral("/iPod_Control/iOpenPodPodcasts");
+    const auto cover_path = podcast_dir + QStringLiteral("/tagesblick.png");
+    QPixmap cover(160, 160);
+    cover.fill(QColor("#1f524b"));
+    {
+        QPainter painter(&cover);
+        painter.setPen(QColor("#f8f1d8"));
+        painter.setFont(QFont(QStringLiteral("Segoe UI"), 17, QFont::Bold));
+        painter.drawText(cover.rect(), Qt::AlignCenter, QStringLiteral("TAGES\nBLICK"));
+    }
+    if (!cover.save(cover_path)) return false;
+    QFile subscriptions(podcast_dir + QStringLiteral("/subscriptions.json"));
     if (!subscriptions.open(QIODevice::WriteOnly)) return false;
-    subscriptions.write(R"({
+    const auto catalogue = QJsonDocument::fromJson(R"({
   "version": 1,
   "feeds": [
     {"feed_url": "https://example.invalid/tagesblick.xml", "title": "Tagesblick",
@@ -325,9 +337,11 @@ bool write(const QString& directory) {
      "episodes": [
        {"guid": "tb-3", "title": "Der Morgen in fünf Minuten",
         "audio_url": "https://example.invalid/tb-3.mp3", "pub_date": 1794000000,
+        "description": "Wie verändert sich der Alltag in einer Stadt, wenn die Straßen für ein Wochenende frei von Autos bleiben? Die Redaktion begleitet Anwohner und Ladenbesitzer und fragt, welche Erfahrungen sie mit dem neuen Verkehrsplan gemacht haben. Außerdem geht es um die Zahlen hinter dem Versuch und darum, welche Änderungen der Stadtrat als Nächstes besprechen will.",
         "duration_seconds": 312, "status": "downloaded", "play_count": 0},
        {"guid": "tb-2", "title": "Was die Woche bringt",
         "audio_url": "https://example.invalid/tb-2.mp3", "pub_date": 1793000000,
+        "description": "Die Termine der Woche und die Geschichten hinter den Schlagzeilen.",
         "duration_seconds": 1440, "status": "downloaded", "play_count": 1},
        {"guid": "tb-1", "title": "Rückblick und Ausblick",
         "audio_url": "https://example.invalid/tb-1.mp3", "pub_date": 1792000000,
@@ -346,6 +360,21 @@ bool write(const QString& directory) {
   ]
 }
 )");
+    auto root = catalogue.object();
+    auto feeds = root.value("feeds").toArray();
+    auto feed = feeds.at(0).toObject();
+    feed.insert("artwork_path", cover_path);
+    auto episodes = feed.value("episodes").toArray();
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    for (int i = 0; i < episodes.size(); ++i) {
+        auto episode = episodes.at(i).toObject();
+        episode.insert("pub_date", now - (i + 1) * 86400);
+        episodes.replace(i, episode);
+    }
+    feed.insert("episodes", episodes);
+    feeds.replace(0, feed);
+    root.insert("feeds", feeds);
+    if (subscriptions.write(QJsonDocument(root).toJson(QJsonDocument::Compact)) < 0) return false;
     return true;
 }
 } // namespace fixture
@@ -408,6 +437,14 @@ int main(int argc, char** argv) {
             const QString tag = QStringLiteral("final");
             const auto grab = [&](const QString& name) { shoot(&window, name + suffix); };
             grab(QStringLiteral("mockup-%1-window").arg(tag));
+            window.setPage(kPageSettings); settle();
+            grab(QStringLiteral("mockup-final-settings"));
+            window.setPage(kPageDevice); settle();
+            {
+                SyncSettingsDialog dialog(DeviceSyncPolicy{}, QJsonArray{}, english, {}, &window);
+                dialog.show(); settle();
+                shoot(&dialog, QStringLiteral("mockup-final-sync-settings") + suffix);
+            }
             if (auto* sidebar = window.findChild<QWidget*>(QStringLiteral("sidebar")))
                 shoot(sidebar, QStringLiteral("mockup-%1-sidebar%2").arg(tag).arg(suffix));
             if (auto* table = window.findChild<QTableView*>(QStringLiteral("trackTable")))
@@ -426,6 +463,26 @@ int main(int argc, char** argv) {
                 tree->setCurrentIndex(tree->model()->index(0, 0)); settle();
                 grab(QStringLiteral("mockup-final-latest-selected"));
                 window.findChild<QAction*>(QStringLiteral("podcastSeries"))->trigger(); settle();
+            }
+            {
+                const auto local_podcasts = profile.filePath("data/library/podcasts");
+                // Reconciliation can rewrite the device file to omit remote-only
+                // episodes. Use the original fixture for the PC catalogue.
+                QTemporaryDir podcast_fixture;
+                if (!podcast_fixture.isValid() || !fixture::write(podcast_fixture.path()) ||
+                    !QDir().mkpath(local_podcasts) ||
+                    !QFile::copy(podcast_fixture.filePath("iPod_Control/iOpenPodPodcasts/subscriptions.json"),
+                                 local_podcasts + "/subscriptions.json"))
+                    throw std::runtime_error("Cannot create the PC podcast screenshot fixture");
+                window.findChild<QPushButton*>("libraryLocal1")->click();
+                settle();
+                auto* tree = window.findChild<QTreeView*>("podcastPageTree");
+                const auto root = tree->rootIndex();
+                if (!root.isValid()) throw std::runtime_error("The PC podcast series was not selected");
+                const auto episode = tree->model()->index(0, 0, root);
+                tree->expand(episode);
+                settle();
+                grab(QStringLiteral("mockup-final-local-podcasts"));
             }
             if (auto* playlists_row =
                     window.findChild<QPushButton*>(QStringLiteral("sidebarCategory6"))) {

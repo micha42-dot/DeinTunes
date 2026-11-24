@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "host_index.hpp"
 #include "deintunes/ipod/unicode_text.hpp"
+#include "deintunes/ipod/smart_evaluation.hpp"
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -9,6 +10,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSqlRecord>
 #include <QUuid>
 #include <cmath>
 #include <limits>
@@ -75,6 +77,63 @@ MediaCategory category(const QJsonObject& object) {
     if (kind == "tv_show") return MediaCategory::tv_shows;
     if (kind == "music_video") return MediaCategory::videos;
     return kind == "movie" ? MediaCategory::movies : MediaCategory::unknown;
+}
+
+std::shared_ptr<const ipod::SmartTrack> smart_metadata(const QJsonObject& object,
+                                                     const QVariant& indexed_plays,
+                                                     const QVariant& indexed_last_played,
+                                                     const QVariant& indexed_unchecked) {
+    auto result = std::make_shared<ipod::SmartTrack>();
+    struct Number { std::uint32_t field; const char* key; bool empty_is_zero; };
+    for (const auto& entry : {Number{0x05, "bitrate", false}, {0x06, "sample_rate", false},
+             {0x07, "year", true}, {0x0B, "track_number", true}, {0x0C, "size", false},
+             {0x18, "disc_number", true}, {0x19, "rating", true}, {0x23, "bpm", false},
+             {0x44, "skip_count", true}}) {
+        if (const auto value = number(object, entry.key)) result->set_number(entry.field, *value);
+        else if (entry.empty_is_zero && object.contains(QLatin1String(entry.key))) result->set_number(entry.field, 0);
+    }
+    struct Text { std::uint32_t field; const char* key; bool known_empty; };
+    for (const auto& entry : {Text{0x09, "kind", false}, {0x0E, "comment", true},
+             {0x12, "composer", true}, {0x27, "grouping", true}, {0x36, "description", true},
+             {0x37, "category", true}, {0x47, "album_artist", true}, {0x4E, "sort_name", false},
+             {0x4F, "sort_album", false}, {0x50, "sort_artist", false},
+             {0x51, "sort_album_artist", false}, {0x52, "sort_composer", false}, {0x53, "sort_show", false}}) {
+        const auto value = text(object, entry.key);
+        if (value || (entry.known_empty && object.contains(QLatin1String(entry.key))))
+            result->set_text(entry.field, value.value_or(std::string{}));
+    }
+    if (!result->get(0x09)) if (const auto extension = text(object, "extension")) result->set_text(0x09, *extension);
+    for (const auto& [field, key] : {std::pair{0x0Au, "mtime"}, {0x17u, "last_played"}, {0x45u, "last_skipped"}}) {
+        const auto value = object.value(QLatin1String(key));
+        if (value.isUndefined() || value.isNull()) continue;
+        const auto stamp = value.toDouble(-1);
+        if (!value.isDouble() || !std::isfinite(stamp) || stamp < 0 || stamp > 9007199254740991.0) fail("Invalid indexed rule timestamp");
+        result->set_date(field, static_cast<std::int64_t>(stamp));
+    }
+    for (const auto& [field, key] : {std::pair{0x1Fu, "compilation"}, {0x29u, "purchased"}, {0x1Du, "checked"}})
+        if (object.contains(QLatin1String(key))) result->set_boolean(field, flag(object, key));
+    if (object.contains("art_hash")) result->set_boolean(0x25, !text(object, "art_hash").value_or("").empty());
+    auto plays = number(object, "play_count");
+    if (indexed_plays.isValid() && !indexed_plays.isNull()) {
+        bool valid = false;
+        const auto count = indexed_plays.toDouble(&valid);
+        if (!valid || !std::isfinite(count) || count < 0 || count > 9007199254740991.0 || std::floor(count) != count) fail("Invalid indexed play count");
+        plays = std::max(plays.value_or(0), static_cast<std::uint64_t>(count));
+    }
+    if (plays) result->set_number(0x16, *plays);
+    if (!indexed_last_played.isNull() && indexed_last_played.isValid()) {
+        bool valid = false; const auto stamp = indexed_last_played.toLongLong(&valid);
+        if (!valid || stamp < 0) fail("Invalid indexed last-played timestamp");
+        const auto* recorded = result->get(0x17);
+        const auto previous = recorded ? std::get<std::int64_t>(*recorded) : 0;
+        result->set_date(0x17, std::max(previous, stamp));
+    }
+    if (!indexed_unchecked.isNull() && indexed_unchecked.isValid()) {
+        bool valid = false; const auto unchecked = indexed_unchecked.toInt(&valid);
+        if (!valid || (unchecked != 0 && unchecked != 1)) fail("Invalid indexed checked flag");
+        result->set_boolean(0x1D, unchecked == 0);
+    }
+    return result;
 }
 std::optional<std::uint64_t> mac_date(double unix_date) {
     if (!std::isfinite(unix_date) || unix_date < 0 || unix_date > 9007197091896191.0) fail("Invalid timestamp in PC index");
@@ -145,7 +204,11 @@ std::shared_ptr<const LibrarySnapshot> read_host_index(const std::filesystem::pa
     query.finish(); query.setForwardOnly(true);
     // SQLite resolves the saved path list through the existing UNIQUE path
     // index. Old scans can leave large metadata blobs behind; do not fetch them.
-    if (!query.prepare("SELECT tracks.id,tracks.path,tracks.metadata,tracks.added FROM json_each(?) AS selected JOIN tracks ON tracks.path=selected.value ORDER BY tracks.id")) fail("Cannot prepare PC collection query");
+    const auto columns = connection.database.record(QStringLiteral("tracks"));
+    const auto column = [&](const char* name) { return columns.indexOf(QLatin1String(name)) >= 0 ?
+        QStringLiteral("tracks.") + QLatin1String(name) : QStringLiteral("NULL"); };
+    if (!query.prepare(QStringLiteral("SELECT tracks.id,tracks.path,tracks.metadata,tracks.added,%1,%2,%3 FROM json_each(?) AS selected JOIN tracks ON tracks.path=selected.value ORDER BY tracks.id")
+                           .arg(column("plays"), column("last_played"), column("unchecked")))) fail("Cannot prepare PC collection query");
     query.addBindValue(QString::fromUtf8(collection->encoded));
     if (!query.exec()) throw std::runtime_error("Cannot read PC collection: " + query.lastError().text().toUtf8().toStdString());
     while (query.next()) {
@@ -184,6 +247,7 @@ std::shared_ptr<const LibrarySnapshot> read_host_index(const std::filesystem::pa
             break;
         case MediaCategory::unknown: break;
         }
+        row.smart_metadata = smart_metadata(metadata, query.value(4), query.value(5), query.value(6));
         if (const auto released = number(metadata, "date_released")) row.date_released_mac = mac_date(static_cast<double>(*released));
         LibrarySearchKeys keys;
         const std::optional<std::string>* fields[]{&row.title, &row.artist, &row.album, &row.genre};

@@ -8,6 +8,7 @@
 #include <stop_token>
 #include <stdexcept>
 
+namespace deintunes::ipod { class SmartTrack; }
 namespace deintunes::desktop {
 enum class MediaCategory { music, podcasts, audiobooks, tv_shows, movies, videos, unknown };
 enum class TrackSort { source_order, title, artist, album, duration, date_added, date_released };
@@ -21,6 +22,9 @@ struct LibraryTrack {
     // artwork or the field is missing/zero.
     std::optional<std::uint32_t> artwork_id = {};
     std::optional<std::filesystem::path> local_path = {};
+    // Actual indexed extended metadata, retained for rule evaluation. Device
+    // snapshots evaluate their original database directly instead.
+    std::shared_ptr<const ipod::SmartTrack> smart_metadata = {};
 };
 struct LibraryPlaylist {
     std::uint64_t id;
@@ -59,6 +63,7 @@ struct LibrarySnapshot {
     std::vector<LibraryPlaylist> playlists; // primary dataset 2; copies 3/5 stay in database
     std::vector<LibrarySearchKeys> search_keys;
     bool host_index = false;
+    bool host_playlist_projection = false;
     std::string configuration;
 };
 struct LibrarySourceChoice { std::string key, title; };

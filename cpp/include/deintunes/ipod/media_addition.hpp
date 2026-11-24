@@ -5,7 +5,11 @@
 namespace deintunes::ipod {
 // Device media kind. The values are the iTunesDB media_type flags shared by the
 // retained Python writer and the parser, not an independent enumeration.
-enum class MediaKind : std::uint32_t { music = 0x01, podcast = 0x04, audiobook = 0x08 };
+enum class MediaKind : std::uint32_t { music = 0x01, movie = 0x02, podcast = 0x04,
+                                      audiobook = 0x08, tv_show = 0x40 };
+constexpr bool is_video(MediaKind kind) noexcept {
+    return kind == MediaKind::movie || kind == MediaKind::tv_show;
+}
 
 // One chapter marker as measured from the real media file or supplied by the
 // caller. The value is a millisecond start position inside the track; the title
@@ -26,10 +30,11 @@ struct NewMediaTrack {
     std::string composer, comment, grouping, category, description, subtitle;
     std::string show_name, episode_id, network_name, keywords, sort_show, show_locale;
     std::string podcast_enclosure_url, podcast_rss_url;
-    std::string filetype = "mp3";            // mp3, m4a, m4b
+    std::string filetype = "mp3";            // mp3, m4a, m4b, mp4, m4v
     std::string filetype_description;         // MHOD 6, for example "MPEG audio file"
     std::uint32_t size_bytes = 0, duration_ms = 0, bitrate_kbps = 0, sample_rate_hz = 44100;
     std::uint32_t year = 0, track_number = 0, total_tracks = 0, disc_number = 1, total_discs = 1;
+    std::uint32_t season_number = 0, episode_number = 0;
     std::uint32_t bookmark_time_ms = 0;       // resume position written to MHIT +0x6C
     bool vbr = false, compilation = false;
     // ArtworkDB image ID this track points at; zero means "no artwork". The
@@ -75,14 +80,14 @@ struct MediaBatchAdditionDraft {
     DatabaseReferenceReport references;
 };
 
-// Appends music, podcast or audiobook records in one common composition:
+// Appends audio, movie and TV episode records in one common composition:
 //   - one MHIT profile per database version with kind-specific media_type,
 //     podcast/audiobook playback flags, file type, bookmark and MHOD text;
 //   - plain album/artist identities shared across the batch;
 //   - every existing dataset 2/3 master playlist plus library indices;
 //   - optional one new flat root playlist;
 //   - grouped dataset-3 membership for every ordinary podcast playlist;
-//   - dataset-5 music/audiobook categories;
+//   - dataset-5 music/audiobook/movie/TV categories;
 //   - a dependent live smart-playlist refresh and a reference report.
 //
 // 1..10,000 inputs, at most 100,000 resulting tracks and 64 MiB of input UTF-8.

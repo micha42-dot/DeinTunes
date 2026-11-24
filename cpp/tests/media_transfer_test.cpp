@@ -286,11 +286,77 @@ void checks() {
     rejects([&] { stage_transfer(plan, cancelled, stop.get_token()); }, "Cancelled staging was accepted");
     require(!std::filesystem::exists(cancelled), "Cancelled staging left a directory behind");
 }
+
+void video_checks() {
+    Temporary temp;
+    const auto root = temp.path / "device";
+    std::filesystem::create_directories(root / "iPod_Control");
+    const auto database = read_database(database_with_track(":iPod_Control:Music:F00:OLD.mp3"));
+    const auto file = std::filesystem::path(DEINTUNES_VIDEO_FIXTURE);
+    const auto tags = read_media_tags(file);
+    require(tags.show_name == "Video-Testreihe" && tags.tv_season == 2 && tags.tv_episode == 3,
+            "The real video fixture lost TV metadata");
+    TransferSource source{file, MediaKind::tv_show, {}};
+    TransferLimits limits;
+    limits.video = device_video_profile(*device_model("MB029"));
+    const auto plan = plan_transfer(database, root, {&source, 1}, limits);
+    require(plan.entries.size() == 1 && plan.entries[0].facts.duration_ms == 1000 &&
+            plan.entries[0].facts.sample_rate_hz == 44100 &&
+            plan.entries[0].track.season_number == 2 && plan.entries[0].track.episode_number == 3,
+            "The real H.264/AAC episode was not measured and classified correctly");
+    limits.video = device_video_profile(*device_model("MA002"));
+    require(plan_transfer(database, root, {&source, 1}, limits).entries.size() == 1,
+            "An original video iPod refused compatible Baseline Level 1.3");
+    limits.video.reset();
+    rejects([&] { plan_transfer(database, root, {&source, 1}, limits); },
+            "A device without video support accepted the transfer");
+    source.kind = MediaKind::music;
+    rejects([&] { plan_transfer(database, root, {&source, 1}, limits); },
+            "Video was transferred into the music destination");
+    source.kind = MediaKind::movie;
+    limits.video = device_video_profile(*device_model("MB029"));
+    std::ifstream input(file, std::ios::binary | std::ios::ate);
+    Bytes original(static_cast<std::size_t>(input.tellg()));
+    input.seekg(0);
+    input.read(reinterpret_cast<char*>(original.data()), static_cast<std::streamsize>(original.size()));
+    require(bool(input), "Cannot read real video fixture");
+    const auto offset = [&](const char* marker) {
+        const auto found = std::search(original.begin(), original.end(), marker, marker + 4);
+        require(found != original.end(), "Video regression marker is missing");
+        return static_cast<std::size_t>(found - original.begin());
+    };
+    const auto avcc = offset("avcC"), stco = offset("stco");
+    const auto reject_bytes = [&](Bytes bytes, const char* reason) {
+        const auto invalid = temp.path / "invalid.mp4";
+        std::ofstream out(invalid, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        out.close();
+        TransferSource candidate{invalid, MediaKind::movie, {}};
+        rejects([&] { plan_transfer(database, root, {&candidate, 1}, limits); }, reason);
+    };
+    auto invalid = original;
+    invalid[avcc + 5] = 100; // High Profile cannot masquerade as Baseline.
+    reject_bytes(std::move(invalid), "High Profile video was accepted");
+    invalid = original;
+    invalid[avcc + 7] = 51;
+    reject_bytes(std::move(invalid), "A higher H.264 level was accepted");
+    invalid = original;
+    invalid[stco + 12] = 0xff;
+    reject_bytes(std::move(invalid), "An MP4 chunk pointing outside media data was accepted");
+    invalid = original;
+    invalid.resize(invalid.size() - 100);
+    reject_bytes(std::move(invalid), "Truncated media data was accepted");
+    limits.video->width = 160;
+    rejects([&] { plan_transfer(database, root, {&source, 1}, limits); }, "Oversized video was accepted");
+    const auto staged = stage_transfer(plan, temp.path / "staged");
+    require(staged.bytes == std::filesystem::file_size(file), "Video staging lost payload bytes");
+}
 } // namespace
 
 int main() {
     try {
         checks();
+        video_checks();
         std::cout << "Validated real MP3/MP4 probing, free-space budget, device path allocation "
                      "and staged copies\n";
         return 0;

@@ -109,6 +109,9 @@ public:
 private:
     using Work = std::function<void(std::stop_token)>;
     void launch(PodcastTask task, int feed, int episode, Work work);
+    // True while the worker thread is still running. Unlike progress().active(),
+    // this stays true through store() and the final bookkeeping.
+    bool busy() const;
     void finish(PodcastTask task, std::string message, std::string error);
     void publish(PodcastTask task);
     std::vector<PodcastFeed> snapshot_feeds() const;
@@ -126,6 +129,9 @@ private:
     std::thread worker_;
     std::shared_ptr<std::stop_source> stop_ = std::make_shared<std::stop_source>();
     std::atomic<bool> done_{false};
+    // Set for the whole life of a worker thread, including store() and the final
+    // bookkeeping. progress().active() goes false too early to guard launch().
+    std::atomic<bool> running_{false};
     // "Alle Feeds aktualisieren" sets this so the per-feed tasks skip the store; the
     // window flushes once when the chain ends.
     std::atomic<bool> store_suspended_{false};
