@@ -243,6 +243,8 @@ void discovery_checks() {
     require_equal(mixed->items.size(), 2ULL, "resolved entries of the mixed playlist");
     require_equal(mixed->total_entries, 3ULL, "the stream is not an entry");
     require_equal(mixed->skipped_entries, 1ULL, "the missing file is a skipped entry");
+    require(mixed->skipped_paths.size() == 1 && mixed->skipped_paths.front().ends_with("missing.mp3"),
+            "review lost the missing filename");
     require_equal(mixed->playlist_id, sync_playlist_file_id_from_key(mixed->source_path),
                   "the playlist id is the id of its file");
 
@@ -265,6 +267,27 @@ void discovery_checks() {
     music_only.mediaTypes = {QStringLiteral("music")};
     const auto ignored = discover_sync_playlist_files({music_only}, false);
     require(ignored.playlists.empty(), "a music-only root must not yield playlists");
+
+    auto missing = entry;
+    missing.directory += QStringLiteral("/unavailable");
+    for (const bool recursive : {true, false}) {
+        missing.recurse = recursive;
+        const auto failed = discover_sync_playlist_files({entry, missing}, true);
+        require(failed.incomplete && failed.unreadable_path.ends_with("unavailable"),
+                "an inaccessible root looked like a complete scan");
+    }
+    std::stop_source stop;
+    const auto cancelled = discover_sync_playlist_files({entry}, true, stop.get_token(),
+        [&](std::string_view stage, std::size_t done, std::size_t total) {
+            if (stage == "entries" && done == total) stop.request_stop();
+        });
+    require(cancelled.incomplete && cancelled.unreadable_path.empty(),
+            "cancelling the last entry was mistaken for a complete scan or a read error");
+    write_file(root / "damaged.xspf", "<playlist><trackList><track><location>a.mp3</location></track>"
+               "<track><location>b.m4a</track></trackList></playlist>");
+    const auto damaged = discover_sync_playlist_files({entry}, true);
+    require(damaged.incomplete && damaged.unreadable_path.ends_with("damaged.xspf"),
+            "a malformed playlist was accepted as a shorter valid playlist");
 }
 
 // --- playlist planner --------------------------------------------------------
@@ -360,6 +383,17 @@ void planner_checks() {
     input.pendingAddSourcePaths.clear();
     plan = build_sync_playlist_plan(input);
     require(plan.empty(), "an unknown track alone must not reopen a matching playlist");
+    input.existingPlaylists.front().trackIds = {101, 102};
+    plan = build_sync_playlist_plan(input);
+    require(plan.empty() && plan.held.size() == 1 && !plan.held.front().isNew &&
+                plan.held.front().skippedPaths == std::vector<std::string>{"c:\\music\\b.mp3"},
+            "an unresolved reference shortened an existing device playlist");
+    input.sourcePathToDbTrackId.clear();
+    input.existingPlaylists.clear();
+    plan = build_sync_playlist_plan(input);
+    require(plan.empty() && plan.held.size() == 1 && plan.held.front().isNew &&
+                plan.held.front().skippedPaths.size() == 2, "an entirely unmatched playlist was offered for writing");
+    input.sourcePathToDbTrackId = {{"c:\\music\\a.mp3", 101}};
 
     // A new playlist still records what it had to skip.
     input.existingPlaylists.clear();
@@ -379,6 +413,36 @@ void planner_checks() {
     require(plan.toRemove.size() == 1 && plan.toRemove[0].playlistId == gone,
             "only the managed playlist without a file is removed");
 
+    discovery.incomplete = true;
+    require(build_sync_playlist_plan(input).toRemove.empty(),
+            "An incomplete folder scan scheduled missing managed playlists for deletion");
+    discovery.incomplete = false;
+    auto primary_row = device_playlist(mix_id, "Old title", {101});
+    auto mirror_row = primary_row;
+    mirror_row.datasetType = 3;
+    mirror_row.podcast = true;
+    for (const bool mirror_first : {false, true}) {
+        input.existingPlaylists = mirror_first
+            ? std::vector<DevicePlaylistFacts>{mirror_row, primary_row}
+            : std::vector<DevicePlaylistFacts>{primary_row, mirror_row};
+        require(build_sync_playlist_plan(input).toEdit.size() == 1,
+                "A dataset-3 mirror hid the primary playlist from editing");
+    }
+    for (int flag = 0; flag < 4; ++flag) {
+        auto protected_row = device_playlist(gone, "Protected", {101});
+        protected_row.smart = flag == 0;
+        protected_row.category = flag == 1;
+        protected_row.podcast = flag == 2;
+        protected_row.folder = flag == 3;
+        input.existingPlaylists = {protected_row};
+        require(build_sync_playlist_plan(input).toRemove.empty(),
+                "A managed-looking smart, category, podcast or folder playlist was scheduled for deletion");
+        protected_row.playlistId = mix_id;
+        input.existingPlaylists = {protected_row};
+        require(build_sync_playlist_plan(input).toEdit.empty(),
+                "A file sync overwrote protected playlist rules or structure");
+    }
+
     // A master row is never removed, even when its id looks managed.
     input.existingPlaylists = {device_playlist(0x494f5000000000aaULL, "Master", {}, true)};
     plan = build_sync_playlist_plan(input);
@@ -391,7 +455,8 @@ void planner_checks() {
     auto both = discovery_of({playlist_file(mix, "Mix Tapes 2024", {"c:\\music\\a.mp3"}),
                               playlist_file(rock, "Rock Anthems", {"c:\\music\\b.mp3"})});
     input.discovery = &both;
-    input.existingPlaylists = {device_playlist(mix_id, "Mix Tapes 2024", {101})};
+    input.existingPlaylists = {device_playlist(mix_id, "Mix Tapes 2024", {101}),
+        device_playlist(gone, "Unselected missing source", {102})};
     plan = build_sync_playlist_plan(input);
     require(plan.toAdd.size() == 1 && plan.toAdd[0].playlistId == rock_id,
             "only the selected playlist is added");
@@ -675,6 +740,8 @@ void commit_checks() {
     }
     require(mirroredDatasets == std::vector<std::uint32_t>{2, 3},
             "the mirrored playlist exists in dataset 2 and 3");
+    require(mirrorDraft->added == std::vector<std::uint64_t>{mirrorRow.playlistId},
+            "A mirrored playlist is counted more than once in the result");
 }
 
 // The scan reports its two steps to a progress sink and stops on request

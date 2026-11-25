@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "playlist_file.hpp"
 #include "user_error.hpp"
+#include <QXmlStreamReader>
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -95,18 +96,6 @@ std::string read_playlist_text(const std::filesystem::path& file) {
     if (bytes.size() >= 3 && bytes.compare(0, 3, "\xEF\xBB\xBF") == 0) bytes.erase(0, 3);
     if (!valid_utf8(bytes)) bytes = latin1_to_utf8(bytes);
     return bytes;
-}
-
-// Local element name: "ns:tag" or "{ns}tag" -> tag.
-std::string local_name(std::string_view tag) {
-    if (const auto brace = tag.rfind('}'); brace != std::string_view::npos) tag.remove_prefix(brace + 1);
-    if (const auto colon = tag.rfind(':'); colon != std::string_view::npos) tag.remove_prefix(colon + 1);
-    return std::string(tag);
-}
-
-std::size_t skip_to(std::string_view text, std::size_t from, std::string_view end) {
-    const auto at = text.find(end, from);
-    return at == std::string_view::npos ? text.size() : at + end.size();
 }
 
 // latin-1 bytes decoded to UTF-8: the reference falls back to latin-1 when the
@@ -293,150 +282,26 @@ std::vector<std::string> parse_pls(const std::filesystem::path& file) {
     return paths;
 }
 
-struct Element {
-    std::string name;
-    std::size_t body_begin = 0, body_end = 0, next = 0;
-};
-
-// Minimal XML scan: finds the first start tag with this local name (namespace
-// prefixes are ignored), skipping comments, CDATA and processing instructions,
-// and returns its body plus the position after the end tag.
-bool scan_element(std::string_view text, std::string_view wanted, std::size_t from, Element& out) {
-    std::size_t at = from;
-    while (at < text.size()) {
-        const auto open = text.find('<', at);
-        if (open == std::string_view::npos) return false;
-        if (text.substr(open, 4) == "<!--") { at = skip_to(text, open + 4, "-->"); continue; }
-        if (text.substr(open, 9) == "<![CDATA[") { at = skip_to(text, open + 9, "]]>"); continue; }
-        if (text.substr(open, 2) == "<?") { at = skip_to(text, open + 2, "?>"); continue; }
-        if (text.substr(open, 2) == "<!") { at = skip_to(text, open + 2, ">"); continue; }
-        const auto close = text.find('>', open);
-        if (close == std::string_view::npos) return false;
-        auto tag = text.substr(open + 1, close - open - 1);
-        const bool self_closing = !tag.empty() && tag.back() == '/';
-        if (self_closing) tag.remove_suffix(1);
-        if (tag.empty() || tag.front() == '/' || tag.front() == '?' || tag.front() == '!') {
-            at = close + 1;
-            continue;
-        }
-        const auto name_end = tag.find_first_of(" \t\r\n");
-        const auto name = local_name(tag.substr(0, name_end == std::string_view::npos ? tag.size() : name_end));
-        if (name != wanted) {
-            at = close + 1;
-            continue;
-        }
-        if (self_closing) {
-            out = {name, close + 1, close + 1, close + 1};
-            return true;
-        }
-        std::size_t depth = 1, cursor = close + 1;
-        while (cursor < text.size()) {
-            const auto next = text.find('<', cursor);
-            if (next == std::string_view::npos) return false;
-            if (text.substr(next, 4) == "<!--") { cursor = skip_to(text, next + 4, "-->"); continue; }
-            if (text.substr(next, 9) == "<![CDATA[") { cursor = skip_to(text, next + 9, "]]>"); continue; }
-            const auto tag_close = text.find('>', next);
-            if (tag_close == std::string_view::npos) return false;
-            auto inner = text.substr(next + 1, tag_close - next - 1);
-            const bool closing = !inner.empty() && inner.front() == '/';
-            if (closing) inner.remove_prefix(1);
-            const bool selfc = !inner.empty() && inner.back() == '/';
-            if (selfc) inner.remove_suffix(1);
-            const auto end = inner.find_first_of(" \t\r\n");
-            const auto inner_name =
-                local_name(inner.substr(0, end == std::string_view::npos ? inner.size() : end));
-            if (inner_name == wanted) {
-                if (closing) {
-                    if (--depth == 0) {
-                        out = {name, close + 1, next, tag_close + 1};
-                        return true;
-                    }
-                } else if (!selfc) {
-                    ++depth;
-                }
-            }
-            cursor = tag_close + 1;
-        }
-        return false;
-    }
-    return false;
-}
-
-// Text content of an element: one surrounding CDATA section is unwrapped and
-// the XML entities an XSPF writer emits are decoded.
-std::string element_text(std::string_view body) {
-    auto text = trim(body);
-    if (text.rfind("<![CDATA[", 0) == 0) {
-        const auto end = text.find("]]>", 9);
-        if (end != std::string::npos) text = text.substr(9, end - 9);
-    }
-    std::string out;
-    out.reserve(text.size());
-    for (std::size_t at = 0; at < text.size(); ++at) {
-        if (text[at] != '&') {
-            out += text[at];
-            continue;
-        }
-        const auto semicolon = text.find(';', at + 1);
-        if (semicolon == std::string::npos || semicolon - at > 10) {
-            out += text[at];
-            continue;
-        }
-        const auto entity = text.substr(at + 1, semicolon - at - 1);
-        if (entity == "amp") out += '&';
-        else if (entity == "lt") out += '<';
-        else if (entity == "gt") out += '>';
-        else if (entity == "quot") out += '"';
-        else if (entity == "apos") out += '\'';
-        else if (entity.size() > 1 && entity.front() == '#') {
-            try {
-                const auto value = entity[1] == 'x' || entity[1] == 'X'
-                                       ? std::stoul(entity.substr(2), nullptr, 16)
-                                       : std::stoul(entity.substr(1), nullptr, 10);
-                if (value < 0x80) out += static_cast<char>(value);
-                else if (value < 0x800) {
-                    out += static_cast<char>(0xC0 | (value >> 6));
-                    out += static_cast<char>(0x80 | (value & 0x3F));
-                } else {
-                    out += static_cast<char>(0xE0 | (value >> 12));
-                    out += static_cast<char>(0x80 | ((value >> 6) & 0x3F));
-                    out += static_cast<char>(0x80 | (value & 0x3F));
-                }
-            } catch (const std::exception&) {
-                out += text[at];
-            }
-        } else {
-            out += text[at];
-            continue;
-        }
-        at = semicolon;
-    }
-    return out;
-}
-
 std::vector<std::string> parse_xspf(const std::filesystem::path& file) {
     const auto base = file.parent_path();
-    const auto text = read_playlist_text(file);
-    Element playlist, list;
-    if (!scan_element(text, "playlist", 0, playlist))
+    const auto contents = QString::fromStdString(read_playlist_text(file));
+    QXmlStreamReader xml(contents);
+    if (!xml.readNextStartElement() || xml.name() != u"playlist")
         throw std::invalid_argument("XSPF parse error: no playlist root");
     std::vector<std::string> paths;
-    if (!scan_element(text.substr(0, playlist.body_end), "trackList", playlist.body_begin, list)) return paths;
-    std::size_t at = list.body_begin;
-    while (at < list.body_end) {
-        Element track;
-        if (!scan_element(text.substr(0, list.body_end), "track", at, track)) break;
-        std::size_t inner = track.body_begin;
-        while (inner < track.body_end) {
-            Element location;
-            if (!scan_element(text.substr(0, track.body_end), "location", inner, location)) break;
-            const auto value = element_text(
-                std::string_view(text).substr(location.body_begin, location.body_end - location.body_begin));
-            if (auto resolved = resolve_playlist_entry(value, base)) paths.push_back(std::move(*resolved));
-            inner = location.next;
+    while (xml.readNextStartElement()) {
+        if (xml.name() != u"trackList") { xml.skipCurrentElement(); continue; }
+        while (xml.readNextStartElement()) {
+            if (xml.name() != u"track") { xml.skipCurrentElement(); continue; }
+            while (xml.readNextStartElement()) {
+                if (xml.name() != u"location") { xml.skipCurrentElement(); continue; }
+                const auto location = xml.readElementText().toStdString();
+                if (auto path = resolve_playlist_entry(location, base)) paths.push_back(std::move(*path));
+            }
         }
-        at = track.next;
     }
+    while (!xml.atEnd()) xml.readNext();
+    if (xml.hasError()) throw std::invalid_argument("XSPF parse error: " + xml.errorString().toStdString());
     return paths;
 }
 

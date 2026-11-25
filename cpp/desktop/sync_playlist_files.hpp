@@ -60,6 +60,7 @@ struct SyncPlaylistFile {
     std::vector<std::string> media_paths;
     std::size_t total_entries = 0;   // entries the file really contained
     std::size_t skipped_entries = 0; // unsupported, missing or unresolved entries
+    std::vector<std::string> skipped_paths;
 };
 
 struct SyncPlaylistDiscovery {
@@ -71,6 +72,7 @@ struct SyncPlaylistDiscovery {
     std::vector<std::uint64_t> source_playlist_ids;
     // True when a folder could not be walked; the scan then keeps what it has.
     bool incomplete = false;
+    std::string unreadable_path;
 };
 
 // Reports the scan of the configured playlist folders. `stage` is "scan" while
@@ -82,8 +84,8 @@ using SyncPlaylistProgress =
 
 // sync_playlist_files.py:71-130 — scans the roots whose media types include
 // "playlists", parses every supported playlist file and resolves its entries to
-// existing files. Entries that are streams, of an unsupported media type or
-// missing on disk are counted as skipped. A file that cannot be parsed is
+// existing files. Parsers omit streams. Unsupported or missing local entries
+// are retained as skipped paths for review. A file that cannot be parsed is
 // skipped; the rest of the scan continues. `include_video` admits video entries.
 // A cancelled `stop` keeps what was scanned and marks the result incomplete.
 SyncPlaylistDiscovery discover_sync_playlist_files(const std::vector<MediaFolderEntry>& roots,

@@ -6,6 +6,7 @@
 #include "deintunes/ipod/photo_database.hpp"
 #include "playlist_store.hpp"
 #include "backup_store.hpp"
+#include "background_operation.hpp"
 #include "library_backup.hpp"
 #include "chapter_timeline.hpp"
 #include "playlist_rules_dialog.hpp"
@@ -63,6 +64,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QEvent>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QFile>
 #include <QFileInfo>
@@ -94,11 +96,13 @@
 #include <QTableWidget>
 #include <QProgressDialog>
 #include <future>
+#include <mutex>
 #include <QPushButton>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSortFilterProxyModel>
@@ -236,32 +240,9 @@ QStringList transfer_files(const QMimeData* mime, ipod::MediaKind kind) {
     return files;
 }
 
-class BackupProgressDialog final : public QDialog {
-public:
-    using QDialog::QDialog;
-    void reject() override {}
-};
-
 BackupOutcome run_backup(QWidget* parent, const QString& title, std::function<BackupOutcome()> operation) {
     try {
-        BackupProgressDialog progress(parent);
-        progress.setObjectName(QStringLiteral("backupProgressDialog"));
-        progress.setWindowTitle(title);
-        progress.setWindowFlag(Qt::WindowCloseButtonHint, false);
-        progress.setMinimumWidth(320);
-        auto* layout = new QVBoxLayout(&progress);
-        auto* bar = new QProgressBar(&progress);
-        bar->setRange(0, 0);
-        bar->setTextVisible(false);
-        layout->addWidget(bar);
-        auto task = std::async(std::launch::async, std::move(operation));
-        QTimer poll;
-        QObject::connect(&poll, &QTimer::timeout, &progress, [&] {
-            if (task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) progress.accept();
-        });
-        poll.start(25);
-        progress.exec();
-        return task.get();
+        return run_background_operation(parent, title, std::move(operation));
     } catch (const std::exception& error) {
         return {false, QString::fromUtf8(error.what()), {}};
     }
@@ -8113,13 +8094,18 @@ std::map<std::string, std::uint32_t> playlist_source_map(
     // Device file name -> track id; ambiguous names are dropped.
     std::map<std::string, std::uint32_t> by_name;
     std::set<std::string> ambiguous;
+    // Discovery uses case-folded stable path keys. Device locations can retain
+    // the original spelling, so both sides need the same filename identity.
+    const auto name_key = [](const std::string& name) {
+        return QString::fromStdString(name).toCaseFolded().toStdString();
+    };
     for (const auto& track : database.tracks) {
         std::string location;
         for (const auto& object : track.metadata)
             if (object.type && *object.type == 2 && object.text) { location = *object.text; break; }
         if (location.empty()) continue;
         const auto colon = location.find_last_of(':');
-        const auto name = colon == std::string::npos ? location : location.substr(colon + 1);
+        const auto name = name_key(colon == std::string::npos ? location : location.substr(colon + 1));
         if (name.empty()) continue;
         const auto value = database.field(track.chunk, "track_id");
         if (!value || !std::holds_alternative<std::uint64_t>(*value)) continue;
@@ -8127,12 +8113,16 @@ std::map<std::string, std::uint32_t> playlist_source_map(
         if (by_name.find(name) != by_name.end()) ambiguous.insert(name);
         by_name[name] = id;
     }
+    std::map<std::string, const std::string*> pc_by_name;
     for (const auto& path : media_paths) {
         const auto slash = path.find_last_of("\\/");
-        const auto name = slash == std::string::npos ? path : path.substr(slash + 1);
+        const auto name = name_key(slash == std::string::npos ? path : path.substr(slash + 1));
+        if (!pc_by_name.emplace(name, &path).second) ambiguous.insert(name);
+    }
+    for (const auto& [name, path] : pc_by_name) {
         if (ambiguous.count(name)) continue;
         const auto found = by_name.find(name);
-        if (found != by_name.end()) result[path] = found->second;
+        if (found != by_name.end()) result[*path] = found->second;
     }
     return result;
 }
@@ -8141,7 +8131,7 @@ std::map<std::string, std::uint32_t> playlist_source_map(
 
 void Window::refreshPlaylistSyncControls() {
     const auto root = deviceRoot();
-    const bool usable = root && snapshot_ && snapshot_->database && !snapshot_->host_index &&
+    const bool usable = !busy_ && !playlist_scan_active_ && root && snapshot_ && snapshot_->database && !snapshot_->host_index &&
                         transfer_ && !transfer_->progress().active();
     if (playlist_sync_scope_) playlist_sync_scope_->setEnabled(usable);
     if (playlist_sync_button_) playlist_sync_button_->setEnabled(usable);
@@ -8172,55 +8162,107 @@ void Window::refreshPlaylistSyncControls() {
 }
 
 bool Window::showPlaylistSyncDialog(const SyncPlaylistPlan& plan) {
+    const auto source = snapshot_;
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("playlistSyncDialog"));
     dialog.setWindowTitle(text("Playlist-Vorschau", "Playlist preview"));
     auto* layout = new QVBoxLayout(&dialog);
-    layout->setContentsMargins(12, 8, 12, 8); layout->setSpacing(6);
-    auto* summary = new QLabel(text("Der Plan ändert %1 Playlist(s).",
-                                    "The plan changes %1 playlist(s).")
-                                   .arg(static_cast<qulonglong>(plan.count())));
-    summary->setObjectName(QStringLiteral("playlistSyncSummary"));
-    summary->setTextFormat(Qt::PlainText); summary->setWordWrap(true);
-    summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(summary);
-    QStringList lines;
-    if (!plan.toAdd.empty()) {
-        lines << text("Hinzufügen:", "Add:");
-        for (const auto& row : plan.toAdd)
-            lines << QStringLiteral("  + %1 (%2)")
-                         .arg(QString::fromStdString(row.title))
-                         .arg(static_cast<qulonglong>(row.items.size()));
-    }
-    if (!plan.toEdit.empty()) {
-        lines << text("Bearbeiten:", "Edit:");
-        for (const auto& row : plan.toEdit)
-            lines << QStringLiteral("  ~ %1 (%2)")
-                         .arg(QString::fromStdString(row.title))
-                         .arg(static_cast<qulonglong>(row.items.size()));
-    }
-    if (!plan.toRemove.empty()) {
-        lines << text("Entfernen:", "Remove:");
-        for (const auto& row : plan.toRemove)
-            lines << QStringLiteral("  - %1").arg(QString::fromStdString(row.title));
-    }
-    auto* rows = new QPlainTextEdit(lines.join(QLatin1Char('\n')));
+    layout->setContentsMargins(16, 16, 16, 12);
+    layout->setSpacing(12);
+    auto* panes = new QSplitter(Qt::Horizontal, &dialog);
+    auto* changes = new QListWidget(panes);
+    changes->setObjectName(QStringLiteral("playlistSyncChanges"));
+    changes->setAccessibleName(text("Playlists", "Playlists"));
+    auto* rows = new QPlainTextEdit(panes);
     rows->setObjectName(QStringLiteral("playlistSyncRows"));
-    rows->setReadOnly(true); rows->setMinimumSize(520, 240);
-    layout->addWidget(rows, 1);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    auto* apply = new QPushButton(text("Jetzt anwenden", "Apply now"));
-    apply->setObjectName(QStringLiteral("playlistSyncApply"));
-    buttons->addButton(apply, QDialogButtonBox::AcceptRole);
-    bool confirmed = false;
-    connect(apply, &QPushButton::clicked, &dialog, [&dialog, &confirmed]() {
-        confirmed = true;
-        dialog.accept();
+    rows->setAccessibleName(text("Änderungen an der Playlist", "Playlist changes"));
+    rows->setReadOnly(true);
+    panes->setChildrenCollapsible(false);
+    panes->setSizes({230, 430});
+    layout->addWidget(panes, 1);
+    dialog.resize(710, 390);
+
+    QHash<quint32, const LibraryTrack*> tracks;
+    tracks.reserve(static_cast<qsizetype>(source->tracks.size()));
+    for (const auto& track : source->tracks) tracks.insert(track.id, &track);
+    QHash<quint64, const LibraryPlaylist*> previous;
+    for (const auto& playlist : source->playlists) previous.insert(playlist.id, &playlist);
+    const auto trackName = [&](quint32 id) {
+        const auto* track = tracks.value(id);
+        if (track && track->title && !track->title->empty()) {
+            const auto title = QString::fromStdString(*track->title);
+            if (track->artist && !track->artist->empty())
+                return title + QStringLiteral(" — ") + QString::fromStdString(*track->artist);
+            return title;
+        }
+        return text("Titel #%1", "Track #%1").arg(id);
+    };
+    struct ReviewRow {
+        const PlannedPlaylist* desired;
+        const DevicePlaylistFacts* removed;
+        bool held;
+    };
+    std::vector<ReviewRow> entries;
+    const auto addRow = [&](const std::string& title, const QString& action, ReviewRow entry) {
+        changes->addItem(action + QStringLiteral(" · ") + QString::fromStdString(title));
+        entries.push_back(entry);
+    };
+    for (const auto& row : plan.toAdd) addRow(row.title, text("Hinzufügen", "Add"), {&row, nullptr, false});
+    for (const auto& row : plan.toEdit) addRow(row.title, text("Ändern", "Edit"), {&row, nullptr, false});
+    for (const auto& row : plan.toRemove)
+        addRow(row.title, text("Playlist entfernen", "Remove playlist"), {nullptr, &row, false});
+    for (const auto& row : plan.held)
+        addRow(row.title, text("Zurückgestellt", "On hold"), {&row, nullptr, true});
+    connect(changes, &QListWidget::currentRowChanged, &dialog, [&](int index) {
+        if (index < 0 || static_cast<size_t>(index) >= entries.size()) return;
+        const auto& [desired, removed, held] = entries[index];
+        QStringList lines;
+        if (removed) {
+            lines << text("Diese Playlist wird vom iPod entfernt. Die Mediendateien bleiben erhalten.",
+                          "This playlist will be removed from the iPod. Its media files will be kept.");
+            for (const auto id : removed->trackIds) lines << trackName(id);
+        } else if (held) {
+            lines << (desired->isNew ? text("Diese Playlist wird nicht angelegt.", "This playlist will not be created.")
+                                     : text("Die Playlist auf dem iPod bleibt erhalten.", "The playlist on the iPod will be kept."));
+            if (desired->totalEntries == 0)
+                lines << text("Die Quelldatei enthält keine lokalen Titel.", "The source file contains no local tracks.");
+        } else {
+            lines << text("Reihenfolge auf dem iPod (%1)", "Track order on the iPod (%1)").arg(desired->items.size());
+            QHash<quint32, int> remaining;
+            size_t position = 0;
+            for (const auto& item : desired->items) {
+                ++remaining[item.dbTrackId];
+                const auto name = item.dbTrackId ? trackName(item.dbTrackId) : QString::fromStdString(item.sourcePath);
+                lines << QStringLiteral("%1. %2").arg(++position).arg(name);
+            }
+            if (const auto* old = previous.value(desired->playlistId)) {
+                QStringList removedTitles;
+                for (const auto id : old->track_ids) {
+                    if (remaining.value(id) > 0) --remaining[id];
+                    else removedTitles << trackName(id);
+                }
+                if (!removedTitles.isEmpty())
+                    lines << QString{} << text("Aus der Playlist entfernt", "Removed from the playlist") << removedTitles;
+            }
+        }
+        if (desired && !desired->skippedPaths.empty()) {
+            lines << QString{} << text("Nicht zugeordnete Einträge (%1)", "Unmatched entries (%1)").arg(desired->skippedPaths.size());
+            for (const auto& path : desired->skippedPaths) lines << QString::fromStdString(path);
+        }
+        rows->setPlainText(lines.join(QLatin1Char('\n')));
     });
+    changes->setCurrentRow(0);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    if (!plan.empty()) {
+        auto* apply = buttons->addButton(text("Jetzt anwenden", "Apply now"), QDialogButtonBox::AcceptRole);
+        apply->setObjectName(QStringLiteral("playlistSyncApply"));
+        apply->setAutoDefault(false);
+        connect(apply, &QPushButton::clicked, &dialog, &QDialog::accept);
+    }
+    buttons->button(QDialogButtonBox::Close)->setDefault(true);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
-    dialog.exec();
-    return confirmed;
+    return dialog.exec() == QDialog::Accepted && !plan.empty();
 }
 
 void Window::applyPlaylistSyncScope(SyncPlaylistPlannerInput* input) const {
@@ -8235,15 +8277,6 @@ bool Window::showPlaylistSelectionDialog(const SyncPlaylistDiscovery& discovery)
     dialog.setWindowTitle(text("Playlists auswählen", "Choose playlists"));
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(12, 8, 12, 8); layout->setSpacing(6);
-    auto* summary = new QLabel(text("Nur die angehakten Playlist-Dateien werden geplant. "
-                                    "Ein bereits auf dem Gerät liegender Eintrag bleibt "
-                                    "unangetastet, solange seine Datei gefunden wird.",
-                                    "Only the checked playlist files are planned. A row "
-                                    "already on the device stays untouched as long as its "
-                                    "file is still found."));
-    summary->setObjectName(QStringLiteral("playlistSyncSelectSummary"));
-    summary->setTextFormat(Qt::PlainText); summary->setWordWrap(true);
-    layout->addWidget(summary);
     auto* list = new QListWidget;
     list->setObjectName(QStringLiteral("playlistSyncSelectList"));
     list->setMinimumSize(540, 300);
@@ -8299,14 +8332,15 @@ bool Window::showPlaylistSelectionDialog(const SyncPlaylistDiscovery& discovery)
 }
 
 SyncPlaylistDiscovery Window::scanPlaylists(const std::vector<MediaFolderEntry>& roots) {
-    // planning_stages.py:159-205 reports the playlist scan in two steps; a large
-    // library needs a cancel button instead of a frozen window.
-    SyncPlaylistDiscovery discovery;
-    if (playlist_scan_active_) return discovery;
     playlist_scan_active_ = true;
+    refreshPlaylistSyncControls();
+    const auto reset = qScopeGuard([this] {
+        playlist_scan_active_ = false;
+        refreshPlaylistSyncControls();
+    });
     std::stop_source stop;
     QProgressDialog dialog(text("Playlists werden gelesen…", "Reading playlist files…"),
-                           text("Abbrechen", "Cancel"), 0, 100, this);
+                           text("Abbrechen", "Cancel"), 0, 0, this);
     dialog.setObjectName(QStringLiteral("playlistSyncProgress"));
     dialog.setWindowTitle(text("Playlist-Sync", "Playlist sync"));
     dialog.setWindowModality(Qt::WindowModal);
@@ -8314,79 +8348,54 @@ SyncPlaylistDiscovery Window::scanPlaylists(const std::vector<MediaFolderEntry>&
     dialog.setAutoClose(false);
     dialog.setAutoReset(false);
     connect(&dialog, &QProgressDialog::canceled, &dialog, [&stop]() { stop.request_stop(); });
-    discovery = discover_sync_playlist_files(
-        roots, true, stop.get_token(),
-        [&dialog](std::string_view, std::size_t done, std::size_t total) {
-            if (dialog.wasCanceled()) return;
-            dialog.setMaximum(total == 0 ? 1 : static_cast<int>(total));
-            dialog.setValue(static_cast<int>(done));
-            // The dialog draws and the cancel button reacts only if the loop
-            // gives the event system a turn.
-            QCoreApplication::processEvents();
-        });
-    playlist_scan_active_ = false;
+    struct Progress { bool entries = false; std::size_t done = 0, total = 0; };
+    Progress latest;
+    std::mutex mutex;
+    auto task = std::async(std::launch::async, [&] {
+        return discover_sync_playlist_files(roots, true, stop.get_token(),
+            [&](std::string_view stage, std::size_t done, std::size_t total) {
+                const std::lock_guard lock(mutex);
+                latest = {stage == "entries", done, total};
+            });
+    });
+    QEventLoop wait;
+    QTimer poll;
+    connect(&poll, &QTimer::timeout, &wait, [&] {
+        if (task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            wait.quit();
+            return;
+        }
+        if (stop.stop_requested()) return;
+        Progress current;
+        { const std::lock_guard lock(mutex); current = latest; }
+        if (!current.total) return;
+        const auto label = current.entries ? text("Playlist-Einträge werden geprüft…", "Checking playlist entries…")
+                                           : text("Playlists werden gelesen…", "Reading playlist files…");
+        if (dialog.labelText() != label) dialog.setLabelText(label);
+        const int percent = static_cast<int>(100.0 * current.done / current.total);
+        if (dialog.maximum() != 100) dialog.setRange(0, 100);
+        if (dialog.value() != percent) dialog.setValue(percent);
+    });
+    QTimer::singleShot(400, &dialog, [&] { if (!stop.stop_requested()) dialog.show(); });
+    poll.start(30);
+    wait.exec();
+    auto discovery = task.get();
+    if (stop.stop_requested()) {
+        discovery.incomplete = true;
+        discovery.unreadable_path.clear();
+    }
     return discovery;
 }
 
 void Window::showPlaylistSyncReview() {
-    if (playlist_scan_active_) return;
-    const auto root = deviceRoot();
-    if (!root || !snapshot_ || !snapshot_->database || snapshot_->host_index) {
-        statusBar()->showMessage(text("Kein Gerät geöffnet.", "No device open."), 6000);
-        return;
-    }
-    const auto roots = playlist_folder_entries(settings_store_.mediaFolders());
-    if (roots.empty()) {
-        QMessageBox::information(this, text("Playlist-Sync", "Playlist sync"),
-                                 text("Keine Ordner mit dem Medientyp „Playlists“ konfiguriert.",
-                                      "No folders with the \"playlists\" media type configured."));
-        return;
-    }
-    const auto discovery = scanPlaylists(roots);
-    if (discovery.incomplete)
-        statusBar()->showMessage(
-            text("Der Ordner-Scan wurde abgebrochen; die Vorschau zeigt nur den gelesenen Teil.",
-                 "The folder scan was cancelled; the preview only shows what was read."),
-            8000);
-    if (discovery.playlists.empty()) {
-        QMessageBox::information(this, text("Playlist-Sync", "Playlist sync"),
-                                 text("Keine Playlist-Dateien gefunden.",
-                                      "No playlist files found."));
-        return;
-    }
-    // The scope decides whether every discovered playlist is planned or only
-    // the checked ones (sync_session.py:354-365 builds the same restriction from
-    // the selective-sync selection). A cancelled checklist plans nothing.
-    const bool selection_only = playlist_sync_scope_ && playlist_sync_scope_->currentIndex() == 1;
-    if (selection_only) {
-        if (!showPlaylistSelectionDialog(discovery)) return;
-        if (playlist_sync_selection_.empty()) {
-            QMessageBox::information(this, text("Playlist-Sync", "Playlist sync"),
-                                     text("Keine Playlist ausgewählt.",
-                                          "No playlist selected."));
-            return;
-        }
-    } else {
-        playlist_sync_restrict_ = false;
-        playlist_sync_selection_.clear();
-    }
-    const auto existing = read_device_playlists(*snapshot_->database);
-    SyncPlaylistPlannerInput input;
-    input.discovery = &discovery;
-    input.existingPlaylists = existing;
-    input.sourcePathToDbTrackId = playlist_source_map(*snapshot_->database, discovery.media_paths);
-    for (const auto& path : discovery.media_paths) input.validSourcePaths.insert(path);
-    applyPlaylistSyncScope(&input);
-    const auto plan = build_sync_playlist_plan(input);
-    if (plan.empty()) {
-        QMessageBox::information(this, text("Playlist-Sync", "Playlist sync"),
-                                 text("Alle Playlists sind aktuell; nichts zu tun.",
-                                      "All playlists are up to date; nothing to do."));
-        return;
-    }
-    if (!showPlaylistSyncDialog(plan)) return;
+    if (playlist_scan_active_ || busy_ || transfer_->progress().active()) return;
     QString apply_error;
-    if (!applyPlaylistSync(&apply_error) && !apply_error.isEmpty())
+    try {
+        applyPlaylistSync(&apply_error);
+    } catch (const std::exception& failure) {
+        apply_error = QString::fromUtf8(failure.what());
+    }
+    if (!apply_error.isEmpty())
         QMessageBox::warning(this, text("Playlist-Sync", "Playlist sync"), apply_error);
 }
 
@@ -8406,59 +8415,97 @@ bool Window::applyPlaylistSync(QString* error) {
                                  "A transfer is already running.");
         return false;
     }
-    // Re-discover and re-plan: the device may have changed since the preview.
+    // Discover once, then confirm and commit this exact plan. Re-planning after
+    // confirmation could introduce playlist removals the user never approved.
+    const auto source = snapshot_;
     const auto roots = playlist_folder_entries(settings_store_.mediaFolders());
     if (roots.empty()) {
         if (error) *error = text("Keine Ordner mit dem Medientyp „Playlists“ konfiguriert.",
                                  "No folders with the \"playlists\" media type configured.");
         return false;
     }
+    const bool selection_only = playlist_sync_scope_ && playlist_sync_scope_->currentIndex() == 1;
     const auto discovery = scanPlaylists(roots);
-    const auto existing = read_device_playlists(*snapshot_->database);
+    if (discovery.incomplete) {
+        if (error && !discovery.unreadable_path.empty())
+            *error = text("Die Playlist-Quelle konnte nicht vollständig gelesen werden.\n%1",
+                          "The playlist source could not be read completely.\n%1")
+                         .arg(QString::fromStdString(discovery.unreadable_path));
+        return false;
+    }
+    if (discovery.playlists.empty()) {
+        if (error) *error = text("Keine Playlist-Dateien gefunden.", "No playlist files found.");
+        return false;
+    }
+    if (selection_only) {
+        if (!showPlaylistSelectionDialog(discovery) || playlist_sync_selection_.empty()) return false;
+    } else {
+        playlist_sync_restrict_ = false;
+        playlist_sync_selection_.clear();
+    }
+    if (snapshot_ != source || busy_ || transfer_->progress().active()) {
+        if (error) *error = text("Der iPod wurde geändert. Bitte die Playlist-Vorschau erneut öffnen.",
+                                 "The iPod changed. Open the playlist preview again.");
+        return false;
+    }
     SyncPlaylistPlannerInput input;
     input.discovery = &discovery;
-    input.existingPlaylists = existing;
-    input.sourcePathToDbTrackId = playlist_source_map(*snapshot_->database, discovery.media_paths);
+    input.existingPlaylists = read_device_playlists(*source->database);
+    input.sourcePathToDbTrackId = playlist_source_map(*source->database, discovery.media_paths);
     for (const auto& path : discovery.media_paths) input.validSourcePaths.insert(path);
     applyPlaylistSyncScope(&input);
     const auto plan = build_sync_playlist_plan(input);
-    if (plan.empty()) {
+    if (plan.empty() && plan.held.empty()) {
         if (error) *error = text("Der Plan ändert nichts.", "The plan changes nothing.");
         return false;
     }
-    // Build the database draft.
-    SyncPlaylistCommitInput commit_input;
-    commit_input.database = snapshot_->database.get();
-    commit_input.plan = &plan;
-    commit_input.databaseId = static_cast<std::uint32_t>(snapshot_->database->index.database_id);
-    commit_input.timestampUnix = static_cast<std::int64_t>(std::time(nullptr));
-    commit_input.deviceTime = read_device_time(*root, snapshot_->source_path);
-    for (const auto& dataset : snapshot_->database->index.datasets)
-        if (dataset.type == 3) { commit_input.mirrorIntoDataset3 = true; break; }
-    const auto draft = build_sync_playlist_commit(commit_input);
+    if (!showPlaylistSyncDialog(plan)) return false;
+    if (snapshot_ != source || busy_ || transfer_->progress().active()) {
+        if (error) *error = text("Der iPod wurde geändert. Bitte die Playlist-Vorschau erneut öffnen.",
+                                 "The iPod changed. Open the playlist preview again.");
+        return false;
+    }
+    // Playlist-only edits use the database route: no media file is removed,
+    // and the reviewed source must still match under the device writer lock.
+    std::optional<SyncPlaylistCommitDraft> draft;
+    try {
+        setBusy(true);
+        const auto reset = qScopeGuard([this] { setBusy(false); });
+        draft = run_background_operation(this, text("Playlists werden gespeichert…", "Saving playlists…"),
+            [source, root = *root, plan] {
+                SyncPlaylistCommitInput commit_input;
+                commit_input.database = source->database.get();
+                commit_input.plan = &plan;
+                commit_input.databaseId = static_cast<std::uint32_t>(source->database->index.database_id);
+                commit_input.timestampUnix = static_cast<std::int64_t>(std::time(nullptr));
+                commit_input.deviceTime = read_device_time(root, source->source_path);
+                for (const auto& dataset : source->database->index.datasets)
+                    if (dataset.type == 3) { commit_input.mirrorIntoDataset3 = true; break; }
+                auto draft = build_sync_playlist_commit(commit_input);
+                if (draft && draft->skipped == 0)
+                    (void)ipod::commit_database_edit(ipod::inspect_device(root), source->database->bytes(), draft->database);
+                return draft;
+            });
+    } catch (const std::exception& failure) {
+        if (error) *error = QString::fromUtf8(failure.what());
+        return false;
+    }
     if (!draft) {
         if (error) *error = text("Der Datenbank-Entwurf konnte nicht gebaut werden.",
                                  "The database draft could not be built.");
         return false;
     }
-    // Playlist-only edits use the database route: no media file is removed,
-    // and the reviewed source must still match under the device writer lock.
-    setBusy(true);
-    try {
-        const auto device = ipod::inspect_device(*root);
-        (void)ipod::commit_database_edit(device, snapshot_->database->bytes(), draft->database);
-    } catch (const std::exception& failure) {
-        setBusy(false);
-        if (error) *error = QString::fromUtf8(failure.what());
+    if (draft->skipped) {
+        if (error) *error = text("Die Playlist-Änderungen konnten nicht vollständig vorbereitet werden. Es wurde nichts gespeichert.",
+                                 "The playlist changes could not be prepared completely. Nothing was saved.");
         return false;
     }
-    setBusy(false);
     statusBar()->showMessage(text("%1 hinzugefügt, %2 bearbeitet, %3 entfernt.",
                                  "%1 added, %2 edited, %3 removed.")
                                 .arg(static_cast<qulonglong>(draft->added.size()))
                                 .arg(static_cast<qulonglong>(draft->edited.size()))
                                 .arg(static_cast<qulonglong>(draft->removed.size())), 6000);
-    openDatabase(path(snapshot_->source_path));
+    openDatabase(path(source->source_path));
     return true;
 }
 
@@ -9564,7 +9611,7 @@ void Window::seekPlayback(int per_mille) {
     refreshPlaybackBar();
 }
 void Window::updatePlaylistActions() {
-    const bool device_selected = !busy_ && currentPage() == kPageDevice && device_playlist_mode_ &&
+    const bool device_selected = !busy_ && !transfer_->progress().active() && currentPage() == kPageDevice && device_playlist_mode_ &&
         device_playlists_ && device_playlists_->currentItem() && device_playlists_->currentItem()->data(Qt::UserRole).isValid();
     for (const char* name : {"devicePlaylistInspect", "devicePlaylistEdit"})
         if (auto* action = findChild<QAction*>(name)) action->setEnabled(device_selected);

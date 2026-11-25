@@ -90,12 +90,16 @@ struct ScannedPlaylistFile {
 // file of the allowed roots, deduplicated by stable path key and sorted by it.
 // A folder that cannot be walked leaves the scan incomplete instead of failing it.
 std::vector<ScannedPlaylistFile> scan_playlist_files(const std::vector<MediaFolderEntry>& roots,
-                                                     bool& incomplete, const std::stop_token& stop) {
+                                                     SyncPlaylistDiscovery& discovery, const std::stop_token& stop) {
     std::vector<ScannedPlaylistFile> files;
     std::set<std::string> seen;
+    const auto unreadable = [&](const std::filesystem::path& path) {
+        discovery.incomplete = true;
+        if (discovery.unreadable_path.empty()) discovery.unreadable_path = utf8_of(path);
+    };
     for (const auto& entry : roots) {
         if (stop.stop_requested()) {
-            incomplete = true;
+            discovery.incomplete = true;
             break;
         }
         if (!allows_playlist_scan(entry)) continue;
@@ -111,20 +115,21 @@ std::vector<ScannedPlaylistFile> scan_playlist_files(const std::vector<MediaFold
         std::error_code error;
         if (entry.recurse) {
             std::filesystem::recursive_directory_iterator iterator(
-                root, std::filesystem::directory_options::skip_permission_denied, error);
+                root, error);
             const std::filesystem::recursive_directory_iterator end;
             if (error) {
-                error.clear();
-                incomplete = true;
+                unreadable(root);
                 continue;
             }
             while (iterator != end) {
                 if (stop.stop_requested()) {
-                    incomplete = true;
+                    discovery.incomplete = true;
                     return files;
                 }
+                const auto path = iterator->path();
                 const auto is_directory = iterator->is_directory(error);
                 if (error) {
+                    unreadable(path);
                     error.clear();
                 } else if (is_directory) {
                     if (iterator->path().filename() == L".AppleDouble")
@@ -134,29 +139,30 @@ std::vector<ScannedPlaylistFile> scan_playlist_files(const std::vector<MediaFold
                 }
                 iterator.increment(error);
                 if (error) {
-                    error.clear();
+                    unreadable(path);
                     break;
                 }
             }
         } else {
             std::filesystem::directory_iterator iterator(
-                root, std::filesystem::directory_options::skip_permission_denied, error);
+                root, error);
             const std::filesystem::directory_iterator end;
             if (error) {
-                error.clear();
-                incomplete = true;
+                unreadable(root);
                 continue;
             }
             while (iterator != end) {
                 if (stop.stop_requested()) {
-                    incomplete = true;
+                    discovery.incomplete = true;
                     return files;
                 }
-                if (iterator->is_regular_file(error) && !error) collect(iterator->path());
+                const auto path = iterator->path();
+                if (iterator->is_regular_file(error) && !error) collect(path);
+                if (error) unreadable(path);
                 error.clear();
                 iterator.increment(error);
                 if (error) {
-                    error.clear();
+                    unreadable(root);
                     break;
                 }
             }
@@ -211,9 +217,7 @@ SyncPlaylistDiscovery discover_sync_playlist_files(const std::vector<MediaFolder
                                                    const SyncPlaylistProgress& progress) {
     // discover_sync_playlist_files of sync_playlist_files.py:71-130.
     SyncPlaylistDiscovery discovery;
-    bool incomplete = false;
-    const auto files = scan_playlist_files(roots, incomplete, stop);
-    discovery.incomplete = incomplete;
+    const auto files = scan_playlist_files(roots, discovery, stop);
     discovery.source_playlist_ids.reserve(files.size());
     for (const auto& file : files)
         discovery.source_playlist_ids.push_back(sync_playlist_file_id_from_key(file.key));
@@ -238,7 +242,8 @@ SyncPlaylistDiscovery discover_sync_playlist_files(const std::vector<MediaFolder
             parsed[index].parsed = true;
             total_entries += parsed[index].raw_paths.size();
         } catch (const std::exception&) {
-            // A file that cannot be parsed is skipped; the rest of the scan goes on.
+            discovery.incomplete = true;
+            if (discovery.unreadable_path.empty()) discovery.unreadable_path = utf8_of(files[index].path);
         }
     }
 
@@ -258,13 +263,19 @@ SyncPlaylistDiscovery discover_sync_playlist_files(const std::vector<MediaFolder
         playlist.total_entries = parsed[index].raw_paths.size();
         for (const auto& raw_path : parsed[index].raw_paths) {
             if (progress) progress("entries", ++resolved_entries, total_entries);
+            if (stop.stop_requested()) {
+                discovery.incomplete = true;
+                return discovery;
+            }
             if (!is_media_path(path_from_utf8(raw_path), include_video)) {
                 ++playlist.skipped_entries;
+                playlist.skipped_paths.push_back(raw_path);
                 continue;
             }
             const auto resolved = resolve_existing_playlist_path(raw_path);
             if (!resolved) {
                 ++playlist.skipped_entries;
+                playlist.skipped_paths.push_back(raw_path);
                 continue;
             }
             auto normalized = stable_path_key(path_from_utf8(*resolved));

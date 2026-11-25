@@ -33,6 +33,7 @@
 #include <QItemSelection>
 #include <QItemSelectionModel>
 #include <QProgressBar>
+#include <QPlainTextEdit>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
@@ -64,6 +65,7 @@
 #include <QTreeView>
 #include <algorithm>
 #include <iostream>
+#include <source_location>
 
 using namespace deintunes::ipod;
 using namespace deintunes::desktop;
@@ -168,10 +170,11 @@ Bytes database(std::size_t count, const std::vector<std::string>& extra_playlist
     root.insert(root.end(), podcast_ds.begin(), podcast_ds.end()); root.insert(root.end(), artist_ds.begin(), artist_ds.end()); root.insert(root.end(), category_ds.begin(), category_ds.end());
     put(root, 8, static_cast<std::uint32_t>(root.size())); return root;
 }
-void settle(Window& window) {
+void settle(Window& window, const std::source_location caller = std::source_location::current()) {
     QElapsedTimer timer; timer.start();
     do { QApplication::processEvents(QEventLoop::AllEvents, 20); QThread::msleep(1); } while (window.busy() && timer.elapsed() < 10000);
-    require(!window.busy(), "Qt viewer operation timed out");
+    if (window.busy())
+        throw std::runtime_error("Qt viewer operation timed out at line " + std::to_string(caller.line()));
 }
 void checks() {
     QTemporaryDir temporary(QDir::tempPath() + "/deintunes-qt-test-XXXXXX"); temporary.setAutoRemove(false);
@@ -2353,6 +2356,145 @@ void checks() {
     }
 }
 
+void playlist_sync_confirmation_workflow() {
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create the isolated playlist sync profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    const auto folder = profile.filePath("PC");
+    const auto device = profile.filePath("device/iPod_Control/iTunes");
+    require(QDir().mkpath(folder) && QDir().mkpath(device), "Cannot create the playlist sync fixture");
+    const auto write = [](const QString& name, const QByteArray& bytes) {
+        QFile file(name);
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+    };
+    const auto read = [](const QString& name) {
+        QFile file(name);
+        if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Cannot read the playlist sync fixture");
+        return file.readAll();
+    };
+    for (int i = 1; i <= 3; ++i)
+        require(write(folder + QStringLiteral("/Track %1.mp3").arg(i), "playlist reference"),
+                "Cannot create a referenced PC file");
+    const auto playlist_file = folder + "/Reviewed.m3u8";
+    const auto database_file = device + "/iTunesDB";
+    const auto initial = database(5);
+    const auto initial_bytes = QByteArray(reinterpret_cast<const char*>(initial.data()), initial.size());
+    require(write(playlist_file, "#EXTM3U\nTrack 1.mp3\n") && write(database_file, initial_bytes),
+            "Cannot write the playlist sync inputs");
+    SettingsStore settings;
+    settings.load();
+    settings.setMediaFolders(QJsonArray{QJsonObject{{"directory", folder}, {"recurse", true},
+        {"media_types", QJsonArray{"music", "playlists"}}}});
+    QString settings_error;
+    require(settings.save(settings_error), qPrintable(settings_error));
+    Window window(false);
+    window.show(); window.openDatabase(database_file); settle(window);
+    auto* action = window.findChild<QAction*>("playlistTransfer");
+    auto* scope = window.findChild<QComboBox*>("playlistSyncScope");
+    require(action && action->isEnabled() && scope, "Playlist sync is unavailable for an isolated device");
+    scope->setCurrentIndex(0);
+
+    // Exercise the production menu, review dialog and worker, including changes
+    // made by another program while the review is visible.
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        scope->setCurrentIndex(attempt == 0 ? 1 : 0);
+        if (attempt == 2) {
+            require(QDir().mkpath(folder + "/Other") && write(folder + "/Other/Track 2.mp3", "another PC file") &&
+                        write(playlist_file, "#EXTM3U\nTrack 2.mp3\nOther/Track 2.mp3\nMissing.mp3\n"),
+                    "Cannot create unmatched and ambiguous playlist entries");
+        }
+        if (attempt == 3)
+            require(write(playlist_file, "#EXTM3U\nTrack 2.mp3\nTrack 3.mp3\n"), "Cannot restore the complete playlist");
+        const auto before_review = read(database_file);
+        bool preview_seen = false, worker_seen = false, mutation_done = false;
+        bool held_only = false;
+        QString warning, details;
+        QByteArray external_database;
+        QTimer driver;
+        QObject::connect(&driver, &QTimer::timeout, &window, [&] {
+            auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!modal) return;
+            if (modal->objectName() == QLatin1String("playlistSyncSelectDialog")) {
+                mutation_done = write(playlist_file, "#EXTM3U\nTrack 3.mp3\n");
+                if (auto* accept = modal->findChild<QPushButton*>("playlistSyncSelectAccept")) accept->click();
+                else modal->reject();
+                return;
+            }
+            if (modal->objectName() == QLatin1String("backgroundOperationDialog")) {
+                worker_seen = window.busy();
+                return;
+            }
+            if (auto* message = qobject_cast<QMessageBox*>(modal)) {
+                warning = message->text();
+                message->reject();
+                return;
+            }
+            if (modal->objectName() != QLatin1String("playlistSyncDialog") || preview_seen) return;
+            preview_seen = true;
+            if (auto* rows = modal->findChild<QPlainTextEdit*>("playlistSyncRows")) details = rows->toPlainText();
+            if (attempt == 2) {
+                held_only = !modal->findChild<QPushButton*>("playlistSyncApply");
+                modal->reject();
+                return;
+            }
+            if (attempt == 0) { modal->reject(); return; }
+            if (attempt == 1) {
+                // The approved one-track plan must not be silently rebuilt as
+                // this two-track version after Apply is pressed.
+                mutation_done = write(playlist_file, "#EXTM3U\nTrack 2.mp3\nTrack 3.mp3\n");
+            } else {
+                const auto external = database(6);
+                external_database = QByteArray(reinterpret_cast<const char*>(external.data()), external.size());
+                mutation_done = write(database_file, external_database);
+            }
+            if (auto* apply = modal->findChild<QPushButton*>("playlistSyncApply")) apply->click();
+            else modal->reject();
+        });
+        driver.start(5);
+        action->trigger();
+        driver.stop();
+        require(preview_seen, "Playlist sync bypassed its review dialog");
+        if (attempt == 0) {
+            require(mutation_done && details.contains("Track 1") && !details.contains("Track 3") &&
+                        !worker_seen && read(database_file) == initial_bytes,
+                    "The selection was rescanned or cancelling the preview wrote a database");
+            require(write(playlist_file, "#EXTM3U\nTrack 1.mp3\n"), "Cannot restore the playlist after selection");
+            continue;
+        }
+        if (attempt == 2) {
+            require(held_only && !worker_seen && warning.isEmpty() && read(database_file) == before_review &&
+                        details.contains("Missing.mp3", Qt::CaseInsensitive) &&
+                        details.contains("Other", Qt::CaseInsensitive) &&
+                        details.count("Track 2.mp3", Qt::CaseInsensitive) == 2,
+                    "An incomplete playlist was writable or its missing/ambiguous references were hidden");
+            continue;
+        }
+        require(mutation_done && worker_seen, "The playlist sync mutation/GUI heartbeat check did not run");
+        if (attempt == 1) {
+            require(warning.isEmpty(), qPrintable(warning));
+            settle(window);
+            const auto saved = read_database_file(fs_path(database_file));
+            bool reviewed = false;
+            for (const auto& playlist : saved.playlists) {
+                if (playlist.dataset_type != 2) continue;
+                bool title = false;
+                for (const auto& object : playlist.record.metadata)
+                    if (object.type == 1 && object.text == "Reviewed") title = true;
+                if (!title) continue;
+                reviewed = playlist.entries.size() == 1 &&
+                    std::get<std::uint64_t>(*saved.field(playlist.entries[0].record.chunk, "track_id")) == 1;
+            }
+            require(reviewed, "Playlist sync wrote the changed source file instead of the approved plan");
+        } else {
+            require(details.contains("1. Track 2") && details.contains("2. Track 3") && details.contains("Track 1") &&
+                        warning.contains(QStringLiteral("database changed")) && !window.busy() &&
+                        read(database_file) == external_database,
+                    "A stale playlist preview overwrote another writer or left the GUI busy");
+        }
+    }
+    window.close();
+}
+
 void smart_playlist_window_workflow() {
     QTemporaryDir profile;
     require(profile.isValid(), "Cannot create isolated Smart Playlist profile");
@@ -2545,10 +2687,21 @@ void podcast_series_window_workflow() {
 }
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
-    if (application.arguments().contains(QStringLiteral("--podcast-series"))) {
-        try { podcast_series_window_workflow(); return 0; }
-        catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+    const auto requested = application.arguments().value(1);
+    const std::pair<QString, void(*)()> workflows[]{
+        {QStringLiteral("--viewer"), checks},
+        {QStringLiteral("--playlist-sync"), playlist_sync_confirmation_workflow},
+        {QStringLiteral("--smart-playlist"), smart_playlist_window_workflow},
+        {QStringLiteral("--local-cover"), local_cover_workflow},
+        {QStringLiteral("--podcast-series"), podcast_series_window_workflow},
+    };
+    try {
+        for (const auto& [name, run] : workflows) {
+            if (!requested.isEmpty() && requested != name) continue;
+            run();
+            if (!requested.isEmpty()) return 0;
+        }
+        return requested.isEmpty() ? 0 : 2;
     }
-    try { checks(); smart_playlist_window_workflow(); local_cover_workflow(); podcast_series_window_workflow(); std::cout << "Validated Qt model invariants, real DB loading, virtual rows, filters, playlists, Unicode, themes, sidebar pages, embedded covers, the podcast tree, failures and lifecycle\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

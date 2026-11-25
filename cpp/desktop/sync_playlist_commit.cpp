@@ -258,6 +258,14 @@ std::optional<SyncPlaylistCommitDraft> build_sync_playlist_commit(
     if (edits.empty()) return std::nullopt;
     const auto composed = ipod::rebuild_database_lists(database.bytes(), edits, {}, {}, stop);
     draft.database = composed.draft.bytes;
+    // Dataset-3 mirrors are copies of one user playlist, not extra changes.
+    const auto distinct = [](auto& ids) {
+        std::set<std::uint64_t> seen;
+        std::erase_if(ids, [&seen](auto id) { return !seen.insert(id).second; });
+    };
+    distinct(draft.added);
+    distinct(draft.edited);
+    distinct(draft.removed);
     if (draft.empty()) return std::nullopt;
     return draft;
 }

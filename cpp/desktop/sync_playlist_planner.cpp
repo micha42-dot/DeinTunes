@@ -122,11 +122,13 @@ PlannedPlaylist playlist_payload(const SyncPlaylistFile& source,
     payload.title = source.title;
     payload.sourcePath = source.source_path;
     payload.totalEntries = source.total_entries;
+    payload.skippedPaths = source.skipped_paths;
     std::size_t unresolved = 0;
     for (const auto& item : source.items) {
         const auto resolved = index.resolve_playlist_source(item.source_path);
         if (!resolved) {
             ++unresolved;
+            payload.skippedPaths.push_back(item.source_path);
             continue;
         }
         payload.items.push_back({resolved->sourcePath, resolved->dbTrackId});
@@ -174,8 +176,13 @@ SyncPlaylistPlan build_sync_playlist_plan(const SyncPlaylistPlannerInput& input)
     for (const auto& existing : input.existingPlaylists) {
         if (existing.master) continue;
         if (!existing.playlistId) continue;
-        existing_by_id.emplace(existing.playlistId, &existing);
-        if (is_managed_sync_playlist_id(existing.playlistId))
+        const auto [position, inserted] = existing_by_id.emplace(existing.playlistId, &existing);
+        // The primary row defines the user playlist even when its dataset-3
+        // mirror appears earlier in the physical database.
+        if (!inserted && existing.datasetType == 2 && position->second->datasetType != 2)
+            position->second = &existing;
+        if (is_managed_sync_playlist_id(existing.playlistId) && !existing.smart &&
+            !existing.category && !existing.podcast && !existing.folder)
             managed_existing.emplace(existing.playlistId, &existing);
     }
     const std::set<std::uint64_t> current_ids(input.discovery->source_playlist_ids.begin(),
@@ -187,15 +194,28 @@ SyncPlaylistPlan build_sync_playlist_plan(const SyncPlaylistPlannerInput& input)
         auto payload = playlist_payload(source, index);
         const auto existing = existing_by_id.find(source.playlist_id);
         if (existing == existing_by_id.end()) {
+            if (payload.items.empty()) {
+                plan.held.push_back(std::move(payload));
+                continue;
+            }
             plan.toAdd.push_back(std::move(payload));
             continue;
         }
+        if (existing->second->master || existing->second->smart || existing->second->category ||
+            existing->second->podcast || existing->second->folder) continue;
         payload.isNew = false;
+        if (payload.skippedEntries || (payload.items.empty() && !existing->second->trackIds.empty())) {
+            plan.held.push_back(std::move(payload));
+            continue;
+        }
         if (playlist_needs_update(*existing->second, payload, index))
             plan.toEdit.push_back(std::move(payload));
     }
-    for (const auto& [id, existing] : managed_existing)
-        if (!current_ids.contains(id)) plan.toRemove.push_back(*existing);
+    // A selective or incomplete scan says nothing about missing source files
+    // outside the chosen/read scope. It cannot authorize their removal.
+    if (!input.restrictToSelection && !input.discovery->incomplete)
+        for (const auto& [id, existing] : managed_existing)
+            if (!current_ids.contains(id)) plan.toRemove.push_back(*existing);
     return plan;
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "device_playlist_edit.hpp"
+#include "background_operation.hpp"
 #include "playlist_rules_dialog.hpp"
+#include "deintunes/ipod/device_write.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include "deintunes/ipod/record_codec.hpp"
 #include <QApplication>
@@ -9,8 +11,12 @@
 #include <QJsonObject>
 #include <QDateTime>
 #include <QTimeZone>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <iostream>
 #include <set>
+#include <thread>
 using namespace deintunes::desktop::qt;
 namespace {
 namespace ipod = deintunes::ipod;
@@ -125,9 +131,75 @@ void checks() {
     require(device_playlist_payload(reordered, 100).value("Title") == "Reordered", "Device playlist rename was ignored");
     require(std::equal(db.bytes().begin(), db.bytes().end(), original.begin(), original.end()), "Playlist authoring mutated the source snapshot");
 }
+
+void background_write_checks() {
+    QTemporaryDir temporary;
+    require(temporary.isValid(), "Cannot create the isolated playlist device");
+    const auto root_text = temporary.path() + "/device";
+    require(QDir().mkpath(root_text + "/iPod_Control/iTunes"), "Cannot create the playlist database directory");
+    const auto file_text = root_text + "/iPod_Control/iTunes/iTunesDB";
+    const auto original = fixture();
+    {
+        QFile file(file_text);
+        require(file.open(QIODevice::WriteOnly), "Cannot write the playlist database");
+        require(file.write(reinterpret_cast<const char*>(original.data()), original.size()) ==
+                    static_cast<qint64>(original.size()), "Cannot finish the playlist database");
+    }
+#ifdef _WIN32
+    const auto root = std::filesystem::path(root_text.toStdWString());
+#else
+    const auto root = std::filesystem::path(root_text.toStdString());
+#endif
+    const auto gui_thread = std::this_thread::get_id();
+    bool heartbeat_seen = false, close_refused = false;
+    QTimer heartbeat;
+    QObject::connect(&heartbeat, &QTimer::timeout, [&] {
+        heartbeat_seen = std::this_thread::get_id() == gui_thread;
+        if (auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            if (modal->objectName() != QLatin1String("backgroundOperationDialog")) return;
+            modal->reject();
+            close_refused = modal->isVisible();
+        }
+    });
+    heartbeat.start(0);
+    const auto result = run_background_operation(nullptr, "Saving playlist", [root, original, gui_thread] {
+        require(std::this_thread::get_id() != gui_thread, "Playlist I/O still runs on the GUI thread");
+        const auto db = ipod::read_database(original);
+        auto payload = device_playlist_payload(db, 100);
+        payload.insert("Title", "Saved on worker");
+        const std::vector<std::uint64_t> members{3, 1, 1};
+        const auto draft = edit_device_playlist(db, 100, payload, members,
+            ipod::DeviceTimeContext::utc(), october(8));
+        return ipod::commit_database_edit(ipod::inspect_device(root), db.bytes(), draft.database.bytes);
+    });
+    heartbeat.stop();
+    require(heartbeat_seen && close_refused, "The GUI stopped processing events or abandoned an active playlist write");
+    const auto saved = ipod::read_database_file(result.database);
+    require(device_playlist_payload(saved, 100).value("Title") == "Saved on worker",
+            "The background playlist edit did not reach the device database");
+    require(std::filesystem::is_regular_file(result.backup), "The background edit omitted the previous database backup");
+    for (const auto& row : saved.playlists) if (number(saved, row.record.chunk, "playlist_id") == 100)
+        require(row.entries.size() == 3 && number(saved, row.entries[0].record.chunk, "track_id") == 3 &&
+                    number(saved, row.entries[1].record.chunk, "track_id") == 1 &&
+                    number(saved, row.entries[2].record.chunk, "track_id") == 1,
+                "Background save changed the reviewed order or dropped repeated entries");
+    bool stale_refused = false;
+    try {
+        run_background_operation(nullptr, "Saving stale playlist", [root, original] {
+            (void)ipod::commit_database_edit(ipod::inspect_device(root), original, original);
+        });
+    } catch (const std::runtime_error& error) {
+        stale_refused = std::string(error.what()).find("database changed") != std::string::npos;
+    }
+    require(stale_refused && !QApplication::activeModalWidget(),
+            "A stale background write was accepted, hid its exception, or left a blocking dialog");
+    const auto retained = ipod::read_database_file(result.database);
+    require(std::equal(saved.bytes().begin(), saved.bytes().end(), retained.bytes().begin(), retained.bytes().end()),
+            "The rejected stale background edit changed the saved device database");
+}
 }
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
-    try { checks(); std::cout << "Validated native device playlist inspection, editor roundtrip, real criteria, mirrors, ordering and preservation\n"; return 0; }
+    try { checks(); background_write_checks(); std::cout << "Validated device playlist rules, mirrors, ordering, background disk writes, responsive GUI and stale-write refusal\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

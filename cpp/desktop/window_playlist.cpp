@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "window.hpp"
 #include "device_playlist_edit.hpp"
+#include "background_operation.hpp"
 #include "playlist_rules_dialog.hpp"
 #include "podcast_sync.hpp"
 #include "deintunes/ipod/device_write.hpp"
@@ -19,6 +20,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QMessageBox>
+#include <QScopeGuard>
 #include <ctime>
 #include <set>
 
@@ -31,9 +33,33 @@ void Window::copyLocalSmartPlaylistToDevice() {
         !selected || !selected->data(Qt::UserRole + 2).toBool()) return;
     const auto id = selected->data(Qt::UserRole).toULongLong();
     const auto payload = selected->data(Qt::UserRole + 3).toJsonObject();
+    const auto run = [this](const QString& title, auto operation) {
+        setBusy(true);
+        const auto reset = qScopeGuard([this] { setBusy(false); });
+        return run_background_operation(this, title, std::move(operation));
+    };
     try {
-        const auto draft = copy_smart_playlist_to_device(*source->database, id, payload,
-            read_device_time(*root, source->source_path), std::time(nullptr));
+        auto [draft, members] = run(text("Playlist wird geprüft…", "Checking playlist…"), [source, root = *root, id, payload] {
+            auto draft = copy_smart_playlist_to_device(*source->database, id, payload,
+                read_device_time(root, source->source_path), std::time(nullptr));
+            std::vector<std::uint32_t> members;
+            if (draft.database.content_changed) {
+                const auto result = ipod::read_database(draft.database.bytes);
+                for (const auto& list : result.playlists) {
+                    if (list.dataset_type != 2) continue;
+                    const auto playlist_id = result.field(list.record.chunk, "playlist_id");
+                    if (!playlist_id || !std::holds_alternative<std::uint64_t>(*playlist_id) ||
+                        std::get<std::uint64_t>(*playlist_id) != id) continue;
+                    for (const auto& entry : list.entries) {
+                        const auto field = result.field(entry.record.chunk, "track_id");
+                        if (field && std::holds_alternative<std::uint64_t>(*field))
+                            members.push_back(static_cast<std::uint32_t>(std::get<std::uint64_t>(*field)));
+                    }
+                    break;
+                }
+            }
+            return std::make_pair(std::move(draft), std::move(members));
+        });
         if (!draft.database.content_changed) {
             statusBar()->showMessage(text("Die Playlist ist aktuell.", "The playlist is up to date."), 5000);
             return;
@@ -42,21 +68,6 @@ void Window::copyLocalSmartPlaylistToDevice() {
             "„%1“ als intelligente Playlist auf dem iPod speichern?\n\n%2 Titel werden hinzugefügt und %3 Titel aus der Playlist entfernt. Die Regeln werden auf die Mediathek des iPods angewendet.",
             "Save “%1” as a Smart Playlist on this iPod?\n\nAdd %2 tracks and remove %3 tracks from the playlist. The rules use the iPod library.")
             .arg(payload.value("Title").toString()).arg(draft.added.size()).arg(draft.removed.size());
-        const auto result = ipod::read_database(draft.database.bytes);
-        std::vector<std::uint32_t> members;
-        for (const auto& list : result.playlists) {
-            if (list.dataset_type != 2) continue;
-            const auto playlist_id = result.field(list.record.chunk, "playlist_id");
-            if (!playlist_id || !std::holds_alternative<std::uint64_t>(*playlist_id) ||
-                std::get<std::uint64_t>(*playlist_id) != id)
-                continue;
-            for (const auto& entry : list.entries) {
-                const auto field = result.field(entry.record.chunk, "track_id");
-                if (field && std::holds_alternative<std::uint64_t>(*field))
-                    members.push_back(static_cast<std::uint32_t>(std::get<std::uint64_t>(*field)));
-            }
-            break;
-        }
         QHash<std::uint32_t, QString> titles;
         for (const auto& track : source->tracks)
             if (track.title) titles.insert(track.id, QString::fromStdString(*track.title));
@@ -76,10 +87,12 @@ void Window::copyLocalSmartPlaylistToDevice() {
             details << text("Aus der Playlist entfernt", "Removed from the playlist") + QLatin1Char('\n') + names(draft.removed);
         if (!details.isEmpty()) confirm.setDetailedText(details.join(QStringLiteral("\n\n")));
         if (confirm.exec() != QMessageBox::Yes) return;
-        setBusy(true);
-        try { (void)ipod::commit_database_edit(ipod::inspect_device(*root), source->database->bytes(), draft.database.bytes); }
-        catch (...) { setBusy(false); throw; }
-        setBusy(false);
+        if (device_snapshot_ != source || busy_ || transfer_->progress().active())
+            throw std::runtime_error(text("Der iPod wurde geändert. Bitte die Playlist erneut prüfen.",
+                "The iPod changed. Review the playlist again.").toStdString());
+        run(text("Playlist wird gespeichert…", "Saving playlist…"), [source, root = *root, bytes = std::move(draft.database.bytes)] {
+            (void)ipod::commit_database_edit(ipod::inspect_device(root), source->database->bytes(), bytes);
+        });
         setPage(kPageDevice);
         device_playlist_after_reload_ = id;
 #ifdef _WIN32
@@ -96,26 +109,38 @@ void Window::inspectDevicePlaylist(bool edit) {
     const auto source = device_snapshot_;
     auto* selected = device_playlists_ ? device_playlists_->currentItem() : nullptr;
     const auto root = deviceRoot();
-    if (busy_ || currentPage() != kPageDevice || !source || !source->database || !root ||
+    if (busy_ || transfer_->progress().active() || currentPage() != kPageDevice || !source || !source->database || !root ||
         !selected || !selected->data(Qt::UserRole).isValid()) return;
     const auto id = selected->data(Qt::UserRole).toULongLong();
     const auto playlist = std::find_if(source->playlists.begin(), source->playlists.end(), [id](const auto& row) { return row.id == id; });
     if (playlist == source->playlists.end()) return;
+    const auto run = [this](const QString& title, auto operation) {
+        setBusy(true);
+        const auto reset = qScopeGuard([this] { setBusy(false); });
+        return run_background_operation(this, title, std::move(operation));
+    };
     try {
         auto payload = device_playlist_payload(*source->database, id);
         const auto commit = [&](const QJsonObject& result, const std::vector<std::uint64_t>& members) {
-            const auto draft = edit_device_playlist(*source->database, id, result, members,
-                read_device_time(*root, source->source_path), std::time(nullptr));
+            if (device_snapshot_ != source || busy_ || transfer_->progress().active())
+                throw std::runtime_error(text("Der iPod wurde geändert. Bitte die Playlist erneut prüfen.",
+                    "The iPod changed. Review the playlist again.").toStdString());
+            auto draft = run(text("Playlist wird geprüft…", "Checking playlist…"), [source, root = *root, id, result, members] {
+                return edit_device_playlist(*source->database, id, result, members,
+                    read_device_time(root, source->source_path), std::time(nullptr));
+            });
             if (!draft.database.content_changed) return true;
             const auto question = text("„%1“ auf dem iPod ändern?\n\n%2 Titel hinzufügen, %3 Titel aus der Playlist entfernen.\nName und Reihenfolge werden wie angezeigt gespeichert.",
                 "Change “%1” on this iPod?\n\nAdd %2 tracks; remove %3 tracks from the playlist.\nSave the name and order shown.")
                 .arg(result.value("Title").toString()).arg(draft.added.size()).arg(draft.removed.size());
             if (QMessageBox::question(this, text("Playlist speichern", "Save playlist"), question,
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return false;
-            setBusy(true);
-            try { (void)ipod::commit_database_edit(ipod::inspect_device(*root), source->database->bytes(), draft.database.bytes); }
-            catch (...) { setBusy(false); throw; }
-            setBusy(false);
+            if (device_snapshot_ != source || busy_ || transfer_->progress().active())
+                throw std::runtime_error(text("Der iPod wurde geändert. Bitte die Playlist erneut prüfen.",
+                    "The iPod changed. Review the playlist again.").toStdString());
+            run(text("Playlist wird gespeichert…", "Saving playlist…"), [source, root = *root, bytes = std::move(draft.database.bytes)] {
+                (void)ipod::commit_database_edit(ipod::inspect_device(root), source->database->bytes(), bytes);
+            });
             device_playlist_after_reload_ = id;
 #ifdef _WIN32
             openDatabase(QString::fromStdWString(source->source_path.native()));
@@ -156,9 +181,12 @@ void Window::inspectDevicePlaylist(bool edit) {
             auto* row = new QListWidgetItem(QString::fromStdString(track.title.value_or("")) + QStringLiteral(" — ") + QString::fromStdString(track.artist.value_or("")), target);
             row->setData(Qt::UserRole, track.id);
         };
+        QHash<std::uint32_t, const LibraryTrack*> track_index;
+        track_index.reserve(static_cast<qsizetype>(source->tracks.size()));
+        for (const auto& track : source->tracks) track_index.insert(track.id, &track);
         for (const auto track_id : playlist->track_ids) {
-            const auto track = std::find_if(source->tracks.begin(), source->tracks.end(), [track_id](const auto& row) { return row.id == track_id; });
-            if (track == source->tracks.end()) throw std::runtime_error("The playlist refers to a missing device track");
+            const auto track = track_index.value(track_id, nullptr);
+            if (!track) throw std::runtime_error("The playlist refers to a missing device track");
             append(list, *track);
         }
         layout->addWidget(list, 1);

@@ -86,11 +86,13 @@ struct PlannedPlaylist {
     std::size_t totalEntries = 0;
     std::size_t skippedEntries = 0;
     std::vector<PlannedPlaylistItem> items;
+    std::vector<std::string> skippedPaths;
 };
 
 struct SyncPlaylistPlan {
     std::vector<PlannedPlaylist> toAdd, toEdit;
     std::vector<DevicePlaylistFacts> toRemove;
+    std::vector<PlannedPlaylist> held;
     bool empty() const noexcept { return toAdd.empty() && toEdit.empty() && toRemove.empty(); }
     std::size_t count() const noexcept { return toAdd.size() + toEdit.size() + toRemove.size(); }
 };
