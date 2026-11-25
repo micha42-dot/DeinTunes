@@ -13,7 +13,7 @@
 namespace deintunes::desktop::qt {
 
 struct BackupSnapshot {
-    QString id;        // directory name, "YYYY-MM-DD_HH-MM-SS"
+    QString id;        // "<device>/<timestamp>", relative to the backup directory
     QString label;     // device label from the manifest
     QString created;   // ISO-8601 text from the manifest
     QString size;      // format_storage_size(bytes)
@@ -34,7 +34,9 @@ QString device_backup_directory(const QString& data_directory);
 
 // Copies iTunesDB, iTunesCDB, ArtworkDB and the Photo Database (only those that
 // exist) into a fresh directory and writes its manifest. Nothing on the device is
-// touched, and a half-written backup is removed again.
+// touched. SHA-256 checks verify the copies and that every source stayed stable.
+// An active device writer is refused; the backup itself only reads the iPod.
+// A half-written backup is removed again.
 BackupOutcome create_device_backup(const std::filesystem::path& device_root,
                                    const std::filesystem::path& backup_directory,
                                    const QString& label);
@@ -44,9 +46,9 @@ BackupOutcome create_device_backup(const std::filesystem::path& device_root,
 QVector<BackupSnapshot> list_device_backups(const std::filesystem::path& backup_directory);
 
 // Restores the database files of `snapshot_id` onto `device_root`. Every file is
-// staged next to its target and replaced atomically, so a failed copy leaves the
-// file it replaces untouched. `snapshot_id` must name a directory directly below
-// `<backup_directory>/<device>`; anything else is refused.
+// verified and staged before any target is replaced. A failed replacement rolls
+// back previously replaced files. A rollback failure retains recovery files and
+// reports their location. Timestamp-only legacy IDs must be unambiguous.
 BackupOutcome restore_device_backup(const std::filesystem::path& device_root,
                                     const std::filesystem::path& backup_directory,
                                     const QString& snapshot_id);

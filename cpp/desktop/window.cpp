@@ -235,6 +235,37 @@ QStringList transfer_files(const QMimeData* mime, ipod::MediaKind kind) {
     }
     return files;
 }
+
+class BackupProgressDialog final : public QDialog {
+public:
+    using QDialog::QDialog;
+    void reject() override {}
+};
+
+BackupOutcome run_backup(QWidget* parent, const QString& title, std::function<BackupOutcome()> operation) {
+    try {
+        BackupProgressDialog progress(parent);
+        progress.setObjectName(QStringLiteral("backupProgressDialog"));
+        progress.setWindowTitle(title);
+        progress.setWindowFlag(Qt::WindowCloseButtonHint, false);
+        progress.setMinimumWidth(320);
+        auto* layout = new QVBoxLayout(&progress);
+        auto* bar = new QProgressBar(&progress);
+        bar->setRange(0, 0);
+        bar->setTextVisible(false);
+        layout->addWidget(bar);
+        auto task = std::async(std::launch::async, std::move(operation));
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, &progress, [&] {
+            if (task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) progress.accept();
+        });
+        poll.start(25);
+        progress.exec();
+        return task.get();
+    } catch (const std::exception& error) {
+        return {false, QString::fromUtf8(error.what()), {}};
+    }
+}
 QString podcast_page_title(PodcastPresentation mode, bool english) {
     switch (mode) {
     case PodcastPresentation::latest: return english ? QStringLiteral("Latest Podcasts") : QStringLiteral("Neueste Podcasts");
@@ -3937,7 +3968,6 @@ void Window::updateDeviceActions() {
     if (device_info_) device_info_->setEnabled(device);
     // The storage report needs the sizes below the device root only.
     if (storage_manage_) storage_manage_->setEnabled(device);
-    if (backups_) backups_->setEnabled(device);
     if (tag_normalize_) tag_normalize_->setEnabled(device);
     if (commit_counts_) commit_counts_->setEnabled(device);
     if (photos_) photos_->setEnabled(device);          // podsyncHeader.py:271 supports_photo
@@ -3946,6 +3976,7 @@ void Window::updateDeviceActions() {
     // Device settings refer to the retained iPod, independently of the current
     // PC page. Selection-dependent operations above still use the active source.
     const bool device_present = deviceRootOf(device_snapshot_).has_value() && !busy_;
+    if (backups_) backups_->setEnabled(device_present && !transferring);
     if (sidebar_) {
         sidebar_->setRescanAvailable(device);
         sidebar_->setSyncSettingsAvailable(device_present);
@@ -5055,6 +5086,9 @@ void Window::showLibraryMaintenance() {
 }
 
 void Window::showDeviceBackups() {
+    const auto device = device_snapshot_;
+    const auto root = deviceRootOf(device);
+    if (busy_ || !root || transfer_->progress().active()) return;
     // gui/widgets/backupBrowser.py:670: a snapshot list with "Backup Now" and
     // "Open". The port keeps plain file snapshots (backup_store.hpp); the root is
     // settings.json `backup_dir` or <data>/backups.
@@ -5113,7 +5147,7 @@ void Window::showDeviceBackups() {
             item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
             item->setText(3, QString::number(snapshot.files));
             item->setData(0, Qt::UserRole, snapshot.directory);
-            // The directory name is the id the restore and delete functions take.
+            // The ID includes the device directory to disambiguate equal timestamps.
             item->setData(0, Qt::UserRole + 1, snapshot.id);
         }
         footer->setText(QString(text("%1 Sicherungen in %2", "%1 backups in %2"))
@@ -5123,15 +5157,14 @@ void Window::showDeviceBackups() {
     fill();
 
     connect(backup_now, &QPushButton::clicked, &dialog, [&] {
-        const auto root = deviceRoot();
-        if (!root) {
+        if (device_snapshot_ != device || busy_ || transfer_->progress().active()) {
             QMessageBox::information(&dialog, dialog.windowTitle(),
                                      text("Kein Gerät geöffnet.", "No device is open."));
             return;
         }
-        const auto outcome = create_device_backup(*root, directory, device_label_.isEmpty()
-                                                                         ? QStringLiteral("iPod")
-                                                                         : device_label_);
+        const auto label = device_label_.isEmpty() ? QStringLiteral("iPod") : device_label_;
+        const auto outcome = run_backup(&dialog, text("Sicherung wird angelegt…", "Creating backup…"),
+            [root = *root, directory, label] { return create_device_backup(root, directory, label); });
         if (!outcome.ok) {
             QMessageBox::warning(&dialog, dialog.windowTitle(), outcome.error);
             return;
@@ -5157,26 +5190,28 @@ void Window::showDeviceBackups() {
                                      text("Keine Sicherung ausgewählt.", "No backup selected."));
             return;
         }
-        const auto root = deviceRoot();
-        if (!root) {
+        if (device_snapshot_ != device || busy_ || transfer_->progress().active()) {
             QMessageBox::information(&dialog, dialog.windowTitle(),
                                      text("Kein Gerät geöffnet.", "No device is open."));
             return;
         }
         const auto id = selected->data(0, Qt::UserRole + 1).toString();
-        if (QMessageBox::question(&dialog, dialog.windowTitle(),
-                                  text("Die Dateien der Sicherung überschreiben die Gerätedatenbank. "
-                                       "Fortsetzen?",
-                                       "The backup files replace the device database. Continue?"))
+        const auto question = text("Sicherung „%1“ von %2 auf diesem iPod wiederherstellen?",
+                                   "Restore backup “%1” from %2 to this iPod?")
+                                  .arg(selected->text(1), selected->text(0));
+        if (QMessageBox::question(&dialog, dialog.windowTitle(), question,
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
             != QMessageBox::Yes)
             return;
-        const auto outcome = restore_device_backup(*root, directory, id);
+        const auto outcome = run_backup(&dialog, text("Sicherung wird wiederhergestellt…", "Restoring backup…"),
+            [root = *root, directory, id] { return restore_device_backup(root, directory, id); });
         if (!outcome.ok) {
             QMessageBox::warning(&dialog, dialog.windowTitle(), outcome.error);
             return;
         }
         fill();
-        if (snapshot_) openDatabase(path(snapshot_->source_path));
+        dialog.accept();
+        openDatabase(path(device->source_path));
         statusBar()->showMessage(text("Sicherung wiederhergestellt: %1",
                                       "Backup restored: %1").arg(outcome.snapshot.created), 5000);
     });
