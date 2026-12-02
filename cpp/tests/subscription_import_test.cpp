@@ -3,8 +3,17 @@
 // library (subscription_import.py).
 #include "deintunes/ipod/aes.hpp"
 #include "subscription_import.hpp"
+#include "itunes_library.hpp"
+#include "host_index.hpp"
+#include "playlist_store.hpp"
+#include "podcast_store.hpp"
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QUrl>
 #include <QFile>
 #include <zlib.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -107,10 +116,11 @@ std::string deflate_bytes(const std::string& source) {
 
 std::string itl_file(const std::vector<std::string>& records, bool little = true,
                      const std::string& version = "12.13.10.3", bool compress = true,
-                     bool truncated = false) {
+                     bool truncated = false, bool sections = false) {
     std::string body = little ? "msdh" : "hdsm";
     body.resize(8, '\0');
     put_number(body, 4, 8, little);
+    if (sections) body.clear();
     for (const auto& record : records) body += record;
     const auto packed = compress ? deflate_bytes(body) : body;
     // :124-126 - format 10 and later encrypt only the leading part of the body.
@@ -344,6 +354,54 @@ void checks() {
     invalid_input_is_rejected();
 }
 
+void full_library_import() {
+    Temporary temp;
+    const auto media = temp.path / "Artist" / "Song #1.mp3";
+    for (bool little : {false,true}) {
+        const auto block = [&](std::string name, size_t header, unsigned type, const std::string& data) {
+            if (!little) std::reverse(name.begin(),name.end());
+            name.resize(header, '\0');
+            put_number(name,4,header,little);
+            put_number(name,8,header+data.size(),little);
+            put_number(name,12,type,little);
+            return name + data;
+        };
+        auto song = block("mith",156,3,feed_record("Song",2,2,little) +
+            feed_record("Artist",4,2,little) +
+            feed_record(QUrl::fromLocalFile(QString::fromStdWString(media.wstring())).toEncoded().toStdString(),11,2,little));
+        put_number(song,16,42,little);
+        auto episode = block("mith",156,4,feed_record("Episode",2,2,little) +
+            feed_record("Show",3,2,little) + feed_record("https://example.test/series",0x25,2,little) +
+            feed_record("https://example.test/episode.mp3",0xb,2,little));
+        put_number(episode,16,43,little);
+        auto member = block("mtph",28,0,{});
+        put_number(member,24,43,little);
+        auto second = member;
+        put_number(second,24,42,little);
+        auto list = block("miph",448,1,feed_record("Trip",0x64,2,little)+member+second);
+        const auto file = temp.write("iTunes Library.itl", itl_file({block("msdh",96,1,song+episode),
+            block("msdh",96,2,list)},little,"12.13.0.9",true,false,true));
+        const auto output = temp.path / (little ? "pc-le" : "pc-be");
+        for (int repeat=0; repeat<2; ++repeat) {
+            const auto imported = import_itunes_library(file,output);
+            const auto catalog = load_local_subscriptions(output);
+            require(imported.files==1 && catalog.size()==1 && catalog.front().episodes.size()==1 &&
+                    catalog.front().episodes.front().archived, "The offline podcast import lost or duplicated an episode");
+            auto snapshot = read_host_index(output / "media-index.sqlite3",imported.configuration);
+            require(snapshot->tracks.size()==1 && snapshot->tracks[0].title=="Song" &&
+                    *snapshot->tracks[0].local_path==media, "The ITL song metadata or escaped local path changed");
+            PlaylistStore store(output / "playlists.sqlite3");
+            std::string error; require(store.open(error), "Cannot reopen the imported playlist store");
+            const auto lists=store.all();
+            require(lists.size()==1 && lists[0].title=="Trip","The ITL playlist was lost or duplicated");
+            const auto payload=QJsonDocument::fromJson(QByteArray::fromStdString(lists[0].payload)).object();
+            require(payload.value("itunes_members").toArray().at(0).toString().toStdString()==
+                        itunes_episode_key(catalog.front(),catalog.front().episodes.front()) &&
+                    payload.value("local_paths").toArray().size()==1, "The playlist lost its mixed membership");
+        }
+    }
+}
+
 } // namespace
 
 namespace {
@@ -402,9 +460,11 @@ int probe() {
 } // namespace
 
 int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
     if (argc > 1 && std::string(argv[1]) == "--probe") return probe();
     try {
         checks();
+        full_library_import();
         std::cout << "Validated podcast subscription import: feed keys, OPML, iTunes XML, "
                      "binary ITL libraries and rejected input\n";
         return 0;

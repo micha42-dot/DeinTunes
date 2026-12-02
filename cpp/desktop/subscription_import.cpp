@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "subscription_import.hpp"
+#include "itunes_library.hpp"
+#include <QDir>
+#include <QCryptographicHash>
+#include <QUrl>
+#include <stdexcept>
 #include "deintunes/ipod/aes.hpp"
 #include <QByteArray>
 #include <QFile>
@@ -206,7 +211,7 @@ bool read_itl_records(const std::vector<std::uint8_t>& body,
             }
             const auto encoding = number_at(record, 24, little);
             const auto length = number_at(record, 28, little);
-            if (encoding > 3 || 40 + length > record.size()) {
+            if (encoding > 3 || length > record.size() - 40) {
                 error = QStringLiteral("Nicht unterstützte ITL-Feed-Zeichenkette.");
                 return false;
             }
@@ -242,7 +247,7 @@ bool read_itl_records(const std::vector<std::uint8_t>& body,
     }
 }
 
-bool read_itl(const QByteArray& raw, std::vector<SubscriptionReference>& out, QString& error) {
+bool decode_itl(const QByteArray& raw, std::vector<std::uint8_t>& body, QString& error) {
     // :112-122 - header: "hdfm" carries big-endian numbers, "mfdh" little-endian ones.
     const auto bytes = std::span<const std::uint8_t>(
         reinterpret_cast<const std::uint8_t*>(raw.constData()),
@@ -274,8 +279,7 @@ bool read_itl(const QByteArray& raw, std::vector<SubscriptionReference>& out, QS
     unsigned long major = 0;
     for (const auto character : major_text) major = major * 10 + static_cast<unsigned long>(character - '0');
     // :123-126 - the body is decrypted over its leading, whole 16-byte blocks.
-    std::vector<std::uint8_t> body(bytes.begin() + static_cast<std::ptrdiff_t>(header_size),
-                                   bytes.end());
+    body.assign(bytes.begin() + static_cast<std::ptrdiff_t>(header_size), bytes.end());
     auto encrypted =
         major >= 10 ? std::min<std::size_t>(body.size(), kItlEncryptedBytes) : body.size();
     encrypted -= encrypted % 16;
@@ -304,7 +308,7 @@ bool read_itl(const QByteArray& raw, std::vector<SubscriptionReference>& out, QS
         error = QStringLiteral("Nicht unterstütztes ITL-Datensatzformat.");
         return false;
     }
-    return read_itl_records(body, out, error);
+    return true;
 }
 
 } // namespace
@@ -379,7 +383,8 @@ std::vector<SubscriptionReference> read_subscriptions(const std::filesystem::pat
         // :45-46 - a binary library is read, not refused: the body is AES-ECB
         // encrypted and zlib compressed (:111-173).
         std::vector<SubscriptionReference> references;
-        if (!read_itl(raw, references, error)) return {};
+        std::vector<std::uint8_t> body;
+        if (!decode_itl(raw, body, error) || !read_itl_records(body, references, error)) return {};
         return unique_references(std::move(references));
     }
     if (info.suffix().compare(QStringLiteral("itl"), Qt::CaseInsensitive) == 0) {
@@ -493,5 +498,173 @@ std::vector<SubscriptionReference> read_subscriptions(const std::filesystem::pat
     return unique_references(std::move(result));
 }
 
+namespace {
+using ItlBytes = std::span<const std::uint8_t>;
+
+bool tag(ItlBytes record, const char* name, bool little) {
+    if (record.size() < 4) return false;
+    for (int i = 0; i < 4; ++i)
+        if (record[i] != name[little ? i : 3 - i]) return false;
+    return true;
+}
+
+void invalid_record() { throw std::runtime_error("Invalid iTunes library record length"); }
+
+// Container and item sizes include their children. Unknown metadata stays opaque.
+template<class Visit>
+void children(ItlBytes data, bool little, Visit visit) {
+    while (!data.empty()) {
+        if (data.size() < 12) invalid_record();
+        const auto header = number_at(data, 4, little);
+        const bool composite = tag(data,"mith",little) || tag(data,"miph",little) ||
+                               tag(data,"mhoh",little) || tag(data,"mtph",little);
+        const auto size = composite ? number_at(data, 8, little) : header;
+        if (header < 12 || size < header || size > data.size()) invalid_record();
+        visit(data.first(size), header);
+        data = data.subspan(size);
+    }
+}
+
+QString string_field(ItlBytes record, bool little) {
+    if (record.size() < 40) return {};
+    const auto length = number_at(record, 28, little);
+    if (length > record.size() - 40) invalid_record();
+    const auto value = feed_text(record.subspan(40, length), number_at(record,24,little), little);
+    return value ? without_terminator(*value) : QString{};
+}
+
+QString local_location(QString value) {
+    if (value.startsWith("file:", Qt::CaseInsensitive)) {
+        QUrl url(value);
+        if (url.host().compare("localhost", Qt::CaseInsensitive) == 0) url.setHost({});
+        value = url.toLocalFile();
+    }
+    value = QDir::fromNativeSeparators(value);
+    return !value.contains(QChar::Null) && QDir::isAbsolutePath(value) ? QDir::cleanPath(value) : QString{};
+}
+
+qint64 unix_time(quint32 mac) { return std::max<qint64>(0, qint64(mac) - 2082844800LL); }
+
+void read_track(ItlBytes record, quint32 header, bool little, ItunesLibrary& library,
+                QHash<QString, qsizetype>& feed_ids) {
+    if (header < 20) invalid_record();
+    const auto num = [&](size_t offset) { return offset + 4 <= header ? number_at(record, offset, little) : 0u; };
+    const auto word = [&](size_t offset) -> unsigned {
+        if (offset + 2 > header) return 0;
+        return little ? record[offset] | (record[offset+1] << 8) : (record[offset] << 8) | record[offset+1];
+    };
+    ItunesTrack track;
+    track.id = num(16);
+    track.added = unix_time(num(120));
+    auto& meta = track.metadata;
+    meta = {{"duration_ms", qint64(num(40))}, {"size", qint64(num(36))}, {"track_number", qint64(num(44))},
+            {"year", int(word(54))}, {"play_count", qint64(num(76))}, {"last_played", unix_time(num(100))}};
+    QString location, stored_path, feed_url, enclosure, guid, description;
+    children(record.subspan(header), little, [&](ItlBytes field, quint32) {
+        if (!tag(field, "mhoh", little) || field.size() < 16) return;
+        switch (number_at(field,12,little)) {
+        case 2: meta["title"] = string_field(field,little); break;
+        case 3: meta["album"] = string_field(field,little); break;
+        case 4: meta["artist"] = string_field(field,little); break;
+        case 5: meta["genre"] = string_field(field,little); break;
+        case 6: meta["kind"] = string_field(field,little); break;
+        case 0xb: location = string_field(field,little); break;
+        case 0xd: stored_path = string_field(field,little); break;
+        case 0x13:
+            if (field.size() > 24) guid = without_terminator(QString::fromUtf8(
+                reinterpret_cast<const char*>(field.data()+24), qsizetype(field.size()-24)));
+            break;
+        case 0x16: description = string_field(field,little); break;
+        case 0x25: feed_url = string_field(field,little); break;
+        case 0x39: enclosure = string_field(field,little); break;
+        }
+    });
+    track.path = local_location(location);
+    const auto alternate = local_location(stored_path);
+    if (track.path.isEmpty() || (!alternate.isEmpty() && !QFileInfo::exists(track.path) && QFileInfo::exists(alternate)))
+        track.path = alternate;
+    if (const auto key = feed_key(feed_url)) {
+        auto it = feed_ids.constFind(*key);
+        if (it == feed_ids.cend()) {
+            feed_ids.insert(*key, qsizetype(library.feeds.size()));
+            library.feeds.emplace_back().feed_url = key->toStdString();
+        }
+        auto& feed = library.feeds[size_t(feed_ids.value(*key))];
+        if (feed.title.empty()) feed.title = meta.value("album").toString().toStdString();
+        if (feed.author.empty()) feed.author = meta.value("artist").toString().toStdString();
+        auto audio = feed_key(enclosure);
+        if (!audio) audio = feed_key(location);
+        // iTunes also stores a track for the subscription itself.
+        if (audio == key) audio.reset();
+        if (!audio && guid.isEmpty() && track.path.isEmpty()) return;
+        auto& episode = feed.episodes.emplace_back();
+        episode.archived = true;
+        episode.audio_url = audio ? audio->toStdString() : std::string{};
+        episode.guid = !guid.isEmpty() ? guid.toStdString() : (audio ? episode.audio_url : track.path.toStdString());
+        track.episode_key = QString::fromStdString(itunes_episode_key(feed,episode));
+        episode.title = meta.value("title").toString().toStdString();
+        episode.description = description.toStdString();
+        episode.duration_seconds = num(40)/1000;
+        episode.size_bytes = num(36);
+        episode.play_count = num(76);
+        episode.last_played = unix_time(num(100));
+        if (!track.path.isEmpty() && QFileInfo(track.path).isFile()) {
+            episode.downloaded_path = track.path.toStdString();
+            episode.status = podcast_status_downloaded;
+        }
+        meta["is_podcast"] = true;
+        meta["podcast_url"] = *key;
+        meta["podcast_enclosure_url"] = audio.value_or(QString{});
+    }
+    library.tracks.push_back(std::move(track));
+}
+} // namespace
+
+std::string itunes_episode_key(const PodcastFeed& feed, const PodcastEpisode& episode) {
+    const auto address = QString::fromStdString(feed.feed_url);
+    auto identity = feed_key(address).value_or(address).toUtf8();
+    identity.append('\0');
+    identity.append(QByteArray::fromStdString(episode.guid));
+    return "itunes:episode:" + QCryptographicHash::hash(identity,QCryptographicHash::Sha256).toHex().toStdString();
+}
+
+ItunesLibrary read_itunes_library(const std::filesystem::path& file) {
+    QFile input(file);
+    if (!input.open(QIODevice::ReadOnly) || input.size() > kMaxInput)
+        throw std::runtime_error("Cannot read iTunes library (maximum 256 MiB)");
+    const auto raw = input.read(kMaxInput + 1);
+    if (!(raw.startsWith("mfdh") || raw.startsWith("hdfm"))) throw std::runtime_error("Unknown ITL header");
+    std::vector<std::uint8_t> body;
+    QString error;
+    std::vector<SubscriptionReference> references;
+    if (!decode_itl(raw, body, error) || !read_itl_records(body, references, error))
+        throw std::runtime_error(error.toStdString());
+    ItunesLibrary library;
+    QHash<QString, qsizetype> feed_ids;
+    auto data = ItlBytes(body);
+    const bool little = tag(data,"msdh",true);
+    while (!data.empty()) {
+        if (data.size() < 16 || !tag(data,"msdh",little)) invalid_record();
+        const auto header = number_at(data,4,little), size = number_at(data,8,little);
+        const auto section = number_at(data,12,little);
+        if (header < 16 || size < header || size > data.size()) invalid_record();
+        if (section == 4) break; // footer carries an opaque media-root URL
+        if (section == 1 || section == 2) children(data.subspan(header,size-header),little,[&](ItlBytes item, quint32 head) {
+            if (tag(item,"mith",little)) read_track(item, head, little, library, feed_ids);
+            if (!tag(item,"miph",little)) return;
+            auto& list = library.playlists.emplace_back();
+            if (head >= 448) list.identity = QByteArray(reinterpret_cast<const char*>(item.data()+440),8).toHex();
+            children(item.subspan(head),little,[&](ItlBytes child, quint32) {
+                if (tag(child,"mhoh",little) && child.size() >= 16 && number_at(child,12,little)==0x64)
+                    list.title = string_field(child,little);
+                if (tag(child,"mtph",little) && child.size() >= 28) list.members.push_back(number_at(child,24,little));
+            });
+        });
+        data = data.subspan(size);
+    }
+    for (const auto& ref : unique_references(std::move(references)))
+        if (!feed_ids.contains(ref.url)) library.feeds.emplace_back().feed_url = ref.url.toStdString();
+    return library;
+}
 } // namespace deintunes::desktop::qt
 

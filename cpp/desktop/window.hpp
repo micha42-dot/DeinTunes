@@ -168,6 +168,7 @@ public:
     // "Dateien zur Mediathek hinzufügen…": the picked files join the collection
     // of their own folder (podsyncHeader.py:43).
     void importFiles(const QStringList& files);
+    void importItunesLibrary(const QString& file, bool podcasts_only = false);
     // Both import entries share one worker: an empty file list means the folder
     // is scanned, a list means those files are added to their folder's collection.
     void importSources(const QStringList& files, const QString& folder);
@@ -259,7 +260,7 @@ private:
     void renameLocalPlaylist();
     void addFilesToLocalPlaylist();
     void applyLocalPlaylist();
-    std::shared_ptr<const LibrarySnapshot> localPlaylistSource();
+    std::shared_ptr<const LibrarySnapshot> localPlaylistSource(bool include_archived = false);
     void inspectDevicePlaylist(bool edit);
     void copyLocalSmartPlaylistToDevice();
     std::optional<std::uint64_t> device_playlist_after_reload_;

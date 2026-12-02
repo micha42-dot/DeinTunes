@@ -25,6 +25,7 @@ struct LibraryTrack {
     // Actual indexed extended metadata, retained for rule evaluation. Device
     // snapshots evaluate their original database directly instead.
     std::shared_ptr<const ipod::SmartTrack> smart_metadata = {};
+    std::string episode_key = {}; // Playlist identity for an archived podcast without a local file.
 };
 struct LibraryPlaylist {
     std::uint64_t id;

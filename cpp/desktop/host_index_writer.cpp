@@ -2,9 +2,15 @@
 // PC index writer. Reference: retained iOpenPod application/local_index.py and
 // sync/pc_library.py. Keys, stamps and the SQLite schema must stay compatible.
 #include "host_index_writer.hpp"
+#include "itunes_library.hpp"
+#include "playlist_store.hpp"
+#include "podcast_store.hpp"
+#include "subscription_import.hpp"
 #include "deintunes/ipod/media_transfer.hpp"
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
+#include <QSet>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -476,7 +482,138 @@ QString index_key(const std::filesystem::path& path) {
     return QString::fromStdString(index_path_key(path));
 }
 
+void merge_itunes_feeds(std::vector<PodcastFeed>& stored, std::vector<PodcastFeed>& imported) {
+    std::map<QString, size_t> by_url;
+    for (size_t i = 0; i < stored.size(); ++i)
+        if (auto key = feed_key(QString::fromStdString(stored[i].feed_url))) by_url[*key] = i;
+    for (auto& incoming : imported) {
+        const auto key = QString::fromStdString(incoming.feed_url);
+        const auto [pos, fresh] = by_url.emplace(key, stored.size());
+        if (fresh) stored.emplace_back().feed_url = incoming.feed_url;
+        auto& current = stored[pos->second];
+        if (current.title.empty()) current.title = incoming.title.empty() ? incoming.feed_url : incoming.title;
+        if (current.author.empty()) current.author = incoming.author;
+        std::map<std::string,size_t> guids;
+        for (size_t i = 0; i < current.episodes.size(); ++i) {
+            const auto& ep = current.episodes[i];
+            guids.emplace(ep.guid, i);
+        }
+        for (auto& episode : incoming.episodes) {
+            auto match = guids.find(episode.guid);
+            if (match == guids.end()) {
+                guids.emplace(episode.guid, current.episodes.size());
+                current.episodes.push_back(std::move(episode));
+            } else {
+                auto& known = current.episodes[match->second];
+                known.archived = true;
+                known.play_count = std::max(known.play_count, episode.play_count);
+                known.last_played = std::max(known.last_played, episode.last_played);
+                if (known.downloaded_path.empty() && !episode.downloaded_path.empty()) {
+                    known.downloaded_path = episode.downloaded_path;
+                    known.status = episode.status;
+                }
+            }
+        }
+    }
+}
+
 } // namespace
+
+ItunesImportResult import_itunes_library(const std::filesystem::path& file,
+                                         const std::filesystem::path& directory, bool podcasts_only) {
+    auto library = read_itunes_library(file);
+    ItunesImportResult result;
+    result.configuration = configuration_key(file, false, {"itunes"});
+    result.feeds = library.feeds.size();
+    for (const auto& feed : library.feeds) {
+        std::set<std::string_view> unique;
+        for (const auto& episode : feed.episodes) unique.insert(episode.guid);
+        result.episodes += unique.size();
+    }
+    std::filesystem::create_directories(directory);
+    auto stored = load_local_subscriptions(directory);
+    merge_itunes_feeds(stored, library.feeds);
+    if (podcasts_only) {
+        if (result.feeds) save_local_subscriptions(directory, stored);
+        return result;
+    }
+    with_index(directory / "media-index.sqlite3", [&](QSqlDatabase& db) {
+        QSqlQuery query(db);
+        auto run = [](QSqlQuery& q) {
+            if (!q.exec()) fail("iTunes import: " + q.lastError().text().toStdString());
+        };
+        query.prepare("ATTACH DATABASE ? AS lists");
+        query.addBindValue(QString::fromStdString(utf8(directory / "playlists.sqlite3")));
+        run(query);
+        if (!db.transaction()) fail("Cannot start iTunes import transaction");
+        exec(query, "CREATE TABLE IF NOT EXISTS snapshots (configuration TEXT PRIMARY KEY, paths TEXT NOT NULL)");
+        exec(query, "CREATE TABLE IF NOT EXISTS lists.playlists (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)");
+        QSqlQuery track(db);
+        track.prepare("INSERT INTO tracks(path,stamp,metadata,added) VALUES(?,?,?,?) "
+                      "ON CONFLICT(path) DO UPDATE SET metadata=json_patch(tracks.metadata,excluded.metadata)");
+        QHash<quint32,QString> members;
+        QSet<QString> seen;
+        QJsonArray paths;
+        for (auto& song : library.tracks) {
+            if (song.path.isEmpty()) {
+                if (!song.episode_key.isEmpty()) members.insert(song.id, song.episode_key);
+                continue;
+            }
+            members.insert(song.id,song.path);
+            const auto key = index_key(QFileInfo(song.path).filesystemFilePath());
+            if (seen.contains(key)) continue;
+            seen.insert(key);
+            if (!song.metadata.value("is_podcast").toBool()) ++result.music;
+            song.metadata["path"] = song.path;
+            const QFileInfo info(song.path);
+            song.metadata["filename"] = info.fileName();
+            song.metadata["extension"] = info.suffix().toLower();
+            if (song.metadata.value("title").toString().isEmpty()) song.metadata["title"] = info.completeBaseName();
+            track.bindValue(0,key); track.bindValue(1,QStringLiteral("itunes"));
+            track.bindValue(2,QString::fromUtf8(QJsonDocument(song.metadata).toJson(QJsonDocument::Compact)));
+            track.bindValue(3,song.added);
+            run(track);
+            paths.append(key);
+        }
+        result.files = size_t(paths.size());
+        const auto source = QString::fromStdString(result.configuration);
+        query.prepare("INSERT OR REPLACE INTO snapshots(configuration,paths) VALUES(?,?)");
+        query.addBindValue(source);
+        query.addBindValue(QString::fromUtf8(QJsonDocument(paths).toJson(QJsonDocument::Compact))); run(query);
+        QHash<QString,qint64> saved;
+        query.prepare("SELECT id,json_extract(payload,'$.itunes_id') FROM lists.playlists "
+                      "WHERE json_extract(payload,'$.itunes_source')=?");
+        query.addBindValue(source); run(query);
+        while (query.next()) saved.insert(query.value(1).toString(),query.value(0).toLongLong());
+        query.finish();
+        QSqlQuery playlist(db);
+        playlist.prepare("INSERT OR REPLACE INTO lists.playlists(id,payload) VALUES(?,?)");
+        for (size_t i = 0; i < library.playlists.size(); ++i) {
+            const auto& list = library.playlists[i];
+            if (list.title.isEmpty()) continue;
+            const auto identity = list.identity.isEmpty() || list.identity=="0000000000000000"
+                ? QStringLiteral("row-%1").arg(i) : list.identity;
+            const qint64 id = saved.contains(identity) ? saved.value(identity) : new_playlist_id();
+            QJsonArray ordered, local;
+            for (const auto member : list.members) {
+                auto value = members.constFind(member);
+                if (value == members.cend()) continue;
+                ordered.append(*value);
+                if (QDir::isAbsolutePath(*value)) local.append(*value);
+            }
+            QJsonObject payload{{"playlist_id",id},{"Title",list.title},{"sort_order",1},
+                                {"local_paths",local},{"itunes_source",source},{"itunes_id",identity}};
+            if (ordered.size() > local.size()) payload.insert("itunes_members",ordered);
+            playlist.bindValue(0,id);
+            playlist.bindValue(1,QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+            run(playlist);
+            ++result.playlists;
+        }
+        if (result.feeds) save_local_subscriptions(directory, stored);
+        if (!db.commit()) fail("Cannot commit iTunes import: " + db.lastError().text().toStdString());
+    });
+    return result;
+}
 
 void set_index_checked(const std::filesystem::path& index,
                        std::span<const std::filesystem::path> paths, bool checked) {

@@ -18,7 +18,7 @@ namespace {
 bool has_local_state(const PodcastEpisode& episode) {
     return episode.status == podcast_status_downloaded || episode.status == podcast_status_downloading ||
            episode.status == podcast_status_on_ipod || episode.play_count > 0 || episode.last_played > 0 ||
-           episode.listened_override.has_value() || episode.disliked;
+           episode.listened_override.has_value() || episode.disliked || episode.archived;
 }
 std::string text_of(const QJsonObject& row, const char* key) {
     const auto value = row.value(QLatin1String(key));
@@ -51,6 +51,7 @@ QJsonObject episode_to_json(const PodcastEpisode& episode) {
     if (episode.listened_override) row.insert("listened_override", *episode.listened_override);
     else row.insert("listened_override", QJsonValue(QJsonValue::Null));
     row.insert("disliked", episode.disliked);
+    if (episode.archived) row.insert("archived", true);
     return row;
 }
 
@@ -79,6 +80,7 @@ PodcastEpisode episode_from_json(const QJsonObject& row) {
     const auto override = row.value(QLatin1String("listened_override"));
     if (override.isBool()) episode.listened_override = override.toBool();
     episode.disliked = row.value(QLatin1String("disliked")).toBool(false);
+    episode.archived = row.value("archived").toBool(false);
     return episode;
 }
 
@@ -341,6 +343,7 @@ PodcastFeed merge_fetched_feed(const PodcastFeed& existing, const PodcastFeed& f
             episode.last_played = found->second.last_played;
             episode.listened_override = found->second.listened_override;
             episode.disliked = found->second.disliked;
+            episode.archived = found->second.archived;
             previous.erase(found);
         }
         merged.episodes.push_back(std::move(episode));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "window.hpp"
+#include "itunes_library.hpp"
 #include "window_support.hpp"
 #include "album_header.hpp"
 #include "page_title_label.hpp"
@@ -485,9 +486,9 @@ protected:
         if (paths_) {
             const auto* model = static_cast<TrackModel*>(sourceModel());
             const auto* a = model->track(left.row()); const auto* b = model->track(right.row());
-            if (a && b && a->local_path && b->local_path) {
-                const auto ai = ranks_.find(PlaybackStore::key(*a->local_path));
-                const auto bi = ranks_.find(PlaybackStore::key(*b->local_path));
+            if (a && b) {
+                const auto ai = ranks_.find(memberKey(*a));
+                const auto bi = ranks_.find(memberKey(*b));
                 if (ai != ranks_.end() && bi != ranks_.end()) return ai->second < bi->second;
             }
         }
@@ -499,14 +500,16 @@ protected:
         if (hasSearch() && (!model || !model->titleContains(row, search_))) return false;
         if (paths_) {
             const auto* track = model ? model->track(row) : nullptr;
-            if (!track || !track->local_path) return false;
-            if (paths_->count(PlaybackStore::key(*track->local_path)) == 0)
-                return false;
+            if (!track || !paths_->contains(memberKey(*track))) return false;
         }
         return true;
     }
 
 private:
+    std::string memberKey(const LibraryTrack& row) const {
+        if (!row.episode_key.empty() && paths_->contains(row.episode_key)) return row.episode_key;
+        return row.local_path ? PlaybackStore::key(*row.local_path) : std::string{};
+    }
     const LibraryGroupModel& groups_;
     int group_id_ = -1;
     std::u32string search_;
@@ -864,6 +867,13 @@ Window::Window(bool english) : english_(english) {
             text("Medien (*.mp3 *.m4a *.m4b *.mp4 *.m4v);;Alle Dateien (*)",
                  "Media (*.mp3 *.m4a *.m4b *.mp4 *.m4v);;All files (*)"));
         if (!selected.isEmpty()) importFiles(selected);
+    });
+    auto* itunes_import = file->addAction(QString{});
+    itunes_import->setObjectName("importItunesLibrary");
+    connect(itunes_import, &QAction::triggered, this, [this] {
+        const auto file = QFileDialog::getOpenFileName(this, text("iTunes-Mediathek importieren", "Import iTunes Library"),
+            QStandardPaths::writableLocation(QStandardPaths::MusicLocation), QStringLiteral("iTunes (*.itl)"));
+        if (!file.isEmpty()) importItunesLibrary(file);
     });
     import_ = file->addAction(QString{}); import_->setObjectName("importFolder");
     connect(import_, &QAction::triggered, this, [this] {                                   // podsyncHeader.py:44
@@ -1267,8 +1277,16 @@ Window::Window(bool english) : english_(english) {
     header_layout->setContentsMargins(style::design::HEADER_MARGIN_H, style::design::HEADER_MARGIN_V,
                                       style::design::HEADER_MARGIN_H, style::design::HEADER_MARGIN_V); // podsyncHeader.py:22
     header_layout->setSpacing(style::design::HEADER_SPACING);  // podsyncHeader.py:23
-    auto* brand = new QLabel(QStringLiteral("DeinTunes"), header);
+    auto* brand = new QPushButton(QStringLiteral("DeinTunes"), header);
     brand->setObjectName(QStringLiteral("headerBrand"));
+    brand->setCursor(Qt::PointingHandCursor);
+    brand->setIconSize(QSize(20, 20));
+    connect(brand, &QPushButton::clicked, this, [this] {
+        findChild<QLineEdit*>("libraryFilter")->clear();
+        openLibraryCategory(0);
+        library_groups_->setCurrentIndex({});
+        updateDeviceActions();
+    });
     header_layout->addWidget(brand);
     // The menu bar sits in the header itself (podsyncHeader.py:31-33 adds it to
     // the header layout, window_layout.py:16 makes the header the menu widget).
@@ -2867,6 +2885,7 @@ void Window::applyTheme(int index) {
     const bool repaint = updatesEnabled();
     if (repaint) setUpdatesEnabled(false);
     style::apply_theme(this, light ? style::Theme::light : style::Theme::dark);
+    if (auto* brand = findChild<QPushButton*>("headerBrand")) brand->setIcon(style::category_icon(0));
     for (int category = 0; category < kMediaCategoryCount; ++category) {
         for (const auto& prefix : {QStringLiteral("libraryLocal"), QStringLiteral("sidebarCategory")})
             if (auto* button = findChild<QPushButton*>(prefix + QString::number(category)))
@@ -2891,6 +2910,11 @@ void Window::setEnglish(bool english) {
     }
 }
 void Window::retranslate() {
+    findChild<QAction*>("importItunesLibrary")->setText(text("iTunes-Mediathek importieren…", "Import iTunes Library…"));
+    if (auto* brand = findChild<QPushButton*>("headerBrand")) {
+        brand->setToolTip(text("Zur Musik auf diesem PC", "Go to music on this PC"));
+        brand->setAccessibleName(QStringLiteral("DeinTunes – ") + brand->toolTip());
+    }
     // ── menu titles and entries (podsyncHeader.py:36-133; the labels are the
     // German sources of assets/translations.json with their English entries) ──
     file_menu_->setTitle(text("&Datei", "&File"));
@@ -3806,12 +3830,12 @@ void Window::addFilesToLocalPlaylist() {
     }
 }
 
-std::shared_ptr<const LibrarySnapshot> Window::localPlaylistSource() {
+std::shared_ptr<const LibrarySnapshot> Window::localPlaylistSource(bool include_archived) {
     std::vector<PodcastFeed> feeds;
     if (podcast_local_ && podcasts_ && podcasts_->opened()) feeds = podcasts_->feeds();
     else feeds = load_local_subscriptions(localLibraryDirectory());
     if (!playback_store_) playback_store_ = std::make_unique<PlaybackStore>();
-    return playlist_library_snapshot(host_snapshot_.get(), feeds, localLibraryDirectory());
+    return playlist_library_snapshot(host_snapshot_.get(), feeds, localLibraryDirectory(), include_archived);
 }
 
 void Window::applyLocalPlaylist() {
@@ -3861,8 +3885,16 @@ void Window::applyLocalPlaylist() {
     }
     filter->setGroup(-1);
     std::vector<std::string> paths;
+    const auto ordered = payload.value("itunes_members").toArray();
+    const auto local = item->data(Qt::UserRole + 1).toStringList();
+    QSet<QString> remaining(local.begin(),local.end());
+    for (const auto& entry : ordered) {
+        const auto value = entry.toString();
+        if (value.startsWith("itunes:episode:")) paths.push_back(value.toStdString());
+        else if (remaining.remove(value)) paths.push_back(PlaybackStore::key(fs_path(value)));
+    }
     for (const auto& path : item->data(Qt::UserRole + 1).toStringList())
-        if (!path.isEmpty()) paths.push_back(PlaybackStore::key(fs_path(path)));
+        if (!path.isEmpty() && remaining.contains(path)) paths.push_back(PlaybackStore::key(fs_path(path)));
     filter->setLocalPaths(std::move(paths));
     updateLibraryStatus();
 }
@@ -3927,7 +3959,59 @@ Window::~Window() {
 }
 
 void Window::importFolder(const QString& folder) { importSources({}, folder); }
-void Window::importFiles(const QStringList& files) { importSources(files, QString{}); }
+void Window::importFiles(const QStringList& files) {
+    if (files.size() == 1 && files.first().endsWith(".itl", Qt::CaseInsensitive)) importItunesLibrary(files.first());
+    else importSources(files, QString{});
+}
+
+void Window::importItunesLibrary(const QString& file, bool podcasts_only) {
+    if (busy_ || import_running_ || (podcasts_ && podcasts_->progress().active()) || podcast_import_running_) {
+        statusBar()->showMessage(text("Ein Vorgang läuft noch. Bitte danach erneut importieren.",
+                                      "Another operation is running. Please retry when it finishes."), 8000);
+        return;
+    }
+    const auto source = fs_path(file), directory = localLibraryDirectory();
+    QProgressDialog progress(text("iTunes-Mediathek wird auf diesen PC importiert…", "Importing iTunes library to this PC…"),
+                             {}, 0, 0, this);
+    progress.setCancelButton(nullptr);
+    progress.setWindowModality(Qt::ApplicationModal);
+    last_error_.clear();
+    try {
+        auto job = std::async(std::launch::async, [source,directory,podcasts_only] {
+            return import_itunes_library(source,directory,podcasts_only);
+        });
+        QTimer ready;
+        connect(&ready, &QTimer::timeout, &progress, [&] {
+            if (job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) progress.accept();
+        });
+        ready.start(40);
+        progress.exec();
+        const auto result = job.get();
+        if (result.feeds && podcast_local_) {
+            std::string error;
+            if (!podcasts_->open_local(directory,error)) throw std::runtime_error(error);
+            refreshPodcastViews();
+        }
+        if (podcasts_only) {
+            openLibraryCategory(kPodcastCategoryRow);
+            QMessageBox::information(this,text("Podcast-Import", "Podcast import"),
+                text("Podcast-Abos: %1\nPodcast-Folgen: %2", "Podcast subscriptions: %1\nPodcast episodes: %2")
+                    .arg(result.feeds).arg(result.episodes));
+            return;
+        }
+        refreshLocalPlaylists();
+        openHostIndex(path(directory / "media-index.sqlite3"), result.configuration);
+        QMessageBox::information(this, text("iTunes-Mediathek importiert", "iTunes library imported"),
+            text("Titel mit Dateipfad: %1\nPlaylists: %2\nPodcast-Abos: %3\nPodcast-Folgen: %4",
+                 "Tracks with a file location: %1\nPlaylists: %2\nPodcast subscriptions: %3\nPodcast episodes: %4")
+                .arg(result.files).arg(result.playlists).arg(result.feeds).arg(result.episodes));
+        if (result.feeds && !result.music) openLibraryCategory(kPodcastCategoryRow);
+        else setPage(kPageLibrary);
+    } catch (const std::exception& error) {
+        last_error_ = user_error_text(error,english_);
+        QMessageBox::warning(this, text("iTunes-Import fehlgeschlagen", "iTunes import failed"), last_error_);
+    }
+}
 
 void Window::importSources(const QStringList& files, const QString& folder) {
     if (import_running_) return;
@@ -4021,6 +4105,7 @@ void Window::pollImport() {
 }
 
 void Window::openDatabase(const QString& file) {
+    if (file.endsWith(".itl", Qt::CaseInsensitive)) { importItunesLibrary(file); return; }
     debounce_.stop(); last_error_.clear(); opening_ = true; candidate_.reset();
     ticket_ = reader_.open(path(file)); setBusy(true); statusBar()->showMessage(text("Datenbank einlesen…", "Reading database…")); poll_.start();
 }
@@ -4034,6 +4119,7 @@ void Window::chooseHostIndex() {
     if (!selected.isEmpty()) openHostIndex(selected);
 }
 void Window::openHostIndex(const QString& file, std::string configuration) {
+    if (file.endsWith(".itl", Qt::CaseInsensitive)) { importItunesLibrary(file); return; }
     invalidateLocalArtwork();
     debounce_.stop(); last_error_.clear(); opening_ = true; candidate_.reset();
     ticket_ = reader_.open_projected(path(file), [configuration = std::move(configuration)](const auto& source, auto limits, auto stop) {
@@ -4067,6 +4153,7 @@ void Window::submit(LibraryFilter filter) {
     requested_ = std::move(filter); last_error_.clear(); ticket_ = reader_.select(snapshot_, requested_); setBusy(true); poll_.start();
 }
 void Window::setBusy(bool busy) {
+    if (auto* brand = findChild<QPushButton*>("headerBrand")) brand->setEnabled(!busy);
     busy_ = busy; cancel_->setEnabled(busy); progress_->setVisible(busy); search_->setEnabled(snapshot_ && !opening_); tree_->setEnabled(!opening_); pc_tree_->setEnabled(!opening_);
     updateDeviceActions();
     updatePlaylistActions();
@@ -4415,7 +4502,7 @@ void Window::openLibraryCategory(int category) {
     showLibraryCategoriesPane();
     if (library_category_ == kPlaylistCategoryRow) {
         try {
-            auto source = localPlaylistSource();
+            auto source = localPlaylistSource(true);
             requested_ = {}; requested_.sort = TrackSort::source_order;
             opening_ = true; last_error_.clear();
             ticket_ = reader_.select(std::move(source), requested_); setBusy(true); poll_.start();
@@ -7044,12 +7131,19 @@ void Window::importPodcastSubscriptions() {
         start = portable + "/data/library";
     const auto selected = QFileDialog::getOpenFileName(
         this, text("Podcast-Abos importieren", "Import podcast subscriptions"), start,
-        text("Podcast-Abos und iTunes-Mediatheken (*.opml *.xml);;iTunes-Bibliothek (*.itl);;"
+        text("Podcast-Abos und iTunes-Mediatheken (*.opml *.xml *.itl);;iTunes-Bibliothek (*.itl);;"
              "Alle Dateien (*)",
-             "Podcast subscriptions and iTunes libraries (*.opml *.xml);;iTunes library "
+             "Podcast subscriptions and iTunes libraries (*.opml *.xml *.itl);;iTunes library "
              "(*.itl);;All files (*)"));
     if (selected.isEmpty()) return;
     QString error;
+    if (podcast_local_ && selected.endsWith(".itl",Qt::CaseInsensitive)) {
+        if (QMessageBox::question(this,text("Podcast-Abos importieren","Import podcast subscriptions"),
+                text("Abos und gespeicherte Folgen aus dieser iTunes-Mediathek auf diesen PC übernehmen?",
+                     "Import the subscriptions and saved episodes from this iTunes library to this PC?")) == QMessageBox::Yes)
+            importItunesLibrary(selected,true);
+        return;
+    }
     const auto references = read_subscriptions(fs_path(selected), error);
     if (!error.isEmpty()) {
         // The readers name the format they found (and, for a binary library that

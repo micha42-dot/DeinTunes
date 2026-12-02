@@ -31,6 +31,7 @@ struct PodcastEpisode {
     // "Gefällt mir nicht" (dislike) of the episode context menu; local state that
     // survives a refresh like the listening override.
     bool disliked = false;
+    bool archived = false; // An imported episode can outlive its entry in the live feed.
 };
 
 struct PodcastFeed {

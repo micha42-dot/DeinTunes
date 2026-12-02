@@ -11,7 +11,7 @@ namespace deintunes::desktop::qt {
 // database/file writes, fabricated media, or replacement of the retained index.
 std::shared_ptr<const LibrarySnapshot> playlist_library_snapshot(
     const LibrarySnapshot* indexed, const std::vector<PodcastFeed>& feeds,
-    const std::filesystem::path& library_directory);
+    const std::filesystem::path& library_directory, bool include_archived = false);
 // Resolves referenced playlists with cycle/missing-reference protection, then
 // invokes the one native evaluator. `now_unix` is captured once for the job.
 SmartSelection evaluate_smart_library(const QJsonObject& payload,

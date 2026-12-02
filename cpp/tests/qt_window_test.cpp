@@ -588,6 +588,11 @@ void checks() {
     require(window.currentPage() == kPagePodcasts,
             "The PC podcast row did not open the podcast page");
     // The left pane lists the PC side only; the device categories are the right
+    auto* home = window.findChild<QPushButton*>("headerBrand");
+    require(home && !home->icon().isNull(), "The home button has no music note");
+    QTest::keyClick(home, Qt::Key_Space); settle(window);
+    require(window.currentPage() == kPageLibrary && pc_music->isChecked(),
+            "The DeinTunes button did not return to PC music");
     // sidebar's own (podsyncShell.add_device_shortcuts).
     require(window.findChild<QPushButton*>("libraryDevice0") == nullptr,
             "The left pane still repeats the device categories");
@@ -1327,8 +1332,9 @@ void checks() {
         window.setPage(kPageSync);
     // ── shell of window_layout.py: header, library pane, content, sidebar ──
     auto* header = window.findChild<QWidget*>("podsyncHeader");
-    require(header && header->height() == 48 && window.findChild<QLabel*>("headerBrand") &&
-                window.findChild<QLabel*>("headerBrand")->text() == "DeinTunes",
+    const auto* brand = window.findChild<QPushButton*>("headerBrand");
+    require(header && header->height() == 48 && brand && !brand->icon().isNull() &&
+                brand->text() == "DeinTunes",
             "The header does not follow podsyncHeader.py");
     const auto* player_bar = window.findChild<QWidget*>("playbackBar");
     require(player_bar && player_bar->parentWidget() != header && !player_bar->isVisible(),
@@ -2984,6 +2990,41 @@ int main(int argc, char** argv) {
         {QStringLiteral("--podcast-series"), podcast_series_window_workflow},
     };
     try {
+        if (requested == "--itunes" && application.arguments().size() == 3) {
+            QTemporaryDir profile;
+            require(profile.isValid(),"Cannot create temporary library");
+            qputenv("PODSYNC_NATIVE_DATA_DIR",profile.path().toUtf8());
+            Window window(false); window.show(); settle(window);
+            QString report;
+            QTimer dismiss;
+            QObject::connect(&dismiss,&QTimer::timeout,&window,[&] {
+                if (auto* message = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                    report = message->text();
+                    message->accept();
+                }
+            });
+            dismiss.start(30);
+            window.openDatabase(application.arguments().at(2)); settle(window);
+            if (!window.lastError().isEmpty()) throw std::runtime_error(window.lastError().toStdString());
+            require(!report.isEmpty(),"The library import produced no result");
+            std::cout << report.toStdString() << '\n';
+            const auto directory = fs_path(profile.filePath("data/library"));
+            const auto feeds = load_local_subscriptions(directory);
+            size_t episodes = 0;
+            for (const auto& feed : feeds) episodes += feed.episodes.size();
+            std::cout << "Saved feeds: " << feeds.size() << ", saved episodes: " << episodes << '\n';
+            auto* playlists = window.findChild<QListWidget*>("libraryPlaylists");
+            window.findChild<QPushButton*>("libraryLocal6")->click(); settle(window);
+            int largest = 0;
+            for (int i=0; i<playlists->count(); ++i) {
+                playlists->setCurrentRow(i);
+                largest = std::max(largest,window.findChild<QTableView*>("libraryTable")->model()->rowCount());
+            }
+            std::cout << "Visible playlists: " << playlists->count() << ", largest: " << largest << '\n';
+            window.findChild<QPushButton*>("headerBrand")->click(); settle(window);
+            require(window.currentPage()==kPageLibrary,"Home did not open the local music page");
+            return 0;
+        }
         for (const auto& [name, run] : workflows) {
             if (!requested.isEmpty() && requested != name) continue;
             run();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "smart_library.hpp"
+#include "itunes_library.hpp"
 #include "playback_store.hpp"
 #include "playlist_file.hpp"
 #include "podcast_model.hpp"
@@ -24,7 +25,7 @@ void references(const SmartRuleGroup& group, std::set<std::uint64_t>& ids) {
 }
 std::shared_ptr<const LibrarySnapshot> playlist_library_snapshot(
     const LibrarySnapshot* indexed, const std::vector<PodcastFeed>& feeds,
-    const std::filesystem::path& directory) {
+    const std::filesystem::path& directory, bool include_archived) {
     auto result = indexed ? std::make_shared<LibrarySnapshot>(*indexed) : std::make_shared<LibrarySnapshot>();
     result->host_index = true; result->host_playlist_projection = true;
     if (!indexed) result->source_path = directory / "podcasts" / "subscriptions.json";
@@ -36,15 +37,19 @@ std::shared_ptr<const LibrarySnapshot> playlist_library_snapshot(
     }
     std::uint32_t next = 1;
     for (const auto& feed : feeds) for (const auto& episode : feed.episodes) {
-        if (episode.downloaded_path.empty()) continue;
+        const bool remote = include_archived && episode.archived;
+        if (episode.downloaded_path.empty() && !remote) continue;
         const auto file = path_from_utf8(episode.downloaded_path);
         const QFileInfo info(QString::fromStdWString(file.wstring()));
-        if (!info.isFile()) continue;
-        const auto key = PlaybackStore::key(file);
+        const bool local = !file.empty() && info.isFile();
+        if (!local && !remote) continue;
+        const auto episode_key = remote ? itunes_episode_key(feed,episode) : std::string{};
+        const auto key = local ? PlaybackStore::key(file) : episode_key;
         const auto existing = paths.find(key);
         if (existing != paths.end()) {
             auto& row = result->tracks[existing->second];
             row.category = MediaCategory::podcasts; row.media_type = 4;
+            if (remote) row.episode_key = episode_key;
             continue;
         }
         while (ids.contains(next)) {
@@ -52,7 +57,9 @@ std::shared_ptr<const LibrarySnapshot> playlist_library_snapshot(
             ++next;
         }
         LibraryTrack row{}; row.id = next; ids.insert(next);
-        row.local_path = file; row.title = episode.title; row.artist = feed.author;
+        if (local) row.local_path = file;
+        row.episode_key = episode_key;
+        row.title = episode.title; row.artist = feed.author;
         row.album = feed.title; row.genre = feed.category;
         row.category = MediaCategory::podcasts; row.media_type = 4;
         if (episode.duration_seconds) row.duration_ms = static_cast<std::uint64_t>(episode.duration_seconds) * 1000;
@@ -60,7 +67,7 @@ std::shared_ptr<const LibrarySnapshot> playlist_library_snapshot(
         if (info.birthTime().isValid() && info.birthTime().toSecsSinceEpoch() > 0)
             row.date_added_mac = static_cast<std::uint64_t>(info.birthTime().toSecsSinceEpoch()) + 2082844800ULL;
         auto metadata = std::make_shared<ipod::SmartTrack>();
-        metadata->set_number(0x0C, static_cast<std::uint64_t>(info.size()));
+        metadata->set_number(0x0C, local ? static_cast<std::uint64_t>(info.size()) : episode.size_bytes);
         metadata->set_number(0x16, episode.play_count);
         metadata->set_date(0x17, episode.last_played);
         metadata->set_date(0x0A, info.lastModified().toSecsSinceEpoch());

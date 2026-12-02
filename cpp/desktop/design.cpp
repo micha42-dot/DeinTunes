@@ -98,7 +98,9 @@ QMainWindow, QDialog { background: {canvas}; }
 QWidget { color: {text_primary}; font-size: 10pt; }
 QWidget:disabled { color: {text_disabled}; }
 #podsyncHeader { background: {canvas}; border-bottom: 1px solid {border_subtle}; }
-#headerBrand { font-size: 12pt; font-weight: 700; }
+#headerBrand { font-size: 12pt; font-weight: 700; background: transparent; border: 1px solid transparent; padding: 3px 5px; max-height: 24px; }
+#headerBrand:hover { background: {surface_hover}; }
+#headerBrand:focus { border-color: {accent}; }
 #headerConnection { color: {text_tertiary}; font-size: 9pt; }
 #podsyncLibrary, #sidebar { background: {background_alt}; }
 #podsyncLibrary { border-right: 1px solid {border_subtle}; }
