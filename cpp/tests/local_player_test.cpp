@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "local_player.hpp"
+#include "playback_fixture.hpp"
 #include <QCoreApplication>
-#include <QDataStream>
-#include <QFile>
 #include <QTemporaryDir>
 #include <cmath>
 #include <iostream>
@@ -15,12 +14,7 @@ int main(int argc, char** argv) {
     try {
         QTemporaryDir directory; require(directory.isValid(), "Cannot create playback test directory");
         const auto filename = directory.filePath(QStringLiteral("Lautstärkeprüfung.wav"));
-        QFile file(filename); require(file.open(QIODevice::WriteOnly), "Cannot write real WAV fixture");
-        const QByteArray pcm(44100 * 2 * 5, '\0'); // Five seconds of actual silent PCM.
-        QDataStream stream(&file); stream.setByteOrder(QDataStream::LittleEndian);
-        stream.writeRawData("RIFF", 4); stream << quint32(36 + pcm.size()); stream.writeRawData("WAVEfmt ", 8);
-        stream << quint32(16) << quint16(1) << quint16(1) << quint32(44100) << quint32(88200) << quint16(2) << quint16(16);
-        stream.writeRawData("data", 4); stream << quint32(pcm.size()); stream.writeRawData(pcm.data(), pcm.size()); file.close();
+        playback_fixture::write_silent_wav(filename, 5);
         LocalPlayer player;
         require(player.set_volume(0), "Cannot prepare muted playback");
         const auto path = std::filesystem::path(filename.toStdWString());

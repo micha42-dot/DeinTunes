@@ -52,7 +52,6 @@ class QProgressBar;
 class QAction;
 class QActionGroup;
 class QLabel;
-class QDockWidget;
 class QPushButton;
 class QStackedWidget;
 class QMenu;
@@ -61,6 +60,7 @@ class QBoxLayout;
 class QTableWidget;
 class QScrollArea;
 class QListWidget;
+class QListView;
 class QSortFilterProxyModel;
 
 namespace deintunes::desktop::qt {
@@ -77,6 +77,8 @@ inline constexpr int kPageSettings = 5;
 // The seven media categories of both source trees (podsyncShell.py:71-73).
 inline constexpr int kMediaCategoryCount = 7;
 class LocalPlayer;
+class LibraryGroupModel;
+class AlbumHeader;
 class PlaybackJournal;
 class PlaybackStore;
 class TrackModel final : public QAbstractTableModel {
@@ -118,6 +120,8 @@ public:
     // artwork column shifts every field, so no caller may hard-code an index.
     int columnOf(Column column) const;
     const LibraryTrack* track(int row) const;
+    bool titleContains(int row, std::u32string_view folded_query) const;
+    std::shared_ptr<const LibraryTrack> retainTrack(int row) const;
     std::function<void(TrackSort, Qt::SortOrder)> requestSort;
     std::function<QIcon(const LibraryTrack&)> artwork_for;
 private:
@@ -544,14 +548,11 @@ private:
     // Local playback of the selected PC file: the journal stores the position,
     // pause and completion; nothing is written to the device.
     void playSelected();
-    // Playback queue of the last request (app.py:769-782, :853-860): the rows of
-    // the visible list and the index inside it. Previous/next step through it,
-    // and the end of a title continues with the next one (app.py:1015-1018).
-    void playAtIndex(int index);
+    void playSelectedAlbum();
+    void enqueueSelected(bool play_next);
+    bool playAtIndex(int index, QIcon cover = {});
     void playPrevious();
     void playNext();
-    // Rows of the list the user is looking at, for a new queue.
-    std::vector<int> playbackRows();
     // Row of that list mapped into the model; -1 when nothing is selected.
     int visibleRow() const;
     // Every selected row of the view in front, mapped into the model: the library
@@ -619,6 +620,7 @@ private:
     // Fills the photo page (albums, tiles) and the inspector, following
     // gui/widgets/photoBrowser.py. Read-only.
     void refreshPhotoPage();
+    void filterPhotoGrid();
     void resetPhotoSelection();
     void updatePhotoSelection();
     // Writes the selected device picture to a host file (photoBrowser.py:1787).
@@ -710,9 +712,6 @@ private:
     // The PC category the library page shows; kept even while no index is open, so
     // the empty state knows which actions to offer.
     int library_category_ = 0;
-    // Column of the visible set a group view reads: 1 album, 2 artist, 3 genre
-    // (localMusicBrowser.py:143 offers Titel, Alben, Künstler, Genres); -1 for titles.
-    int libraryGroupColumn(int mode) const;
     // The column set of the track list (MBListView.py:563-587) and its widths from
     // settings.json (`track_list_columns_by_content`, MBListView.py:663-676).
     TrackModel::Content trackContent(const LibraryFilter& filter) const;
@@ -720,8 +719,9 @@ private:
     // Group list of the library page: albums or artists of the open collection
     // (libraryChrome.py:30-33 names Albums/Artists as library categories). The
     // list filters the track table through a proxy; "Titles" hides it.
-    void refreshLibraryGroups();
+    void refreshLibraryGroups(bool tracks_changed = false);
     void applyLibraryGroup();
+    void refreshAlbumHeader();
     LibraryReader reader_;
     std::shared_ptr<const LibrarySnapshot> snapshot_, candidate_;
     std::shared_ptr<const LibrarySnapshot> host_snapshot_, device_snapshot_;
@@ -790,7 +790,7 @@ private:
     std::filesystem::path device_label_root_;
     QAction *open_, *open_pc_, *import_, *commit_counts_, *remove_track_, *eject_, *integrity_,
         *protect_itunes_, *device_info_, *sync_plan_, *playlist_add_, *playlist_remove_, *index_remove_,
-        *playback_play_, *playback_pause_, *playback_stop_, *exit_, *copy_, *cancel_,
+        *playback_play_, *playback_pause_, *playback_stop_, *enqueue_next_, *enqueue_last_, *exit_, *copy_, *cancel_,
         *about_;
     // ── menus (podsyncHeader.py:36-133) ────────────────────────────────────
     QMenu *file_menu_ = nullptr, *edit_menu_ = nullptr, *view_menu_ = nullptr, *playback_menu_ = nullptr,
@@ -859,11 +859,18 @@ private:
     QAction* show_duplicates_ = nullptr;
     // Library page: album/artist grouping (libraryChrome.py:30-33).
     QComboBox* library_group_ = nullptr;
-    QListWidget* library_groups_ = nullptr;
+    QListView* library_groups_ = nullptr;
+    LibraryGroupModel* library_group_model_ = nullptr;
+    AlbumHeader* album_header_ = nullptr;
+    QListView* album_gallery_ = nullptr;
+    QLineEdit* album_filter_ = nullptr;
+    QPushButton* album_back_ = nullptr;
+    QLabel* album_no_matches_ = nullptr;
     // The page's list (split with the group pane) and the empty state that replaces it
     // while a category shows no titles.
-    QWidget* library_list_ = nullptr;
+    QStackedWidget* library_list_ = nullptr;
     QWidget* library_empty_ = nullptr;
+    QWidget* library_search_empty_ = nullptr;
     QLabel* library_empty_title_ = nullptr, *library_empty_hint_ = nullptr;
     QPushButton *library_empty_music_folder_ = nullptr, *library_empty_files_ = nullptr,
                 *library_empty_folder_ = nullptr, *library_empty_subscribe_ = nullptr,
@@ -876,7 +883,6 @@ private:
     // Device page: the same list panel for the iPod's own playlists
     // (playlistBrowser.py:1795-1815). It only appears for the playlists category - the
     // device's other categories keep the page without it.
-    QWidget* device_playlist_pane_ = nullptr;
     QListWidget* device_playlists_ = nullptr;
     bool device_playlist_mode_ = false;
     QSortFilterProxyModel* library_proxy_ = nullptr;
@@ -957,7 +963,6 @@ private:
     QWidget* podcast_empty_ = nullptr;
     int podcast_latest_custom_days_ = 0;
     QPushButton* podcast_empty_restore_ = nullptr;
-    QDockWidget* podcast_dock_ = nullptr;
     QTableView* podcast_feed_table_ = nullptr;
     QTableView* podcast_episode_table_ = nullptr;
     QProgressBar* podcast_progress_ = nullptr;
@@ -1022,10 +1027,10 @@ private:
     std::unique_ptr<PlaybackJournal> playback_journal_;
     QTimer playback_poll_;
     bool playback_paused_ = false;
-    // The queue of the last playback request and the position inside it.
-    std::vector<int> playback_queue_;
+    // Keep the original tracks alive while the user browses other collections.
+    std::vector<std::shared_ptr<const LibraryTrack>> playback_queue_;
     int playback_index_ = -1;
-    std::optional<LibraryTrack> playback_current_;
+    std::shared_ptr<const LibraryTrack> playback_current_;
     QIcon playback_cover_;
 };
 } // namespace deintunes::desktop::qt

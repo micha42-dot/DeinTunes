@@ -65,10 +65,10 @@ QString podcast_duration_label(std::uint32_t seconds) {
     return QStringLiteral("%1:%2").arg(minutes).arg(rest, 2, 10, QLatin1Char('0'));
 }
 
-QString podcast_duration_minutes_label(std::uint32_t seconds, bool english) {
+QString duration_minutes_label(std::uint64_t seconds, bool english) {
     if (seconds == 0) return {};
     // Whole minutes, rounded to the nearest one; a very short episode stays 1.
-    std::uint32_t total_minutes = (seconds + 30) / 60;
+    auto total_minutes = seconds / 60 + (seconds % 60 >= 30);
     if (total_minutes == 0) total_minutes = 1;
     const auto hours = total_minutes / 60, minutes = total_minutes % 60;
     if (hours)

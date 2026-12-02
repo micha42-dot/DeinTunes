@@ -14,6 +14,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QListWidget>
 #include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -226,6 +227,10 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
         category_rows->addWidget(button);
         categories_[index] = button;
     }
+    playlist_list_ = new QListWidget(this);
+    playlist_list_->setObjectName(QStringLiteral("devicePlaylists"));
+    playlist_list_->hide();
+    category_rows->addWidget(playlist_list_);
     layout->addLayout(category_rows);
 
     // ── "VERWALTUNG": backups, then the tag-fix row (sidebar.py:1027-1039) ──

@@ -14,6 +14,7 @@
 #include "smart_rules.hpp"
 #include "sync_plan.hpp"
 #include "host_index_fixture.hpp"
+#include "album_fixture.hpp"
 #include "playlist_store.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include "deintunes/ipod/record_codec.hpp"
@@ -27,6 +28,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QFontDatabase>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
@@ -383,6 +385,13 @@ bool write(const QString& directory) {
 
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
+    // The offscreen backend can default to the bundled emoji font for digits and spaces.
+    // Use the text face from the same directory for screenshots and layout measurements.
+    if (application.platformName() == QStringLiteral("offscreen") && QFontDatabase::hasFamily(QStringLiteral("Noto Sans"))) {
+        auto font = application.font();
+        font.setFamily(QStringLiteral("Noto Sans"));
+        application.setFont(font);
+    }
     // Every render owns its profile; reviewing UI never reads or changes personal settings.
     QTemporaryDir profile;
     if (!profile.isValid()) return 1;
@@ -437,6 +446,10 @@ int main(int argc, char** argv) {
             const QString tag = QStringLiteral("final");
             const auto grab = [&](const QString& name) { shoot(&window, name + suffix); };
             grab(QStringLiteral("mockup-%1-window").arg(tag));
+            window.setPage(kPageSync); settle();
+            grab(QStringLiteral("mockup-final-sync"));
+            window.setPage(kPagePhotos); settle();
+            grab(QStringLiteral("mockup-final-photos"));
             window.setPage(kPageSettings); settle();
             grab(QStringLiteral("mockup-final-settings"));
             window.setPage(kPageDevice); settle();
@@ -516,6 +529,45 @@ int main(int argc, char** argv) {
             if (auto* playlists = window.findChild<QPushButton*>(QStringLiteral("libraryLocal6"))) playlists->click();
             settle();
             grab(QStringLiteral("mockup-final-local-playlists"));
+            const auto albums = profile.filePath("albums.sqlite3");
+            host_fixture::write(albums, album_fixture::tracks);
+            int track_number = 0;
+            for (const auto& track : album_fixture::tracks) {
+                // Embed the artwork in the test files so this capture exercises the real cover loader.
+                const bool live = track.album.contains("Live"), glass = track.album.contains("Glas");
+                QImage cover(160, 160, QImage::Format_RGB32);
+                cover.fill(QColor(live ? "#24134a" : glass ? "#144752" : "#1d3260"));
+                QPainter p(&cover);
+                p.setRenderHint(QPainter::Antialiasing);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(live ? "#c6a9ff" : glass ? "#9dedcf" : "#f1aa78"));
+                p.drawEllipse(QRect(live ? 25 : 66, 25, 70, 70));
+                p.setPen(QPen(QColor(live ? "#e16b99" : glass ? "#59b2ba" : "#5887ad"), 7));
+                for (int line = 0; line < 6; ++line)
+                    p.drawLine(-10, 64 + line * 14, 170, (live ? 115 : 35) + line * 14);
+                p.end();
+                album_fixture::write_cover(profile.filePath(QStringLiteral("Straße %1.mp3").arg(++track_number)), cover);
+            }
+            window.openHostIndex(albums);
+            settle(1200);
+            window.findChild<QPushButton*>("libraryLocal0")->click();
+            settle();
+            window.findChild<QComboBox*>("libraryView")->setCurrentIndex(1);
+            auto* groups = window.findChild<QListView*>("libraryGroups");
+            if (groups->model()->rowCount() != 3) throw std::runtime_error("Missing PC screenshot albums");
+            auto* gallery = window.findChild<QListView*>("albumGallery");
+            if (!gallery->isVisible()) throw std::runtime_error("The album gallery is not visible");
+            grab(QStringLiteral("mockup-final-album-gallery"));
+            gallery->clicked(gallery->model()->index(0, 0));
+            settle();
+            grab(QStringLiteral("mockup-final-albums"));
+            window.resize(1080, 720);
+            grab(QStringLiteral("mockup-final-albums-compact"));
+            if (window.findChild<QTableView*>("libraryTable")->horizontalScrollBar()->maximum() > 0)
+                throw std::runtime_error("The compact album track list cuts off its final column");
+            window.resize(1400, 900);
+            window.findChild<QLineEdit*>("libraryFilter")->setText(QStringLiteral("Spiegelung"));
+            grab(QStringLiteral("mockup-final-album-search"));
             return 0;
         }
     }

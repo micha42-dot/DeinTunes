@@ -11,6 +11,9 @@ Umstellung.
 DeinTunes verwaltet die PC-Mediathek, Podcast-Abos und Playlists auch ohne iPod.
 Angeschlossene iPods erscheinen rechts. Medien lassen sich manuell übertragen oder
 nach Vorschau und Bestätigung synchronisieren. Die lokale Wiedergabe läuft im Player.
+Für die Warteschlange einen oder mehrere Titel in der PC-Mediathek markieren und
+per Rechtsklick „Als Nächstes spielen“ oder „Später spielen“ wählen. Während der
+Wiedergabe kannst du die Ansicht wechseln und weitere Titel einreihen.
 Der private Qt-/MinGW-SDK liegt unter `cpp/.cache/qt-sdk` (ignoriert).
 
 Hinweise fuer Beitraege: CONTRIBUTING.md; Veroeffentlichung: GITHUB.md. DeinTunes hiess bisher PodSync.

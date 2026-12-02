@@ -4,6 +4,7 @@
 // Split out of window.cpp (DESKTOP-PLAN.md §84): the block only needs members, Qt and
 // the ipod artwork reader, so it does not have to live in the 8.800-line window unit.
 #include "window.hpp"
+#include "album_header.hpp"
 #include "deintunes/ipod/artwork_preview.hpp"
 #include "deintunes/ipod/media_transfer.hpp"
 #include "design.hpp"
@@ -12,6 +13,7 @@
 #include <QIcon>
 #include <QImage>
 #include <QImageReader>
+#include <QListView>
 #include <QPixmap>
 #include <QTableView>
 #include <filesystem>
@@ -85,6 +87,10 @@ void Window::startLocalArtworkBatch() {
                     table_->viewport()->update();
                     if (auto* library = findChild<QTableView*>(QStringLiteral("libraryTable")))
                         library->viewport()->update();
+                    if (library_groups_ && library_groups_->isVisible()) library_groups_->viewport()->update();
+                    if (album_gallery_ && album_gallery_->isVisible()) album_gallery_->viewport()->update();
+                    if (album_header_ && !album_header_->isHidden())
+                        album_header_->setArtwork(library_groups_->currentIndex().data(Qt::DecorationRole).value<QIcon>());
                 }
                 refreshPlaybackBar();
             }

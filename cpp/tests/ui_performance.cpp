@@ -12,6 +12,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
+#include <QListView>
+#include <QTableView>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QTemporaryDir>
@@ -99,8 +102,10 @@ int main(int argc, char** argv) {
         QJsonArray samples;
         const auto measure = [&](const QString& name, auto operation) {
             drain(30); longest_gap = 0; previous = clock.elapsed(); phase.restart();
-            operation(); settle(*window); drain(20);
-            QJsonObject sample{{"operation", name}, {"elapsed_ms", phase.elapsed()}, {"max_event_gap_ms", longest_gap}};
+            operation();
+            const auto handler_us = phase.nsecsElapsed() / 1000;
+            settle(*window); drain(20);
+            QJsonObject sample{{"operation", name}, {"handler_us", handler_us}, {"elapsed_ms", phase.elapsed()}, {"max_event_gap_ms", longest_gap}};
             samples.append(sample);
             std::cout << name.toStdString() << ": " << phase.elapsed() << " ms, event gap " << longest_gap << " ms\n" << std::flush;
         };
@@ -109,6 +114,38 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Performance index was refused: " + window->lastError().toStdString());
         require(window->trackModel()->rowCount() == 50000,
                 "The benchmark did not load the expected 50k music titles from its 100k records");
+        window->findChild<QAction*>("viewLocal0")->trigger();
+        settle(*window);
+        auto* view = window->findChild<QComboBox*>("libraryView");
+        auto* gallery = window->findChild<QListView*>("albumGallery");
+        auto* back = window->findChild<QPushButton*>("albumBack");
+        auto* titles = window->findChild<QTableView*>("libraryTable");
+        auto* search = window->findChild<QLineEdit*>("libraryFilter");
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            QString query = QStringLiteral("tItEl 0");
+            for (const int expected : {5000, 500, 50, 5}) {
+                query += QLatin1Char('9');
+                measure(QStringLiteral("title_search_%1_run_%2").arg(expected).arg(repeat),
+                        [&] { search->setText(query); });
+                require(titles->model()->rowCount() == expected, "Title search returned the wrong set of tracks");
+            }
+            search->clear();
+            require(titles->model()->rowCount() == 50000, "Clearing the title search lost tracks");
+        }
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            measure(QStringLiteral("open_albums_run_%1").arg(repeat), [&] { view->setCurrentIndex(1); });
+            for (const int album : {1995, 1996, 1997}) {
+                const auto matches = gallery->model()->match(gallery->model()->index(0, 0), Qt::UserRole,
+                    QStringLiteral("Album %1").arg(album), 1, Qt::MatchExactly);
+                require(!matches.empty(), "Benchmark album missing");
+                measure(QStringLiteral("pick_album_%1_run_%2").arg(album).arg(repeat),
+                        [&] { gallery->clicked(matches.front()); });
+                require(titles->isVisible() && titles->model()->rowCount() == 50, "Benchmark selected a different set of tracks");
+                measure(QStringLiteral("back_to_albums_%1_run_%2").arg(album).arg(repeat), [&] { back->click(); });
+                require(gallery->isVisible(), "Benchmark did not return to the album gallery");
+            }
+            view->setCurrentIndex(0);
+        }
         for (int repeat = 0; repeat < 3; ++repeat) {
             for (const int category : {0, 4, 2, 1}) {
                 measure(QStringLiteral("category_%1_run_%2").arg(category).arg(repeat), [&] {

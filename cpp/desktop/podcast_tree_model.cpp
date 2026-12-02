@@ -515,7 +515,7 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
         if (role == ShowTitleRole) return QString::fromStdString(feed.title);
         if (role == DateTextRole) return podcast_date_label(episode->pub_date, english_);
         if (role == DurationTextRole)
-            return podcast_duration_minutes_label(episode->duration_seconds, english_);
+            return duration_minutes_label(episode->duration_seconds, english_);
         if (role == ExpandedRole) return cardExpanded(place.feed, place.episode);
         if (role == PlayableRole) return loaded_episode(*episode);
     }

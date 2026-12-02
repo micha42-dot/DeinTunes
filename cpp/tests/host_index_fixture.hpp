@@ -10,6 +10,7 @@
 #include <QSqlQuery>
 #include <QUuid>
 #include <stdexcept>
+#include <vector>
 
 namespace host_fixture {
 struct Connection {
@@ -27,21 +28,36 @@ inline QString key(QString path) {
 #endif
     return path;
 }
-inline void write(const QString& file) {
+struct Entry {
+    QString title, artist, album, genre;
+    int duration_ms;
+    bool podcast = false, audiobook = false, selected = true;
+    qint64 date_released = 1700000000;
+};
+inline void write(const QString& file, const std::vector<Entry>& entries) {
     Connection connection(file); QSqlQuery query(connection.database);
     sql(query, "CREATE TABLE tracks (id INTEGER PRIMARY KEY,path TEXT UNIQUE NOT NULL,stamp TEXT NOT NULL,metadata TEXT NOT NULL,added REAL NOT NULL,plays INTEGER NOT NULL DEFAULT 0)");
     sql(query, "CREATE TABLE snapshots (configuration TEXT PRIMARY KEY,paths TEXT NOT NULL)");
     QJsonArray selected;
-    for (int i = 1; i <= 4; ++i) {
+    int i = 0;
+    for (const auto& entry : entries) {
+        ++i;
         const auto path = QFileInfo(file).absolutePath() + QStringLiteral("/Straße %1.mp3").arg(i);
-        QJsonObject metadata{{"path", QDir::toNativeSeparators(path)}, {"title", QStringLiteral("PC Track %1").arg(i)}, {"artist", "Straße"}, {"album", "PC Album"}, {"genre", QJsonValue::Null},
-            {"duration_ms", i * 1000}, {"date_released", 1700000000}, {"is_podcast", i == 2}, {"is_audiobook", i == 3}, {"is_video", false}};
+        QJsonObject metadata{{"path", QDir::toNativeSeparators(path)}, {"title", entry.title}, {"artist", entry.artist}, {"album", entry.album},
+            {"genre", entry.genre.isNull() ? QJsonValue(QJsonValue::Null) : QJsonValue(entry.genre)},
+            {"duration_ms", entry.duration_ms}, {"date_released", entry.date_released}, {"is_podcast", entry.podcast}, {"is_audiobook", entry.audiobook}, {"is_video", false}};
         query.prepare("INSERT INTO tracks(id,path,stamp,metadata,added) VALUES(?,?,'v1:0:0',?,1700000000.5)");
         query.addBindValue(i); query.addBindValue(key(path)); query.addBindValue(QString::fromUtf8(QJsonDocument(metadata).toJson(QJsonDocument::Compact)));
         if (!query.exec()) throw std::runtime_error("Cannot insert host fixture");
-        if (i < 4) selected.push_back(key(path));
+        if (entry.selected) selected.push_back(key(path));
     }
     query.prepare("INSERT INTO snapshots VALUES('one',?)"); query.addBindValue(QString::fromUtf8(QJsonDocument(selected).toJson(QJsonDocument::Compact)));
     if (!query.exec()) throw std::runtime_error("Cannot save host fixture snapshot");
+}
+inline void write(const QString& file) {
+    std::vector<Entry> entries;
+    for (int i = 1; i <= 4; ++i)
+        entries.push_back({QStringLiteral("PC Track %1").arg(i), "Straße", "PC Album", {}, i * 1000, i == 2, i == 3, i < 4});
+    write(file, entries);
 }
 }

@@ -106,7 +106,10 @@ QImage photo_export_image(const std::filesystem::path& device_root, const ipod::
         if (const auto image = load_photo_image(qt_path(file)); !image.isNull())
             return image;
     }
-    // Otherwise the largest tile the record carries.
+    return largest_photo_tile(device_root, photo).toImage();
+}
+
+QPixmap largest_photo_tile(const std::filesystem::path& device_root, const ipod::PhotoEntry& photo) {
     std::uint32_t best = 0;
     std::uint32_t best_area = 0;
     for (const auto& thumb : photo.thumbs) {
@@ -117,7 +120,7 @@ QImage photo_export_image(const std::filesystem::path& device_root, const ipod::
         }
     }
     if (best == 0) return {};
-    return photo_tile(device_root, photo, best).toImage();
+    return photo_tile(device_root, photo, best);
 }
 
 bool photo_shard_fits(std::uintmax_t existing_bytes, std::uintmax_t frame_bytes) {

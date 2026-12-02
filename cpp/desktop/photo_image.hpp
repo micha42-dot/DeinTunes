@@ -33,6 +33,7 @@ std::uint32_t photo_tile_format(const ipod::PhotoEntry& photo);
 // shard, an unknown format or a short frame stays an empty pixmap.
 QPixmap photo_tile(const std::filesystem::path& device_root, const ipod::PhotoEntry& photo,
                    std::uint32_t format_id);
+QPixmap largest_photo_tile(const std::filesystem::path& device_root, const ipod::PhotoEntry& photo);
 
 // Picture the export writes: the full-resolution file when the record names one,
 // otherwise the largest stored tile (photoBrowser.py:_device_full_res_path).

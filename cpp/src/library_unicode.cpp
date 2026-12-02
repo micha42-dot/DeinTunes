@@ -57,7 +57,9 @@ std::size_t article_length(std::u32string_view text) {
     }
     return 0;
 }
-std::u32string fold(std::u32string_view input) {
+} // namespace
+std::u32string fold_unicode_text(std::u32string_view input) {
+    if (input.size() > 262144) throw DatabaseError(DatabaseErrorCode::too_large, 0, "Unicode casefold exceeds scalar limit");
     std::u32string result;
     result.reserve(input.size());
     for (const auto cp : input) {
@@ -72,10 +74,9 @@ std::u32string fold(std::u32string_view input) {
     }
     return result;
 }
-}
 std::u32string fold_unicode_text(std::string_view utf8) {
     if (utf8.size() > 65536) throw DatabaseError(DatabaseErrorCode::too_large, 0, "Casefold input exceeds 64 KiB");
-    return fold(scalars(utf8));
+    return fold_unicode_text(scalars(utf8));
 }
 std::string trim_unicode_whitespace(std::string_view utf8) {
     if (utf8.size() > 65536) throw DatabaseError(DatabaseErrorCode::too_large, 0, "Trim input exceeds 64 KiB");
@@ -114,7 +115,7 @@ LibraryTextKey make_library_text_key(std::string_view utf8) {
         } else append(cp);
     }
     reorder();
-    result.sort_key = fold(decomposed);
+    result.sort_key = fold_unicode_text(decomposed);
     return result;
 }
 } // namespace deintunes::ipod

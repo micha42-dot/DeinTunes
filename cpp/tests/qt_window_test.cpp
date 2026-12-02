@@ -3,7 +3,9 @@
 #include "podcast_row_delegate.hpp"
 
 #include "window.hpp"
+#include "album_fixture.hpp"
 #include "host_index_fixture.hpp"
+#include "playback_fixture.hpp"
 #include "library_sync_exec.hpp"
 #include "playlist_store.hpp"
 #include "podcast_store.hpp"
@@ -12,7 +14,6 @@
 #include <QAbstractItemModelTester>
 #include <QAction>
 #include <QApplication>
-#include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDir>
@@ -57,6 +58,7 @@
 #include <QStringList>
 #include <QListWidget>
 #include <QTableView>
+#include <QTest>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -238,7 +240,7 @@ void checks() {
         pc_music->click(); settle(window);
         require(window.currentPage() == kPageLibrary &&
                     window.findChild<QWidget*>("libraryEmpty")->isVisible() &&
-                    !window.findChild<QWidget*>("librarySplit")->isVisible(),
+                    !window.findChild<QWidget*>("libraryTrackList")->isVisible(),
                 "An empty PC category shows no empty state");
         require(window.findChild<QPushButton*>("libraryEmptyMusicFolder")->isVisible() &&
                     window.findChild<QPushButton*>("libraryEmptyAddFiles")->isVisible() &&
@@ -279,8 +281,8 @@ void checks() {
                 !window.findChild<QTreeView*>("podcastPageTree")->isVisible(),
             "The empty podcast page does not offer adding a subscription");
     window.setPage(kPageDevice);
-    require(window.findChild<QDockWidget*>("podcastDock") != nullptr &&
-                !window.findChild<QDockWidget*>("podcastDock")->isVisible(),
+    require(window.findChild<QDockWidget*>("podcastDock") == nullptr &&
+                !window.findChild<QWidget*>("podcastDataHost")->isVisible(),
             "The device podcast pane is shown without a device");
     // podcastTree.py:81 gives the podcast tree 32 px artwork, the show list of the browser
     // 36 px (podcastBrowser.py:1837). Without the size the style kept the icon's own
@@ -578,7 +580,7 @@ void checks() {
     require(window.currentPage() == kPageLibrary,
             "The PC music row did not open the library page");
     require(window.findChild<QWidget*>("libraryEmpty")->isVisible() &&
-                !window.findChild<QWidget*>("librarySplit")->isVisible(),
+                !window.findChild<QWidget*>("libraryTrackList")->isVisible(),
             "A PC category without a PC index displays the iPod's rows under a new heading");
     require(!window.findChild<QAction*>("deleteSelection")->isEnabled(),
             "An empty PC page offers deleting a hidden device selection");
@@ -618,7 +620,7 @@ void checks() {
             back->click(); settle(window);
             music->click(); settle(window);
             require(window.currentPage() == kPageLibrary &&
-                        window.findChild<QWidget*>("librarySplit")->isVisible() &&
+                        window.findChild<QWidget*>("libraryTrackList")->isVisible() &&
                         window.trackModel()->rowCount() == 1 &&
                         window.trackModel()->track(0)->title == "PC Track 1",
                     "Repeated PC navigation changed the music label without restoring its rows");
@@ -718,6 +720,7 @@ void checks() {
     }
     window.openHostIndex(host); settle(window);
     window.findChild<QPushButton*>("libraryLocal6")->click(); settle(window);
+    auto* playlist_search = window.findChild<QLineEdit*>("libraryFilter");
     for (int repeat = 0; repeat < 3; ++repeat) {
         for (int row = 0; row < playlist_list->count(); ++row) {
             const auto title = playlist_list->item(row)->text();
@@ -727,6 +730,15 @@ void checks() {
                 "A Smart Playlist shows Music, stale membership, or all rows instead of its actual matches");
             if (title.endsWith('4')) require(library_view->model()->index(0, window.trackModel()->columnOf(TrackModel::Column::title)).data().toString() == "PC Track 2",
                 "A Podcast smart playlist did not display the actual Podcast row");
+            if (repeat == 0 && title.endsWith('4')) {
+                playlist_search->setText("PC Track 1");
+                auto* clear = window.findChild<QPushButton*>("libraryClearSearch");
+                require(library_view->model()->rowCount() == 0 && clear->isVisible() && playlist_list->isVisible(),
+                        "A title outside the smart playlist matched or hid its navigator");
+                clear->click();
+                require(playlist_list->currentRow() == row && library_view->model()->rowCount() == 1,
+                        "Clearing a title search discarded smart playlist membership");
+            }
         }
     }
     {
@@ -744,7 +756,7 @@ void checks() {
     window.findChild<QPushButton*>("libraryLocal5")->click(); settle(window);
     {
         auto* empty = window.findChild<QWidget*>("libraryEmpty");
-        auto* split = window.findChild<QWidget*>("librarySplit");
+        auto* split = window.findChild<QWidget*>("libraryTrackList");
         auto* empty_title = window.findChild<QLabel*>("libraryEmptyTitle");
         auto* video_row = window.findChild<QPushButton*>("libraryLocal5");
         const auto detail =
@@ -770,7 +782,7 @@ void checks() {
             "The empty state does not name the video category");
     window.findChild<QPushButton*>("libraryLocal0")->click(); settle(window);
     require(!window.findChild<QWidget*>("libraryEmpty")->isVisible() &&
-                window.findChild<QWidget*>("librarySplit")->isVisible(),
+                window.findChild<QWidget*>("libraryTrackList")->isVisible(),
             "The empty state stayed over the filled music category");
     // ── "Auf diesem PC → Podcasts" swaps the pane for the show list ─────────
     // Reference: the show list replaces the categories, "↩ Übersicht" returns, and the
@@ -805,6 +817,7 @@ void checks() {
             "The Podcasts row did not reopen the show list");
     window.findChild<QPushButton*>("libraryPodcastBack")->click(); settle(window);
     require(pane_stack->currentIndex() == 0, "The pane stayed on the show list");
+    window.findChild<QPushButton*>("libraryLocal0")->click(); settle(window);
     table->setCurrentIndex(table->model()->index(0, 0)); settle(window);
     // With a selected local row the same actions become clickable; without one they
     // stay greyed. The library table drives them, not the device list.
@@ -834,14 +847,15 @@ void checks() {
             "The library page still carries the reference-less detail column");
     // ── album/artist list of the library page ──────────────────────────────
     auto* group_box = window.findChild<QComboBox*>("libraryView");
-    auto* groups = window.findChild<QListWidget*>("libraryGroups");
-    auto* group_pane = window.findChild<QWidget*>("libraryGroupPane");
-    require(group_box && groups && group_pane && group_box->count() == 4,
+    auto* groups = window.findChild<QListView*>("libraryGroups");
+    require(group_box && groups && window.findChild<QWidget*>("podsyncLibrary")->isAncestorOf(groups) &&
+            window.findChild<QWidget*>("podsyncLibrary")->isAncestorOf(playlist_list) && group_box->count() == 4,
             "The library page lacks the album/artist/genre list");
-    require(group_pane->isHidden(), "The grouping list is shown in the title view");
+    require(groups->isHidden(), "The grouping list is shown in the title view");
     group_box->setCurrentIndex(1); settle(window); // Albums
-    require(!group_pane->isHidden() && groups->count() > 0, "The album list stays empty");
-    groups->setCurrentItem(groups->item(0)); settle(window);
+    require(groups->isHidden() && window.findChild<QListView*>("albumGallery")->isVisible() &&
+                groups->model()->rowCount() > 0, "Albums did not open the full-width cover gallery");
+    groups->setCurrentIndex(groups->model()->index(0, 0)); settle(window);
     require(library_table->model()->rowCount() > 0 &&
                 library_table->model()->rowCount() <= window.trackModel()->rowCount(),
             "The album filter broke the table");
@@ -850,9 +864,9 @@ void checks() {
                 QStringLiteral("PC Album · %1 tracks").arg(library_table->model()->rowCount()),
             "The status line does not name the selected album");
     group_box->setCurrentIndex(2); settle(window); // Artists
-    require(groups->count() > 0, "The artist list stays empty");
+    require(groups->isVisible() && groups->model()->rowCount() > 0, "The artist list stays empty");
     group_box->setCurrentIndex(0); settle(window); // Titles
-    require(group_pane->isHidden(), "The grouping list stays after the title view");
+    require(groups->isHidden(), "The grouping list stays after the title view");
     require(library_table->model()->rowCount() == window.trackModel()->rowCount(),
             "The title view does not show the whole collection");
     auto playlist_add = window.findChild<QAction*>("playlistAdd");
@@ -929,7 +943,7 @@ void checks() {
     // invented subscriptions and no device action that could run. A subscription
     // itself is a PC matter now (podcasts/local_store.py), so offering it stays
     // correct - see the PC catalogue check above.
-    auto dock = window.findChild<QDockWidget*>("podcastDock");
+    auto dock = window.findChild<QWidget*>("podcastDataHost");
     auto feed_table = window.findChild<QTableView*>("podcastFeeds");
     auto episode_table = window.findChild<QTableView*>("podcastEpisodes");
     auto subscribe = window.findChild<QPushButton*>("podcastSubscribe");
@@ -1274,7 +1288,7 @@ void checks() {
                 "The sync plan does not name the planned episode");
         require(window.deviceSummary().contains("iTunesPrefs.plist"), "The device summary lost its totals line");
         // ── the photo page follows photoBrowser.py: albums, grid, inspector ─
-        auto photo_albums = window.findChild<QListWidget*>("photoAlbums");
+        auto photo_albums = window.findChild<QComboBox*>("photoAlbums");
         auto photo_grid = window.findChild<QListWidget*>("photoGrid");
         require(photo_albums && photo_grid, "The photo page lacks the albums pane or the grid");
         require(photo_albums->count() == 1, "The albums pane does not start with the all-photos entry");
@@ -1284,6 +1298,33 @@ void checks() {
                 "The photo delete action is enabled without a photo");
         require(!window.findChild<QPushButton*>("photoNewAlbum")->isEnabled(),
                 "The album action is enabled without a writable photo database");
+        PhotoDatabaseModel photos;
+        photos.photos.resize(2);
+        photos.photos[0].image_id = 101;
+        photos.photos[1].image_id = 102;
+        PhotoAlbumRecord trip;
+        trip.album_id = 8; trip.name = "Trip"; trip.members = {102};
+        photos.albums.push_back(trip);
+        const auto photo_root = fs_path(device);
+        std::filesystem::create_directories(photo_root / "Photos");
+        commit_photo_model(photo_root, photos);
+        window.openDatabase(device + "/iPod_Control/iTunes/iTunesDB"); settle(window);
+        window.setPage(kPagePhotos); settle(window);
+        photo_albums->setCurrentIndex(photo_albums->findText("Trip"));
+        require(photo_albums->currentIndex() > 0 && photo_grid->count() == 2 &&
+                    photo_grid->item(0)->isHidden() && !photo_grid->item(1)->isHidden(),
+                "The photo gallery did not filter the selected album");
+        photo_grid->setCurrentItem(photo_grid->item(1));
+        QTest::keyClick(photo_grid, Qt::Key_Return);
+        auto* photo_back = window.findChild<QPushButton*>("photoBack");
+        require(photo_back->isVisible() && !photo_grid->isVisible() &&
+                window.findChild<QLabel*>("photoViewerTitle")->text() == "Photo 102" &&
+                window.findChild<QPushButton*>("photoRemoveFromAlbum")->isEnabled(),
+                "Opening a photo did not replace the grid with its actions");
+        photo_back->click();
+        require(photo_grid->isVisible() && photo_grid->currentRow() == 1 && photo_albums->currentText() == "Trip",
+                "Returning from a photo lost its selection or album");
+        window.setPage(kPageSync);
     // ── shell of window_layout.py: header, library pane, content, sidebar ──
     auto* header = window.findChild<QWidget*>("podsyncHeader");
     require(header && header->height() == 48 && window.findChild<QLabel*>("headerBrand") &&
@@ -2302,8 +2343,7 @@ void checks() {
         window.openDatabase(playlists_device + "/iPod_Control/iTunes/iTunesDB"); settle(window);
         window.findChild<QPushButton*>("sidebarCategory6")->click(); settle(window);
         auto* list = window.findChild<QListWidget*>("devicePlaylists");
-        auto* pane = window.findChild<QWidget*>("devicePlaylistPane");
-        require(list != nullptr && pane != nullptr && pane->isVisible(),
+        require(list && list->isVisible() && window.findChild<QWidget*>("sidebar")->isAncestorOf(list),
                 "The device page shows no playlist list");
         QStringList names;
         for (int row = 0; row < list->count(); ++row)
@@ -2343,7 +2383,7 @@ void checks() {
                                .arg(table->model()->rowCount())));
         // The list belongs to the playlists category: the iPod's music keeps the list alone.
         window.findChild<QPushButton*>("sidebarCategory0")->click(); settle(window);
-        require(!pane->isVisible(), "The playlist list stayed beside the device's music");
+        require(!list->isVisible(), "The playlist list stayed open in the device's music category");
     }
     window.close();
     {
@@ -2495,6 +2535,137 @@ void playlist_sync_confirmation_workflow() {
     window.close();
 }
 
+#ifdef _WIN32
+void playback_queue_workflow() {
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create isolated playback profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    const auto index = profile.filePath("media-index.sqlite3");
+    host_fixture::write(index);
+    {
+        host_fixture::Connection connection(index);
+        QSqlQuery query(connection.database);
+        for (int id = 1; id <= 4; ++id) {
+            const auto file = profile.filePath(QStringLiteral("Musikstück %1.wav").arg(id));
+            playback_fixture::write_silent_wav(file, 20);
+            query.prepare("UPDATE tracks SET path=?, metadata=json_set(metadata,'$.path',?,"
+                          "'$.is_podcast',json('false'),'$.disc_number',?,'$.track_number',?) WHERE id=?");
+            query.addBindValue(host_fixture::key(file));
+            query.addBindValue(QDir::toNativeSeparators(file));
+            query.addBindValue(id == 1 ? 2 : 1);
+            query.addBindValue(id == 2 ? 2 : 1);
+            query.addBindValue(id);
+            require(query.exec(), "Cannot index WAV fixture");
+        }
+        host_fixture::sql(query, "UPDATE snapshots SET paths=(SELECT json_group_array(path) "
+                                 "FROM (SELECT path FROM tracks ORDER BY id))");
+    }
+    Window window(false);
+    window.show();
+    window.openHostIndex(index);
+    settle(window);
+    window.findChild<QPushButton*>("libraryLocal0")->click();
+    settle(window);
+    auto* table = window.findChild<QTableView*>("libraryTable");
+    auto* title = window.findChild<QLabel*>("playbackTitle");
+    auto* next = window.findChild<QAction*>("playbackNext");
+    auto* previous = window.findChild<QAction*>("playbackPrevious");
+    auto* enqueue_next = window.findChild<QAction*>("playbackEnqueueNext");
+    auto* enqueue_last = window.findChild<QAction*>("playbackEnqueueLast");
+    auto* toggle = window.findChild<QAction*>("playbackPlay");
+    auto* stop = window.findChild<QAction*>("playbackStop");
+    QString error;
+    QTimer dismiss;
+    QObject::connect(&dismiss, &QTimer::timeout, &window, [&] {
+        if (auto* warning = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            error = warning->text();
+            warning->reject();
+        }
+    });
+    dismiss.start(20);
+    const auto expect = [&](int id) {
+        require(error.isEmpty(), qPrintable(error));
+        require(title->accessibleName() == QStringLiteral("PC Track %1").arg(id),
+                qPrintable(QStringLiteral("Expected PC Track %1, player shows %2").arg(id).arg(title->accessibleName())));
+    };
+    require(table->model()->rowCount() == 3, "Expected three music tracks");
+    auto* view = window.findChild<QComboBox*>("libraryView");
+    view->setCurrentIndex(1);
+    auto* groups = window.findChild<QListView*>("libraryGroups");
+    groups->setCurrentIndex(groups->model()->index(0, 0));
+    auto* search = window.findChild<QLineEdit*>("libraryFilter");
+    search->setText("Track 4");
+    auto* album_play = window.findChild<QPushButton*>("albumPlay");
+    require(table->model()->rowCount() == 1 && album_play->isVisible() && album_play->isEnabled(),
+            "The album cannot be played from its filtered track list");
+    album_play->click();
+    expect(4);
+    next->trigger();
+    expect(2);
+    next->trigger();
+    expect(1);
+    require(!next->isEnabled() && search->text() == "Track 4", "Playing the album changed the search or queued other music");
+    stop->trigger();
+    search->clear();
+    view->setCurrentIndex(0);
+    table->selectRow(0);
+    toggle->trigger();
+    expect(1);
+    toggle->trigger(); // Append and browse while paused.
+    table->selectRow(2);
+    table->selectionModel()->select(table->model()->index(1, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    require(enqueue_next->isEnabled(), "Cannot queue selected tracks");
+    enqueue_next->trigger();
+    expect(1);
+    window.findChild<QPushButton*>("libraryLocal2")->click();
+    settle(window);
+    require(table->model()->rowCount() == 1, "Audiobook view did not replace music rows");
+    table->selectRow(0);
+    require(enqueue_last->isEnabled(), "Cannot append from the new view");
+    enqueue_last->trigger();
+    expect(1);
+    require(window.findChild<QToolButton*>("playbackToggle")->accessibleName() != "Pause",
+            "Editing the queue resumed a paused track");
+    {
+        host_fixture::Connection connection(index);
+        QSqlQuery query(connection.database);
+        host_fixture::sql(query, "UPDATE tracks SET metadata=json_set(metadata,'$.title','Renamed') WHERE id=4");
+    }
+    window.openHostIndex(index);
+    settle(window);
+    // The two selected rows play in displayed order, followed by the original tail.
+    for (int id : {2, 4, 2, 4}) {
+        require(next->isEnabled(), "Browsing discarded the queue");
+        next->trigger();
+        expect(id);
+    }
+    previous->trigger();
+    expect(2);
+    next->trigger();
+    expect(4);
+    auto* timeline = window.findChild<QSlider*>("playbackTimeline");
+    timeline->setValue(995);
+    timeline->sliderReleased();
+    QElapsedTimer wait;
+    wait.start();
+    while (title->accessibleName() == "PC Track 4" && wait.elapsed() < 5000) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(5);
+    }
+    expect(3);
+    require(!next->isEnabled(), "Appended track is not last");
+    stop->trigger();
+    require(!previous->isEnabled() && !next->isEnabled(), "Stop retained the queue");
+    window.findChild<QPushButton*>("libraryLocal2")->click();
+    settle(window);
+    table->selectRow(0);
+    enqueue_last->trigger();
+    expect(3);
+    require(!previous->isEnabled() && !next->isEnabled(), "Idle enqueue played unselected tracks");
+    stop->trigger();
+}
+#endif
+
 void smart_playlist_window_workflow() {
     QTemporaryDir profile;
     require(profile.isValid(), "Cannot create isolated Smart Playlist profile");
@@ -2572,27 +2743,17 @@ void local_cover_workflow() {
     require(profile.isValid(), "Cannot create isolated cover profile");
     qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
     const auto index = profile.filePath("media-index.sqlite3");
-    host_fixture::write(index);
+    auto entries = album_fixture::tracks;
+    entries[1].date_released += 86400;
+    entries[5].artist = "Mira";
+    entries[5].genre = "Jazz";
+    entries[5].duration_ms = 0;
+    host_fixture::write(index, entries);
     const auto media = profile.filePath(QStringLiteral("Straße 1.mp3"));
     const auto write_cover = [&media](const QColor& color) {
         QImage image(240, 240, QImage::Format_RGB32);
         image.fill(color);
-        QBuffer image_bytes;
-        require(image_bytes.open(QIODevice::WriteOnly) && image.save(&image_bytes, "PNG"),
-                "Cannot encode cover fixture");
-        const auto syncsafe = [](qsizetype value) {
-            QByteArray size;
-            for (const int shift : {21, 14, 7, 0})
-                size.append(static_cast<char>((value >> shift) & 0x7f));
-            return size;
-        };
-        const auto picture = QByteArray("\0image/png\0\3\0", 13) + image_bytes.data();
-        const auto frame = QByteArray("APIC") + syncsafe(picture.size()) +
-                           QByteArray(2, '\0') + picture;
-        const auto tag = QByteArray("ID3\4\0\0", 6) + syncsafe(frame.size()) + frame;
-        QFile out(media);
-        require(out.open(QIODevice::WriteOnly) && out.write(tag) == tag.size(),
-                "Cannot write embedded cover fixture");
+        album_fixture::write_cover(media, image);
     };
     const QColor first("#a53972"), second("#185f90");
     write_cover(first);
@@ -2621,6 +2782,130 @@ void local_cover_workflow() {
     expect_cover(first);
     write_cover(second);
     expect_cover(second);
+    auto* view = window.findChild<QComboBox*>("libraryView");
+    auto* groups = window.findChild<QListView*>("libraryGroups");
+    auto* table = window.findChild<QTableView*>("libraryTable");
+    auto* search = window.findChild<QLineEdit*>("libraryFilter");
+    const auto select_group = [&](int mode, const QString& name, int count) {
+        view->setCurrentIndex(mode);
+        const auto* model = groups->model();
+        const auto matches = model->match(model->index(0, 0), Qt::DisplayRole, name, 1, Qt::MatchExactly);
+        require(matches.size() == 1, "Missing library group");
+        groups->setCurrentIndex(matches.front());
+        require(table->model()->rowCount() == count, "A group included a similarly named group or lost a member");
+        require(matches.front().data(Qt::AccessibleTextRole).toString() == name + QStringLiteral(" · %1 Titel").arg(count),
+                "The accessible group label did not include its title count");
+        return matches.front();
+    };
+    auto* gallery = window.findChild<QListView*>("albumGallery");
+    auto* albums_search = window.findChild<QLineEdit*>("albumFilter");
+    auto* back = window.findChild<QPushButton*>("albumBack");
+    view->setCurrentIndex(1);
+    settle(window);
+    require(gallery->isVisible() && !table->isVisible() && albums_search->isVisible() && !search->isVisible(),
+            "The album gallery shares its page with the track table or the wrong search field");
+    window.findChild<QAction*>("findInView")->trigger();
+    require(albums_search->hasFocus(), "Find did not focus the gallery search");
+    albums_search->setText("no such album");
+    require(!gallery->model()->rowCount() && window.findChild<QLabel*>("albumNoMatches")->isVisible(),
+            "An empty album search lacks feedback");
+    albums_search->setText("nAcHtZuG");
+    require(gallery->model()->rowCount() == 2, "Gallery search did not match album names");
+    settle(window);
+    const auto first_tile = gallery->model()->index(0, 0);
+    QTest::mouseClick(gallery->viewport(), Qt::LeftButton, Qt::NoModifier, gallery->visualRect(first_tile).center());
+    const auto album = groups->currentIndex();
+    require(album.data().toString() == "Nachtzug" && back->isVisible() && !gallery->isVisible() &&
+            groups->isHidden() && table->isVisible(), "A single click did not open a full-width album");
+    auto* header = window.findChild<QWidget*>("albumHeader");
+    auto* artist = window.findChild<QLabel*>("albumArtist");
+    auto* facts = window.findChild<QLabel*>("albumDetails");
+    require(header->isVisible() && window.findChild<QLabel*>("albumHeading")->text() == "Nachtzug" &&
+            artist->text() == "Westend" && facts->text() == QStringLiteral("2023 · Electronic · 4 Titel · 15 Min."),
+            "The album header lost shared tags or its total running time");
+    const auto artist_column = window.trackModel()->columnOf(TrackModel::Column::artist);
+    const auto genre_column = window.trackModel()->columnOf(TrackModel::Column::genre);
+    require(table->isColumnHidden(artist_column) && table->isColumnHidden(genre_column),
+            "The album table repeats metadata already shown in its header");
+    const auto album_column = window.trackModel()->columnOf(TrackModel::Column::album);
+    const auto cover_column = window.trackModel()->columnOf(TrackModel::Column::artwork);
+    require(table->isColumnHidden(album_column) && table->isColumnHidden(cover_column),
+            "The album table repeated the selected name and cover on every track");
+    require(groups->model()->rowCount() == 3, "Whitespace split a single album");
+    const auto group_icon = album.data(Qt::DecorationRole).value<QIcon>();
+    require(!group_icon.isNull() && group_icon.pixmap(QSize(32, 32), 1.0).toImage().pixelColor(16, 16) == second,
+            "The album row did not display the updated embedded cover");
+    search->setText("abfahrt");
+    const int title = window.trackModel()->columnOf(TrackModel::Column::title);
+    require(table->model()->rowCount() == 1 && table->model()->index(0, title).data().toString() == "Abfahrt",
+            "Title search included a track from another album");
+    search->setText(QStringLiteral("  STRASSE  "));
+    require(table->model()->rowCount() == 1 && table->model()->index(0, title).data().toString() == QStringLiteral("Morgenstraße"),
+            "The library did not find a Unicode title using its folded spelling");
+    search->setText(QString(24000, QChar(0x754C)));
+    require(table->model()->rowCount() == 0, "A long pasted Unicode search matched an unrelated title");
+    search->setText("Spiegelung");
+    auto* clear_search = window.findChild<QPushButton*>("libraryClearSearch");
+    require(table->model()->rowCount() == 0 && clear_search->isVisible() && back->isVisible(),
+            "An unsuccessful title search hid album navigation or its clear action");
+    QTest::keyClick(table, Qt::Key_Left, Qt::AltModifier);
+    require(QTest::qWaitFor([gallery] { return gallery->isVisible(); }, 1500),
+            "Alt+Left did not return to the album gallery");
+    require(gallery->hasFocus() && gallery->currentIndex() == first_tile &&
+            albums_search->text() == "nAcHtZuG", "Going back lost the gallery filter, keyboard focus or selected cover");
+    albums_search->setText("Glas");
+    gallery->setCurrentIndex(gallery->model()->index(0, 0));
+    QTest::keyClick(gallery, Qt::Key_Return);
+    require(table->model()->rowCount() == 1 && search->text() == "Spiegelung" && !clear_search->isVisible(),
+            "Switching albums did not reapply the current title search");
+    groups->setCurrentIndex(album);
+    clear_search->click();
+    require(search->text().isEmpty() && groups->currentIndex() == album && table->model()->rowCount() == 4,
+            "Clearing a failed search lost the selected album");
+    search->setText("Spiegelung");
+    auto* all_music = window.findChild<QPushButton*>("librarySearchAllMusic");
+    require(all_music->isVisible(), "A failed album search cannot be expanded to all music");
+    all_music->click();
+    require(view->currentIndex() == 0 && search->text() == "Spiegelung" && table->model()->rowCount() == 1 &&
+                table->model()->index(0, title).data().toString() == "Spiegelung",
+            "Expanding the search failed to find the song in a different album");
+    search->clear();
+    select_group(1, QStringLiteral("Nachtzug – Live"), 2);
+    require(artist->text() == QStringLiteral("Verschiedene Interpreten") && !table->isColumnHidden(artist_column) &&
+            !table->isColumnHidden(genre_column) && facts->text() == QStringLiteral("2023 · 2 Titel"),
+            "The compilation header hid varying credits or presented an incomplete duration as the album total");
+    window.findChild<QAction*>("language1")->trigger();
+    require(artist->text() == "Various artists" && facts->text() == QStringLiteral("2023 · 2 tracks") &&
+            window.findChild<QPushButton*>("albumPlay")->text() == "Play album",
+            "Changing language did not translate the selected album");
+    window.findChild<QAction*>("language0")->trigger();
+    auto* show_art = window.findChild<QCheckBox*>("settingsShowArt");
+    auto* cover_tile = window.findChild<QWidget*>("albumArtwork");
+    show_art->setChecked(false);
+    require(header->isVisible() && !cover_tile->isVisible() && groups->currentIndex().data().toString() == QStringLiteral("Nachtzug – Live"),
+            "Disabling covers lost the selected album or kept its artwork tile");
+    show_art->setChecked(true);
+    require(cover_tile->isVisible(), "Enabling covers did not restore the album artwork tile");
+    select_group(2, "Westend", 4);
+    require(!header->isVisible(), "The album header stayed visible in artist view");
+    select_group(3, "Electronic", 4);
+    view->setCurrentIndex(0);
+    require(table->model()->rowCount() == static_cast<int>(album_fixture::tracks.size()) && !groups->isVisible(),
+            "Titles did not restore the full collection");
+    require(!table->isColumnHidden(album_column) && !table->isColumnHidden(cover_column),
+            "The flat list did not restore its album and cover columns");
+    select_group(1, "Nachtzug", 4);
+    view->setCurrentIndex(0);
+    {
+        host_fixture::Connection connection(index);
+        QSqlQuery query(connection.database);
+        host_fixture::sql(query, "UPDATE tracks SET metadata=json_set(metadata,'$.album','Einzelaufnahme') WHERE id=1");
+    }
+    window.openHostIndex(index);
+    settle(window);
+    select_group(1, "Nachtzug", 3);
+    require(facts->text() == QStringLiteral("2023 · Electronic · 3 Titel · 12 Min."),
+            "Reopening the index from Titles reused stale album membership or duration");
     window.close();
 }
 
@@ -2691,6 +2976,9 @@ int main(int argc, char** argv) {
     const std::pair<QString, void(*)()> workflows[]{
         {QStringLiteral("--viewer"), checks},
         {QStringLiteral("--playlist-sync"), playlist_sync_confirmation_workflow},
+#ifdef _WIN32
+        {QStringLiteral("--playback-queue"), playback_queue_workflow},
+#endif
         {QStringLiteral("--smart-playlist"), smart_playlist_window_workflow},
         {QStringLiteral("--local-cover"), local_cover_workflow},
         {QStringLiteral("--podcast-series"), podcast_series_window_workflow},

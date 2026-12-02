@@ -6,12 +6,20 @@
 // locally, so a moved function keeps its behaviour exactly.
 #pragma once
 #include <QString>
+#include <QDateTime>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace deintunes::desktop::qt::detail {
+
+inline QDate track_date(std::optional<std::uint64_t> mac) {
+    constexpr std::uint64_t mac_epoch = 2082844800ULL;
+    if (!mac || *mac <= mac_epoch) return {};
+    return QDateTime::fromSecsSinceEpoch(static_cast<qint64>(*mac - mac_epoch)).date();
+}
 
 // UTF-8 bytes of the device/desktop layer to QString.
 inline QString string(std::string_view value) {
