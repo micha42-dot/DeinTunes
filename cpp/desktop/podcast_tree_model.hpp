@@ -71,6 +71,7 @@ public:
     // reconciled value the iPod database carries. The plain title stays in
     // DisplayRole; the row paints the suffix itself.
     static constexpr int PlayCountRole = Qt::UserRole + 41;
+    static constexpr int DownloadableRole = Qt::UserRole + 42;
 
     explicit PodcastTreeModel(QObject* parent = nullptr);
 

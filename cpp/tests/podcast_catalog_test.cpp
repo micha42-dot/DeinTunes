@@ -265,6 +265,21 @@ void checks(const fs::path& base) {
             "The device file does not hold the reconciled state");
     require(!catalog.reconcile({on_device}), "A second pass must not report a change");
 
+    catalog.remove_download(0, 0);
+    const auto removed_local_copy = wait_for(catalog);
+    require(removed_local_copy && removed_local_copy->task == PodcastTask::done && !fs::exists(downloaded_file),
+            "Removing the PC copy of a linked episode failed");
+    const auto device_copy = catalog.feeds()[0].episodes[0];
+    require(device_copy.downloaded_path.empty() && device_copy.status == podcast_status_on_ipod &&
+                device_copy.ipod_db_track_id == 42 && device_copy.audio_url == on_device.enclosure_url,
+            "Removing the PC download lost the enclosure or device link");
+    catalog.download(0, 0, directory);
+    const auto restored_local_copy = wait_for(catalog);
+    require(restored_local_copy && restored_local_copy->task == PodcastTask::done &&
+                catalog.feeds()[0].episodes[0].status == podcast_status_on_ipod &&
+                read_all(downloaded_file) == audio,
+            "Redownloading must restore the file and preserve the device status");
+
     // ── remove ───────────────────────────────────────────────────────────
     catalog.remove(0);
     const auto removed = wait_for(catalog);

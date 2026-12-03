@@ -174,9 +174,9 @@ QDialogButtonBox QPushButton { min-width: 72px; }
 #albumArtist { font-size: 12pt; font-weight: 500; }
 #albumDetails { font-size: 9pt; color: {text_secondary}; }
 #albumPlay { padding: 4px 14px; border-radius: 12px; }
-#albumBack, #photoBack { color: {text_secondary}; background: transparent; border: 1px solid transparent; padding: 4px 6px; }
-#albumBack:hover, #photoBack:hover { background: {surface_hover}; color: {text_primary}; }
-#albumBack:focus, #photoBack:focus { border-color: {accent}; }
+#albumBack, #photoBack, #podcastLibraryBack { color: {text_secondary}; background: transparent; border: 1px solid transparent; padding: 4px 6px; }
+#albumBack:hover, #photoBack:hover, #podcastLibraryBack:hover { background: {surface_hover}; color: {text_primary}; }
+#albumBack:focus, #photoBack:focus, #podcastLibraryBack:focus { border-color: {accent}; }
 #photoViewerTitle { font-size: 14pt; font-weight: 600; }
 #photoEmpty, #photoViewerSummary, #librarySyncHint, #playlistSyncHint { color: {text_secondary}; }
 #libraryEmptyHint, #libraryStatus { color: {text_secondary}; font-size: 9pt; }

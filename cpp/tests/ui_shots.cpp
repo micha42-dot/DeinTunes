@@ -357,7 +357,8 @@ bool write(const QString& directory) {
      "episodes": [
        {"guid": "wg-2", "title": "Über Werkzeuge und Wege",
         "audio_url": "https://example.invalid/wg-2.mp3", "pub_date": 1792500000,
-        "duration_seconds": 2700, "status": "downloaded", "play_count": 0}
+        "description": "Ein Besuch bei einer Tischlerin, die ihre Hobel selbst baut.",
+        "duration_seconds": 2700, "status": "not_downloaded", "play_count": 0}
      ]}
   ]
 }
@@ -370,7 +371,7 @@ bool write(const QString& directory) {
     const auto now = QDateTime::currentSecsSinceEpoch();
     for (int i = 0; i < episodes.size(); ++i) {
         auto episode = episodes.at(i).toObject();
-        episode.insert("pub_date", now - (i + 1) * 86400);
+        episode.insert("pub_date", now - i * 86400);
         episodes.replace(i, episode);
     }
     feed.insert("episodes", episodes);
@@ -496,6 +497,13 @@ int main(int argc, char** argv) {
                 tree->expand(episode);
                 settle();
                 grab(QStringLiteral("mockup-final-local-podcasts"));
+                window.findChild<QPushButton*>("podcastModeLatest")->click();
+                auto* range = window.findChild<QComboBox*>("podcastLatestRange");
+                range->setCurrentIndex(range->findData(0));
+                settle();
+                grab(QStringLiteral("mockup-final-local-latest"));
+                window.findChild<QPushButton*>("podcastLibraryBack")->click();
+                settle();
             }
             if (auto* playlists_row =
                     window.findChild<QPushButton*>(QStringLiteral("sidebarCategory6"))) {

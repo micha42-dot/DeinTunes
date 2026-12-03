@@ -513,11 +513,13 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
         // The flat list has no show row above the episode, so the row itself names
         // the show, the date and the length for the card delegate.
         if (role == ShowTitleRole) return QString::fromStdString(feed.title);
-        if (role == DateTextRole) return podcast_date_label(episode->pub_date, english_);
+        const bool latest = presentation_ == PodcastPresentation::latest;
+        if (role == DateTextRole) return podcast_date_label(episode->pub_date, english_, latest);
         if (role == DurationTextRole)
             return duration_minutes_label(episode->duration_seconds, english_);
         if (role == ExpandedRole) return cardExpanded(place.feed, place.episode);
-        if (role == PlayableRole) return loaded_episode(*episode);
+        if (role == PlayableRole) return !episode->downloaded_path.empty();
+        if (role == DownloadableRole) return podcast_episode_can_download(*episode);
     }
     if (role != Qt::DisplayRole && role != ShowSummaryRole && role != PlayCountRole)
         return {};

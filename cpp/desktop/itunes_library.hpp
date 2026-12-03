@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "podcast_feed.hpp"
-#include <QHash>
 #include <QJsonObject>
-#include <QStringList>
 #include <filesystem>
 
 namespace deintunes::desktop::qt {

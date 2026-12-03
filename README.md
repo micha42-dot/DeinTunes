@@ -9,6 +9,10 @@ Die [Desktop-Meilensteine](cpp/DESKTOP-PLAN.md) beschreiben die weitere
 Umstellung.
 
 DeinTunes verwaltet die PC-Mediathek, Podcast-Abos und Playlists auch ohne iPod.
+Unter **Datei → iTunes-Mediathek importieren…** lässt sich eine binäre
+`iTunes Library.itl` direkt öffnen. DeinTunes übernimmt die gespeicherten
+Dateipfade, Playlist-Reihenfolgen sowie Podcast-Abos und archivierte Folgen.
+Intelligente iTunes-Playlists werden mit ihrer gespeicherten Titelauswahl übernommen.
 Angeschlossene iPods erscheinen rechts. Medien lassen sich manuell übertragen oder
 nach Vorschau und Bestätigung synchronisieren. Die lokale Wiedergabe läuft im Player.
 Für die Warteschlange einen oder mehrere Titel in der PC-Mediathek markieren und

@@ -212,7 +212,7 @@ inline QString expand_tokens(QString css) {
 QString style_sheet();
 
 enum class Symbol { music, podcast, audiobook, series, film, video, playlist,
-                    play, pause, previous, next, back, eject, download };
+                    play, pause, previous, next, back, eject, download, cloud_download };
 
 // Geometry rather than font glyphs: identical strokes at every Windows DPI.
 inline QIcon symbol_icon(Symbol symbol) {
@@ -227,6 +227,17 @@ inline QIcon symbol_icon(Symbol symbol) {
         p.setPen(QPen(ink, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
         switch (symbol) {
+        case Symbol::cloud_download: {
+            QPainterPath cloud;
+            cloud.moveTo(4.5, 11.5);
+            cloud.cubicTo(0.5, 11.5, 0.3, 5.6, 4.1, 5.2);
+            cloud.cubicTo(5.2, 0.8, 11.7, 0.9, 12.4, 5.4);
+            cloud.cubicTo(16.6, 6, 16, 11.5, 12, 11.5);
+            p.drawPath(cloud);
+            p.drawLine(QPointF(8, 7), QPointF(8, 14));
+            p.drawPolyline(QPolygonF{QPointF(5.5, 11.5), QPointF(8, 14), QPointF(10.5, 11.5)});
+            break;
+        }
         case Symbol::download:
             p.drawLine(QPointF(8, 2), QPointF(8, 10));
             p.drawPolyline(QPolygonF{QPointF(4.5, 7), QPointF(8, 10.5), QPointF(11.5, 7)});

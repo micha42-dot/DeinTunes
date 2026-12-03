@@ -46,6 +46,7 @@ public:
     // True on the row below an expanded episode: the full show notes (podcastTree.py:149-167).
     // Mirrors PodcastTreeModel::DetailRole.
     static constexpr int DetailRole = Qt::UserRole + 39;
+    static constexpr int DownloadableRole = Qt::UserRole + 42;
 
     explicit PodcastRowDelegate(QObject* parent = nullptr) : TrackRowDelegate(parent) {}
 
@@ -53,6 +54,8 @@ public:
     // notes. The delegate only reports the click.
     std::function<void(const QModelIndex&)> play_requested;
     std::function<void(const QModelIndex&)> toggle_notes;
+    std::function<void(const QPoint&)> menu_requested;
+    bool latest_list = false;
     // gui/widgets/podcastBrowser.py:676-678: the compact row shows its quick button
     // ("Schnell-Buttons in Zeilen", settings key `podsync_quick_actions`) only while
     // the switch is on; "mehr"/"weniger" belongs to the card and stays.
@@ -66,7 +69,7 @@ public:
         if (index.data(DetailRole).toBool())
             return QSize(0, detailHeight(option, index));
         // A flat row carries the show's name; it gets the card layout below.
-        if (!index.data(ShowTitleRole).toString().isEmpty())
+        if (latest_list || index.data(ShowTitleRole).isValid())
             return QSize(0, cardHeight(option, index));
         auto size = QStyledItemDelegate::sizeHint(option, index);
         // podcastTree.py:179: 60 px with notes, 40 px without.
@@ -88,7 +91,7 @@ public:
             return;
         }
         // "Ungespielt"/"Neueste Podcasts": a card with the show above the episode.
-        if (!index.data(ShowTitleRole).toString().isEmpty()) {
+        if (latest_list || index.data(ShowTitleRole).isValid()) {
             paintCard(painter, option, index);
             return;
         }
@@ -190,9 +193,13 @@ public:
                     }
                     return QStyledItemDelegate::editorEvent(event, model, option, index);
                 }
-                if (!index.data(ShowTitleRole).toString().isEmpty()) {
+                if (latest_list || index.data(ShowTitleRole).isValid()) {
                     const auto geometry = cardGeometry(option, index);
-                    if (quick_actions && geometry.play.contains(position) && play_requested) {
+                    if (geometry.menu.contains(position) && menu_requested) {
+                        menu_requested(position);
+                        return true;
+                    }
+                    if (geometry.play.contains(position) && play_requested && !transferring(index)) {
                         play_requested(index);
                         return true;
                     }
@@ -364,17 +371,70 @@ private:
         QRect title;
         QRect duration;
         QRect play;
+        QRect menu;
         QRect more;
         QRect notes;
         QString first_line;
         QString second_line;
     };
 
-    static int collapsedHeight(const QFontMetrics& title, const QFontMetrics& notes) {
+    static bool transferring(const QModelIndex& index) {
+        const auto progress = index.data(ProgressRole);
+        return progress.isValid() && progress.toInt() != -1;
+    }
+
+    int collapsedHeight(const QFontMetrics& title, const QFontMetrics& notes) const {
+        if (latest_list) return std::max(96, 2 * notes.height() + title.height() + 28);
         return std::max(84, 2 * card_inset + notes.height() + title.height() + 7 + 2 * notes.lineSpacing());
     }
 
+    CardGeometry latestGeometry(const QStyleOptionViewItem& option, const QModelIndex& index) const {
+        CardGeometry geometry;
+        const QFontMetrics small(detailFont(option.font));
+        const QFontMetrics title(option.font);
+        const int center = option.rect.top() + collapsedHeight(title, small) / 2;
+        const auto area = option.rect.adjusted(14, 0, -14, 0);
+        geometry.icon = QRect(area.left(), center - 33, 66, 66);
+        const int left = geometry.icon.right() + 10;
+
+        const int duration_width = std::max(small.horizontalAdvance(QStringLiteral("1 Std. 00 Min.")),
+                                            small.horizontalAdvance(index.data(DurationTextRole).toString()));
+        geometry.duration = QRect(area.right() - duration_width + 1, center - small.height() / 2,
+                                  duration_width, small.height());
+        int right = geometry.duration.left() - 10;
+        if (quick_actions) {
+            geometry.menu = QRect(area.right() - 27, center - 14, 28, 28);
+            const QRect cloud(right - 28, center - 14, 28, 28);
+            if (transferring(index) || index.data(DownloadableRole).toBool()) geometry.play = cloud;
+            else if (index.data(PlayableRole).toBool()) geometry.play = geometry.icon;
+            right = cloud.left() - 6;
+        }
+        const int width = std::max(0, right - left);
+        const auto notes = index.data(DescriptionRole).toString();
+        const int block = small.height() + 2 + title.height() + (notes.isEmpty() ? 0 : 4 + small.height());
+        geometry.meta = QRect(left, center - block / 2, width, small.height());
+        geometry.title = QRect(left, geometry.meta.bottom() + 3, width, title.height());
+        geometry.notes = QRect(left, geometry.title.bottom() + 5, width, small.height());
+        if (notes.isEmpty() || width <= 0) return geometry;
+
+        const bool expanded = index.data(ExpandedRole).toBool();
+        const auto preview = notes.left(preview_limit);
+        if (!expanded && notes.size() <= preview_limit && small.horizontalAdvance(preview) <= width) {
+            geometry.first_line = preview;
+            return geometry;
+        }
+        const int link_width = std::min(width, small.horizontalAdvance(more_label(expanded)) + 2);
+        if (expanded)
+            geometry.notes.setHeight(notesHeight(small, index, notes, width));
+        else
+            geometry.first_line = small.elidedText(preview, Qt::ElideRight, std::max(0, width - link_width - 8));
+        geometry.more = QRect(right - link_width, expanded ? geometry.notes.bottom() + 5 : geometry.notes.top(),
+                              link_width, small.height());
+        return geometry;
+    }
+
     CardGeometry cardGeometry(const QStyleOptionViewItem& option, const QModelIndex& index) const {
+        if (latest_list) return latestGeometry(option, index);
         CardGeometry geometry;
         const auto small = detailFont(option.font);
         const QFontMetrics metrics(small);
@@ -390,9 +450,10 @@ private:
         int right = area.right() + 1;
         constexpr int action_size = style::design::CONTROL_HEIGHT_SM;
         if (quick_actions) {
-            geometry.play = QRect(right - action_size, center - action_size / 2,
-                                  action_size, action_size);
-            right = geometry.play.left() - style::design::CONTROL_GAP;
+            const QRect action(right - action_size, center - action_size / 2, action_size, action_size);
+            if (transferring(index) || index.data(DownloadableRole).toBool() || index.data(PlayableRole).toBool())
+                geometry.play = action;
+            right = action.left() - style::design::CONTROL_GAP;
         }
         const auto duration = index.data(DurationTextRole).toString();
         if (!duration.isEmpty()) {
@@ -501,23 +562,43 @@ private:
         const auto date = index.data(DateTextRole).toString();
         const auto show = index.data(ShowTitleRole).toString();
         auto meta = geometry.meta;
-        const auto date_suffix = date.isEmpty() ? QString{} : QStringLiteral("  ·  ") + date;
-        const int date_width = metrics.horizontalAdvance(date_suffix);
-        const auto show_text = metrics.elidedText(show, Qt::ElideRight, std::max(0, meta.width() - date_width));
-        painter->setFont(small);
-        painter->setPen(muted);
-        painter->drawText(meta, Qt::AlignLeft | Qt::AlignVCenter,
-                          show_text.isEmpty() ? metrics.elidedText(date, Qt::ElideRight, meta.width())
-                                              : show_text + date_suffix);
         auto title_font = option.font;
-        title_font.setWeight(QFont::DemiBold);
+        auto title = geometry.title;
+        if (latest_list) {
+            auto show_font = small;
+            show_font.setWeight(QFont::Bold);
+            painter->setPen(primary);
+            painter->setFont(show_font);
+            painter->drawText(meta, Qt::AlignLeft | Qt::AlignVCenter,
+                              QFontMetrics(show_font).elidedText(show, Qt::ElideRight, meta.width()));
+            if (!date.isEmpty()) {
+                const int date_width = metrics.horizontalAdvance(date);
+                const int available = std::max(0, title.width() - date_width - 9);
+                const QFontMetrics title_metrics(title_font);
+                const auto label = title_metrics.elidedText(index.data().toString(), Qt::ElideRight, available);
+                title.setWidth(std::min(available, title_metrics.horizontalAdvance(label) + 1));
+                const auto date_area = geometry.title.adjusted(title.width() + 8, 0, 0, 0);
+                painter->setPen(muted);
+                painter->setFont(small);
+                painter->drawText(date_area, Qt::AlignLeft | Qt::AlignVCenter, date);
+            }
+        } else {
+            const auto suffix = date.isEmpty() ? QString{} : QStringLiteral("  ·  ") + date;
+            const int available = std::max(0, meta.width() - metrics.horizontalAdvance(suffix));
+            const auto label = metrics.elidedText(show, Qt::ElideRight, available);
+            painter->setFont(small);
+            painter->setPen(muted);
+            painter->drawText(meta, Qt::AlignLeft | Qt::AlignVCenter,
+                              label.isEmpty() ? metrics.elidedText(date, Qt::ElideRight, meta.width()) : label + suffix);
+            title_font.setWeight(QFont::DemiBold);
+        }
         painter->setFont(title_font);
         painter->setPen(primary);
-        painter->drawText(geometry.title,
+        painter->drawText(title,
                           Qt::AlignLeft | Qt::AlignVCenter,
                           QFontMetrics(title_font).elidedText(
                               index.data(Qt::DisplayRole).toString(), Qt::ElideRight,
-                              geometry.title.width()));
+                              title.width()));
 
         painter->setFont(small);
         painter->setPen(muted);
@@ -535,7 +616,13 @@ private:
             painter->drawText(QPoint(geometry.more.left(), geometry.more.top() + metrics.ascent()),
                               more_label(expanded));
         }
-        if (geometry.duration.isValid()) {
+        const bool hovered = option.state.testFlag(QStyle::State_MouseOver);
+        if (geometry.menu.isValid() && hovered) {
+            painter->setBrush(QColor(style::accent()));
+            painter->setPen(Qt::NoPen);
+            for (const int offset : {-6, 0, 6})
+                painter->drawEllipse(QPointF(geometry.menu.center() + QPoint(offset, 0)), 1.5, 1.5);
+        } else if (geometry.duration.isValid()) {
             painter->setPen(muted);
             painter->drawText(geometry.duration, Qt::AlignRight | Qt::AlignVCenter,
                               index.data(DurationTextRole).toString());
@@ -544,15 +631,23 @@ private:
         // The play/download glyph: a downloaded episode plays, a missing one starts the
         // download. The window decides what the click does. "Schnell-Buttons in Zeilen"
         // off hides it, like the reference's compact row (podcastBrowser.py:676-678).
-        if (quick_actions) {
-            // -1 = no download running, -2 = running without a known size, else per mille.
-            const auto role = index.data(ProgressRole);
-            const bool transferring = role.isValid() && role.toInt() != -1;
-            if (transferring) {
+        if (geometry.play.isValid()) {
+            if (transferring(index)) {
                 // While the episode downloads, the glyph's place shows how far it got.
-                paintTransferRing(painter, option, geometry.play, role.toInt());
+                paintTransferRing(painter, option, geometry.play, index.data(ProgressRole).toInt());
+            } else if (latest_list && geometry.play == geometry.icon) {
+                if (hovered) {
+                    const auto disc = geometry.icon.adjusted(17, 17, -17, -17);
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(QColor(255, 255, 255, 235));
+                    painter->drawEllipse(disc);
+                    const auto center = QPointF(disc.center());
+                    painter->setBrush(QColor(36, 44, 58));
+                    painter->drawPolygon(QPolygonF{center + QPointF(-4, -7), center + QPointF(7, 0),
+                                                   center + QPointF(-4, 7)});
+                }
             } else {
-                const auto symbol = index.data(PlayableRole).toBool()
+                const auto symbol = latest_list ? style::Symbol::cloud_download : index.data(PlayableRole).toBool()
                                         ? style::Symbol::play : style::Symbol::download;
                 style::symbol_icon(symbol).paint(painter, geometry.play.adjusted(6, 6, -6, -6),
                                                 Qt::AlignCenter, QIcon::Selected);

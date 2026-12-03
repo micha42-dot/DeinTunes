@@ -42,6 +42,7 @@ std::vector<PodcastFeed> catalogue() {
     second.title = "Show B";
     second.episodes = {make_episode("B0", 2000, 3661, podcast_status_on_ipod),
                        make_episode("B1", 0, 0, podcast_status_not_downloaded)};
+    second.episodes[0].audio_url = "https://example.test/episode-b0.mp3";
     second.episodes[1].listened_override = true;
     return {first, second};
 }
@@ -196,8 +197,9 @@ void checks() {
     // A1 has no download, B0 is on the iPod: the glyph follows the local state.
     require(!model.data(model.index(0, 0), PodcastTreeModel::PlayableRole).toBool(),
             "an undownloaded episode must not claim to be playable");
-    require(model.data(model.index(1, 0), PodcastTreeModel::PlayableRole).toBool(),
-            "an on-iPod episode must be playable");
+    require(!model.data(model.index(1, 0), PodcastTreeModel::PlayableRole).toBool() &&
+                model.data(model.index(1, 0), PodcastTreeModel::DownloadableRole).toBool(),
+            "an iPod copy without a PC download must offer a download instead of local playback");
     // The flat "Neueste Podcasts" list is a card list too: show over episode,
     // two elided preview lines, click expands, no hover popup.
     model.presentation(PodcastPresentation::latest);

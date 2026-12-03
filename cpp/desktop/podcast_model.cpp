@@ -22,9 +22,15 @@ QString podcast_status_label(const std::string& status, bool english) {
     return text_of(status);
 }
 
-QString podcast_date_label(std::int64_t unix_seconds, bool english) {
+QString podcast_date_label(std::int64_t unix_seconds, bool english, bool relative) {
     if (unix_seconds <= 0) return {};
-    const auto date = QDateTime::fromSecsSinceEpoch(unix_seconds, QTimeZone::UTC).date();
+    const auto stamp = QDateTime::fromSecsSinceEpoch(unix_seconds, QTimeZone::UTC);
+    const auto date = relative ? stamp.toLocalTime().date() : stamp.date();
+    if (relative) {
+        const auto age = date.daysTo(QDate::currentDate());
+        if (age == 0) return english ? QStringLiteral("Today") : QStringLiteral("Heute");
+        if (age == 1) return english ? QStringLiteral("Yesterday") : QStringLiteral("Gestern");
+    }
     return date.toString(english ? QStringLiteral("d MMM yyyy") : QStringLiteral("dd.MM.yyyy"));
 }
 
@@ -83,6 +89,11 @@ bool podcast_episode_is_listened(const PodcastEpisode& episode) {
     // count or a last-played stamp.
     if (episode.listened_override) return *episode.listened_override;
     return episode.play_count > 0 || episode.last_played > 0;
+}
+
+bool podcast_episode_can_download(const PodcastEpisode& episode) {
+    return !episode.audio_url.empty() && episode.downloaded_path.empty() &&
+           episode.status != podcast_status_downloading;
 }
 
 int podcast_feed_badge_count(const PodcastFeed& feed, PodcastBadge mode) {

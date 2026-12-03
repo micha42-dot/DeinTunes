@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <algorithm>
 #include <fstream>
 #include <map>
@@ -212,31 +213,15 @@ void write_bytes(const std::filesystem::path& target, const QByteArray& bytes) {
     std::error_code error;
     std::filesystem::create_directories(target.parent_path(), error);
     if (error) fail("Cannot create the podcast folder: " + error.message());
-    const auto temporary = target.parent_path() / (target.filename().string() + ".deintunes-tmp");
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        if (!out) fail("Cannot create the temporary subscriptions file");
-        out.write(bytes.constData(), bytes.size());
-        out.flush();
-        if (!out) fail("Cannot write the temporary subscriptions file");
-    }
-    std::filesystem::rename(temporary, target, error);
-    if (error) {
-        // Replacing an existing file is not reliable on every filesystem.
-        error.clear();
-        std::filesystem::remove(target, error);
-        error.clear();
-        std::filesystem::rename(temporary, target, error);
-        if (error) {
-            error.clear();
-            std::filesystem::remove(temporary, error);
-            fail("Cannot replace the podcast subscriptions file");
-        }
-    }
+    QSaveFile out(target);
+    if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit())
+        fail("Cannot save the podcast subscriptions file: " + out.errorString().toStdString());
 }
 
 void write_document(const std::filesystem::path& target, const QJsonObject& document) {
-    write_bytes(target, QJsonDocument(document).toJson(QJsonDocument::Indented));
+    const auto bytes = QJsonDocument(document).toJson(QJsonDocument::Indented);
+    if (bytes.size() > 256LL * 1024 * 1024) fail("The podcast subscriptions file exceeds the size limit");
+    write_bytes(target, bytes);
 }
 } // namespace
 

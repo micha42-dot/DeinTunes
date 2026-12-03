@@ -30,6 +30,10 @@ void dates() {
     require(podcast_date_label(stamp(11, 9)) == "09.11.2026", "German publication date is not day.month.year");
     require(podcast_date_label(stamp(11, 9), true) == "9 Nov 2026", "English publication date is ambiguous");
     require(podcast_date_label(0).isEmpty(), "A missing publication date was invented");
+    const auto now = QDateTime::currentDateTime();
+    require(podcast_date_label(now.toSecsSinceEpoch(), false, true) == "Heute" &&
+                podcast_date_label(now.addDays(-1).toSecsSinceEpoch(), true, true) == "Yesterday" &&
+                podcast_date_label(0, false, true).isEmpty(), "Latest uses an incorrect relative date");
     PodcastEpisode january, february, december;
     january.title = "January"; january.pub_date = stamp(1, 31);
     february.title = "February"; february.pub_date = stamp(2, 2);
@@ -83,6 +87,7 @@ void paint_and_interaction(bool captures) {
                       PodcastRowDelegate::DescriptionRole);
         model.setData(index, "09.11.2026", PodcastRowDelegate::DateTextRole);
         model.setData(index, "25 Min.", PodcastRowDelegate::DurationTextRole);
+        model.setData(index, true, PodcastRowDelegate::DownloadableRole);
         const QColor artwork("#a53972");
         QPixmap source(32, 32); source.fill(artwork);
         model.setData(index, style::cover_icon(source), Qt::DecorationRole);
@@ -166,6 +171,70 @@ void paint_and_interaction(bool captures) {
                                                                "ui-shots/review/podcast-columns-dark.png");
     }
 }
+void latest_row_actions() {
+    QStandardItemModel model(1, 1);
+    const auto row = model.index(0, 0);
+    model.setData(row, QString("Ein langer Satz mit einer Beschreibung. ").repeated(45),
+                  PodcastRowDelegate::DescriptionRole);
+    model.setData(row, true, PodcastRowDelegate::DownloadableRole);
+    QStyleOptionViewItem option;
+    option.font = QApplication::font();
+    PodcastRowDelegate delegate;
+    delegate.latest_list = true;
+    const int height = delegate.sizeHint(option, row).height();
+    require(height >= 96, "Latest crops the artwork or the three-line text block");
+    int actions = 0, menus = 0;
+    delegate.play_requested = [&](const QModelIndex&) { ++actions; };
+    delegate.menu_requested = [&](const QPoint&) { ++menus; };
+    delegate.toggle_notes = [&](const QModelIndex& index) {
+        model.setData(index, !index.data(PodcastRowDelegate::ExpandedRole).toBool(), PodcastRowDelegate::ExpandedRole);
+    };
+    const auto click = [&](int x, int y) {
+        QMouseEvent event(QEvent::MouseButtonRelease, QPointF(x, y), QPointF(x, y),
+                          Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        delegate.editorEvent(&event, &model, option, row);
+    };
+    for (const int width : {430, 1100}) {
+        option.rect = QRect(0, 0, width, height);
+        for (int y = height / 2; y < height && !row.data(PodcastRowDelegate::ExpandedRole).toBool(); y += 3)
+            for (int x = width - 210; x < width - 95 && !row.data(PodcastRowDelegate::ExpandedRole).toBool(); x += 3)
+                click(x, y);
+        require(row.data(PodcastRowDelegate::ExpandedRole).toBool(), "Latest has no right-aligned more link");
+        const auto expanded = delegate.sizeHint(option, row).height();
+        require(expanded > height, "Latest did not expand its notes");
+        option.rect.setHeight(expanded);
+        for (int y = expanded - 36; y < expanded && row.data(PodcastRowDelegate::ExpandedRole).toBool(); y += 3)
+            for (int x = width - 240; x < width - 95 && row.data(PodcastRowDelegate::ExpandedRole).toBool(); x += 3)
+                click(x, y);
+        require(!row.data(PodcastRowDelegate::ExpandedRole).toBool(), "Latest has no working less link");
+    }
+    option.rect = QRect(0, 0, 700, height);
+    option.state |= QStyle::State_MouseOver;
+    const int before = actions;
+    click(45, height / 2);
+    require(before == actions, "An undownloaded cover appears playable");
+    int cloud_x = 0;
+    for (int x = 500; x < 650 && actions == before; ++x) {
+        click(x, height / 2);
+        cloud_x = x;
+    }
+    require(actions == before + 1, "The latest download cloud cannot be clicked");
+    model.setData(row, 100, PodcastRowDelegate::ProgressRole);
+    click(cloud_x, height / 2);
+    require(actions == before + 1, "A click on a running transfer starts it again");
+    model.setData(row, -1, PodcastRowDelegate::ProgressRole);
+    model.setData(row, false, PodcastRowDelegate::DownloadableRole);
+    model.setData(row, true, PodcastRowDelegate::PlayableRole);
+    click(cloud_x, height / 2);
+    click(45, height / 2);
+    click(676, height / 2);
+    require(actions == before + 2 && menus == 1, "The cover and episode menu have incorrect click targets");
+    delegate.quick_actions = false;
+    click(45, height / 2);
+    click(676, height / 2);
+    require(actions == before + 2 && menus == 1, "Hidden latest controls intercept row selection");
+}
+
 void large_catalogue() {
     PodcastFeed feed; feed.title = "Large catalogue";
     for (int row = 0; row < 20000; ++row) {
@@ -194,7 +263,8 @@ void large_catalogue() {
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
     try {
-        dates(); cover_icons(); paint_and_interaction(application.arguments().contains("--screenshots")); large_catalogue();
+        dates(); cover_icons(); paint_and_interaction(application.arguments().contains("--screenshots"));
+        latest_row_actions(); large_catalogue();
         std::cout << "Validated localized dates, chronological sorting, podcast selection, explicit notes, download hit areas and column painting\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

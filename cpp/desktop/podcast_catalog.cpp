@@ -134,7 +134,7 @@ PodcastProgress PodcastCatalog::progress() const {
 
 std::optional<PodcastProgress> PodcastCatalog::take_finished() {
     std::lock_guard lock(mutex_);
-    if (!done_ || !has_finished_) return std::nullopt;
+    if (busy() || !done_ || !has_finished_) return std::nullopt;
     const auto result = finished_;
     progress_ = {};
     finished_ = {};
@@ -367,6 +367,7 @@ void PodcastCatalog::download(int feed_index, int episode_index,
     }
     launch(PodcastTask::downloading, feed_index, episode_index,
            [this, feed_index, episode_index, directory, episode, feed_title](std::stop_token stop) mutable {
+               const bool on_ipod = episode.status == podcast_status_on_ipod || episode.ipod_db_track_id != 0;
                const auto result = download_local_episode(
                    episode, directory,
                    [this](std::int64_t received, std::int64_t total) {
@@ -375,6 +376,7 @@ void PodcastCatalog::download(int feed_index, int episode_index,
                        progress_.total = total;
                    },
                    stop, {}, feed_title);
+               if (on_ipod) episode.status = podcast_status_on_ipod;
                {
                    std::lock_guard lock(mutex_);
                    if (feed_index < static_cast<int>(feeds_.size()) &&
@@ -450,13 +452,15 @@ void PodcastCatalog::remove_download(int feed_index, int episode_index) {
                        throw UserError("podcast/episode-missing", "Die Folge existiert nicht mehr.");
                    auto& episode = episodes[static_cast<std::size_t>(episode_index)];
                    if (!episode.downloaded_path.empty()) {
-                       std::error_code ignored;
-                       std::filesystem::remove(std::filesystem::path(episode.downloaded_path), ignored);
+                       std::error_code error;
+                       std::filesystem::remove(std::filesystem::path(episode.downloaded_path), error);
+                       if (error)
+                           throw std::runtime_error("Der Podcast-Download konnte nicht entfernt werden: " + error.message());
                        episode.downloaded_path.clear();
                    }
                    // The device entry (and its status) stays: only the PC file goes.
-                   if (episode.status == std::string(podcast_status_downloaded))
-                       episode.status = std::string(podcast_status_not_downloaded);
+                   episode.status = episode.ipod_db_track_id != 0 || episode.status == podcast_status_on_ipod
+                                        ? podcast_status_on_ipod : podcast_status_not_downloaded;
                }
                store(snapshot_feeds());
                finish(PodcastTask::saving, {}, {});

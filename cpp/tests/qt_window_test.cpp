@@ -587,13 +587,12 @@ void checks() {
     pc_podcasts->click(); settle(window);
     require(window.currentPage() == kPagePodcasts,
             "The PC podcast row did not open the podcast page");
-    // The left pane lists the PC side only; the device categories are the right
     auto* home = window.findChild<QPushButton*>("headerBrand");
     require(home && !home->icon().isNull(), "The home button has no music note");
     QTest::keyClick(home, Qt::Key_Space); settle(window);
     require(window.currentPage() == kPageLibrary && pc_music->isChecked(),
             "The DeinTunes button did not return to PC music");
-    // sidebar's own (podsyncShell.add_device_shortcuts).
+    // The device categories belong to the right sidebar.
     require(window.findChild<QPushButton*>("libraryDevice0") == nullptr,
             "The left pane still repeats the device categories");
     // The pane row changes only the page; the reference's device root is "no category"
@@ -2933,6 +2932,15 @@ void podcast_series_window_workflow() {
             feed.episodes.push_back(std::move(episode));
         }
     }
+    QFile download(profile.filePath("episode.mp3"));
+    require(download.open(QIODevice::WriteOnly) && download.write("test audio") > 0,
+            "Cannot create isolated podcast download");
+    download.close();
+    auto& local_episode = feeds[1].episodes[0];
+    local_episode.downloaded_path = download.fileName().toStdString();
+    local_episode.audio_url = "https://example.invalid/episode.mp3";
+    local_episode.pub_date = QDateTime::currentSecsSinceEpoch();
+    local_episode.status = podcast_status_downloaded;
     save_local_subscriptions(std::filesystem::path(library.toStdWString()), feeds);
     Window window(false);
     window.show();
@@ -2967,11 +2975,62 @@ void podcast_series_window_workflow() {
     list->setCurrentRow(1);
     settle(window);
     verify(1, 1);
-    window.findChild<QPushButton*>("podcastModeLatest")->click();
+    auto* latest = window.findChild<QPushButton*>("podcastModeLatest");
+    auto* back = window.findChild<QPushButton*>("podcastLibraryBack");
+    auto* library_pane = window.findChild<QWidget*>("podsyncLibrary");
+    auto* device_pane = window.findChild<QWidget*>("podsyncDevicePane");
+    const int series_width = tree->viewport()->width();
+    latest->click();
     settle(window);
-    require(!tree->rootIndex().isValid(), "The Latest view inherited the selected show");
-    window.findChild<QPushButton*>("podcastModeShows")->click();
+    require(!tree->rootIndex().isValid() && back->isVisible() &&
+                back->text() == QStringLiteral("Zur Mediathek-Ansicht") &&
+                !library_pane->isVisible() && device_pane->isVisible() &&
+                tree->viewport()->width() > series_width,
+            "Latest must keep the device sidebar and return button visible");
+    auto newest = model->index(0, 0);
+    require(newest.data(PodcastTreeModel::PlayableRole).toBool() &&
+                !newest.data(PodcastTreeModel::DownloadableRole).toBool(),
+            "Latest did not recognize the local episode download");
+    bool removal_triggered = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (!menu) return;
+        for (auto* action : menu->actions()) {
+            if (action->text() == QStringLiteral("Download entfernen…") && action->isEnabled()) {
+                action->trigger();
+                removal_triggered = true;
+                break;
+            }
+        }
+        menu->close();
+    });
+    tree->customContextMenuRequested(tree->visualRect(newest).center());
+    require(removal_triggered && QTest::qWaitFor([&] {
+                auto updated = model->index(0, 0);
+                return !download.exists() && updated.data(PodcastTreeModel::DownloadableRole).toBool() &&
+                       !updated.data(PodcastTreeModel::PlayableRole).toBool();
+            }, 5000), "Removing a download must restore its cloud in the open Latest list");
+    back->click();
     settle(window);
+    verify(1, 1);
+    require(!back->isVisible() && latest->isVisible() && library_pane->isVisible() && device_pane->isVisible() &&
+                list->currentRow() == 1, "Back must restore the series panes and selection");
+    latest->click();
+    window.setPage(kPageSettings);
+    settle(window);
+    require(library_pane->isVisible() && device_pane->isVisible(),
+            "Navigating away from Latest must restore the navigation panes");
+    window.setPage(kPagePodcasts);
+    settle(window);
+    require(back->isVisible() && !library_pane->isVisible() && device_pane->isVisible(),
+            "Reopening Latest lost the device sidebar");
+    // The offscreen backend can leave the window inactive after the context menu closes.
+    window.activateWindow();
+    tree->setFocus();
+    require(QTest::qWaitForWindowActive(&window), "The podcast window did not regain keyboard focus");
+    QTest::keyClick(tree, Qt::Key_Left, Qt::AltModifier);
+    require(QTest::qWaitFor([back] { return !back->isVisible(); }, 1500),
+            "Alt+Left did not return to the library");
     verify(1, 1);
     window.close();
 }
@@ -3023,6 +3082,20 @@ int main(int argc, char** argv) {
             std::cout << "Visible playlists: " << playlists->count() << ", largest: " << largest << '\n';
             window.findChild<QPushButton*>("headerBrand")->click(); settle(window);
             require(window.currentPage()==kPageLibrary,"Home did not open the local music page");
+            window.close();
+            Window reopened(false);
+            require(reopened.busy(),"The imported PC collection was not restored on startup");
+            report.clear();
+            reopened.openDatabase(application.arguments().at(2));
+            settle(reopened);
+            require(!report.isEmpty() && reopened.lastError().isEmpty(),
+                    "Opening the ITL while restoring the previous PC collection failed");
+            const auto again = load_local_subscriptions(directory);
+            size_t repeated = 0;
+            for (const auto& feed : again) repeated += feed.episodes.size();
+            require(repeated == episodes && again.size()==feeds.size() &&
+                    reopened.findChild<QListWidget*>("libraryPlaylists")->count()==playlists->count(),
+                    "Importing the same ITL after restart duplicated library entries");
             return 0;
         }
         for (const auto& [name, run] : workflows) {

@@ -14,7 +14,7 @@ namespace deintunes::desktop::qt {
 // Localized episode status; unknown values are shown verbatim.
 QString podcast_status_label(const std::string& status, bool english);
 // Human-readable publication date in the UI language; no date stays empty.
-QString podcast_date_label(std::int64_t unix_seconds, bool english = false);
+QString podcast_date_label(std::int64_t unix_seconds, bool english = false, bool relative = false);
 // The text of a feed description: tags removed, the usual entities decoded and
 // whitespace collapsed (podcasts/text.py:description_text).
 QString podcast_plain_description(const std::string& html);
@@ -26,6 +26,7 @@ QString duration_minutes_label(std::uint64_t seconds, bool english);
 // podcastBrowser.py:_episode_is_listened: an explicit mark wins, otherwise a
 // play count or a last-played stamp means "listened".
 bool podcast_episode_is_listened(const PodcastEpisode& episode);
+bool podcast_episode_can_download(const PodcastEpisode& episode);
 
 // Counter of a podcast row (localPodcastBrowser.py:576-589, :581): the reference
 // offers "unheard episodes" and "not yet on this iPod".

@@ -523,7 +523,7 @@ ItunesImportResult import_itunes_library(const std::filesystem::path& file,
                                          const std::filesystem::path& directory, bool podcasts_only) {
     auto library = read_itunes_library(file);
     ItunesImportResult result;
-    result.configuration = configuration_key(file, false, {"itunes"});
+    result.configuration = "itunes:" + configuration_key(file, false, {"itunes"});
     result.feeds = library.feeds.size();
     for (const auto& feed : library.feeds) {
         std::set<std::string_view> unique;

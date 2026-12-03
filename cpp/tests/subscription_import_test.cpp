@@ -370,23 +370,31 @@ void full_library_import() {
             feed_record("Artist",4,2,little) +
             feed_record(QUrl::fromLocalFile(QString::fromStdWString(media.wstring())).toEncoded().toStdString(),11,2,little));
         put_number(song,16,42,little);
-        auto episode = block("mith",156,4,feed_record("Episode",2,2,little) +
+        const auto make_episode = [&](const std::string& guid) {
+            std::string guid_record = block("mhoh",24,0x13,guid);
+            return block("mith",156,5,feed_record("Episode",2,2,little) + guid_record +
             feed_record("Show",3,2,little) + feed_record("https://example.test/series",0x25,2,little) +
             feed_record("https://example.test/episode.mp3",0xb,2,little));
+        };
+        auto episode = make_episode("episode-a");
         put_number(episode,16,43,little);
+        auto other = make_episode("episode-b");
+        put_number(other,16,44,little);
         auto member = block("mtph",28,0,{});
         put_number(member,24,43,little);
         auto second = member;
         put_number(second,24,42,little);
         auto list = block("miph",448,1,feed_record("Trip",0x64,2,little)+member+second);
-        const auto file = temp.write("iTunes Library.itl", itl_file({block("msdh",96,1,song+episode),
+        const auto file = temp.write("iTunes Library.itl", itl_file({block("msdh",96,1,song+episode+other),
             block("msdh",96,2,list)},little,"12.13.0.9",true,false,true));
         const auto output = temp.path / (little ? "pc-le" : "pc-be");
         for (int repeat=0; repeat<2; ++repeat) {
             const auto imported = import_itunes_library(file,output);
             const auto catalog = load_local_subscriptions(output);
-            require(imported.files==1 && catalog.size()==1 && catalog.front().episodes.size()==1 &&
+            require(imported.files==1 && catalog.size()==1 && catalog.front().episodes.size()==2 &&
                     catalog.front().episodes.front().archived, "The offline podcast import lost or duplicated an episode");
+            require(merge_fetched_feed(catalog.front(),{}).episodes.size()==2,
+                    "Refreshing the feed discarded episodes saved in iTunes");
             auto snapshot = read_host_index(output / "media-index.sqlite3",imported.configuration);
             require(snapshot->tracks.size()==1 && snapshot->tracks[0].title=="Song" &&
                     *snapshot->tracks[0].local_path==media, "The ITL song metadata or escaped local path changed");
@@ -399,6 +407,10 @@ void full_library_import() {
                         itunes_episode_key(catalog.front(),catalog.front().episodes.front()) &&
                     payload.value("local_paths").toArray().size()==1, "The playlist lost its mixed membership");
         }
+        const auto podcasts_only = output / "podcasts-only";
+        const auto result = import_itunes_library(file,podcasts_only,true);
+        require(result.feeds==1 && result.episodes==2 && !std::filesystem::exists(podcasts_only/"media-index.sqlite3"),
+                "The podcast import wrote a PC media index");
     }
 }
 

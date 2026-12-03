@@ -322,6 +322,7 @@ private:
     // Applies the pane's pick and the presentation to the page tree, expands the show
     // and toggles "mehr laden"/"alle Folgen laden".
     void syncPodcastPageMode();
+    void updatePodcastLayout();
     void updatePodcastEpisodeButtons();
     // "Podcastreihen" / "Neueste Podcasts": one entry point for the View menu and the
     // two buttons of the page (podsyncHeader.py:201-202).
@@ -947,6 +948,7 @@ private:
     QPushButton* podcast_mode_shows_ = nullptr, *podcast_mode_latest_ = nullptr,
                *podcast_mode_loaded_ = nullptr;
     QComboBox* podcast_latest_range_ = nullptr;
+    QPushButton* podcast_library_back_ = nullptr;
     QPushButton* podcast_more_ = nullptr, *podcast_all_ = nullptr;
     QWidget* podcast_episode_row_ = nullptr;
     // The feed poll follows the list that names the feeds: the subscription list of the

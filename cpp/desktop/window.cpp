@@ -596,13 +596,6 @@ public:
     }
 };
 
-// podcastTree.py:210 tests `_can_download` on the row under the cursor: the enclosure
-// address is known and the file is not local yet. The port's catalogue carries the same
-// state (podcast_feed.hpp: podcast_status_not_downloaded).
-bool podcast_episode_can_download(const PodcastEpisode& episode) {
-    return !episode.audio_url.empty() &&
-           episode.status == std::string(podcast_status_not_downloaded);
-}
 } // namespace
 TrackModel::TrackModel(QObject* parent) : QAbstractTableModel(parent), columns_(template_columns(content_)) {}
 int TrackModel::rowCount(const QModelIndex& parent) const { return !parent.isValid() && rows_ ? static_cast<int>(rows_->size()) : 0; }
@@ -1921,6 +1914,16 @@ Window::Window(bool english) : english_(english) {
     auto* podcast_heading = new QWidget;
     auto* podcast_heading_layout = new QHBoxLayout(podcast_heading);
     podcast_heading_layout->setContentsMargins(0, 0, 0, 0); podcast_heading_layout->setSpacing(12);
+    podcast_library_back_ = new QPushButton(podcast_heading);
+    podcast_library_back_->setObjectName("podcastLibraryBack");
+    podcast_library_back_->setCursor(Qt::PointingHandCursor);
+    podcast_library_back_->hide();
+    connect(podcast_library_back_, &QPushButton::clicked, this, [this] {
+        showPodcastSeries();
+        if (podcast_local_) library_podcast_shows_->setFocus(Qt::OtherFocusReason);
+        else podcast_tree_view_->setFocus(Qt::OtherFocusReason);
+    });
+    podcast_heading_layout->addWidget(podcast_library_back_);
     auto* podcast_title = new PageTitleLabel; podcast_title->setObjectName(QStringLiteral("podcastPageTitle"));
     podcast_title->setTextFormat(Qt::PlainText); podcast_title->setMinimumWidth(40);
     podcast_heading_layout->addWidget(podcast_title, 1); podcast_layout->addWidget(podcast_heading);
@@ -2068,6 +2071,10 @@ Window::Window(bool english) : english_(english) {
     // heights are off (podcastTree.py:179).
     auto* podcast_delegate = new PodcastRowDelegate(podcast_tree_view_);
     podcast_tree_view_->setItemDelegate(podcast_delegate);
+    podcast_tree_view_->setMouseTracking(true);
+    podcast_delegate->menu_requested = [this](const QPoint& point) {
+        emit podcast_tree_view_->customContextMenuRequested(point);
+    };
     // The card owns two small controls: the play/download glyph and the
     // "mehr"/"weniger" link. Both report to the window, which runs the existing
     // play/download path or relays the row's new height.
@@ -2079,11 +2086,10 @@ Window::Window(bool english) : english_(english) {
         if (!feed || place.episode >= static_cast<int>(feed->episodes.size())) return;
         const auto& episode = feed->episodes[static_cast<std::size_t>(place.episode)];
         const PodcastRow row{place.feed, place.episode};
-        if (episode.downloaded_path.empty() ||
-            episode.status == std::string(podcast_status_not_downloaded))
-            downloadPodcastRows(std::vector<PodcastRow>{row});
-        else
+        if (!episode.downloaded_path.empty())
             playPodcastEpisode(row);
+        else if (podcast_episode_can_download(episode))
+            downloadPodcastRows(std::vector<PodcastRow>{row});
     };
     podcast_delegate->toggle_notes = [this, podcast_delegate](const QModelIndex& index) {
         if (!podcast_tree_ || !podcast_tree_view_) return;
@@ -2780,6 +2786,7 @@ Window::Window(bool english) : english_(english) {
             refresh_from_selection);
     connect(library_list_, &QStackedWidget::currentChanged, this, refresh_from_selection);
     connect(central_, &QStackedWidget::currentChanged, this, [this](int page) {
+        updatePodcastLayout();
         updateLibraryNavigation();
         device_playlists_->setVisible(page == kPageDevice && device_playlist_mode_ &&
                                       snapshot_ && !snapshot_->host_index && device_playlists_->count() > 0);
@@ -2828,7 +2835,7 @@ Window::Window(bool english) : english_(english) {
     // configured folders at start-up. The port wrote the index at import and then
     // started empty, so a chosen music folder looked "not saved": the library only
     // returned after another manual import.
-    if (!settings_store_.mediaFolders().isEmpty()) {
+    if (!settings_store_.mediaFolders().isEmpty() || settings_store_.hostCollection().startsWith("itunes:")) {
         const auto index = localLibraryDirectory() / "media-index.sqlite3";
         std::error_code error;
         if (std::filesystem::is_regular_file(index, error) && !error) {
@@ -2894,6 +2901,7 @@ void Window::applyTheme(int index) {
     if (playback_previous_) playback_previous_->setIcon(style::symbol_icon(style::Symbol::previous));
     if (album_back_) album_back_->setIcon(style::symbol_icon(style::Symbol::back));
     if (auto* back = findChild<QPushButton*>("photoBack")) back->setIcon(style::symbol_icon(style::Symbol::back));
+    if (podcast_library_back_) podcast_library_back_->setIcon(style::symbol_icon(style::Symbol::back));
     if (playback_next_) playback_next_->setIcon(style::symbol_icon(style::Symbol::next));
     refreshPlaybackBar();
     if (repaint) setUpdatesEnabled(true);
@@ -3177,6 +3185,10 @@ void Window::retranslate() {
     page_label("libraryPodcastSection", "PODCAST-REIHEN", "PODCAST SHOWS");
     if (podcast_mode_shows_)
         podcast_mode_shows_->setText(text("Podcastreihen", "Podcast shows"));
+    if (podcast_library_back_) {
+        podcast_library_back_->setText(text("Zur Mediathek-Ansicht", "Back to Library"));
+        podcast_library_back_->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Left));
+    }
     if (podcast_mode_latest_)
         podcast_mode_latest_->setText(text("Neueste Podcasts", "Latest podcasts"));
     if (podcast_mode_loaded_)
@@ -3965,7 +3977,9 @@ void Window::importFiles(const QStringList& files) {
 }
 
 void Window::importItunesLibrary(const QString& file, bool podcasts_only) {
-    if (busy_ || import_running_ || (podcasts_ && podcasts_->progress().active()) || podcast_import_running_) {
+    // A read-only library load can still be running when the starter supplies an ITL.
+    if (import_running_ || podcast_import_running_ || (transfer_ && transfer_->progress().active()) ||
+        (podcasts_ && podcasts_->progress().active())) {
         statusBar()->showMessage(text("Ein Vorgang läuft noch. Bitte danach erneut importieren.",
                                       "Another operation is running. Please retry when it finishes."), 8000);
         return;
@@ -6394,8 +6408,6 @@ void Window::updatePodcastMode() {
     if (podcast_tree_view_) podcast_tree_view_->viewport()->update();
     // The device uses the Podcast menu, context menu and Delete key. The PC's
     // extra row contains subscription and presentation controls only.
-    if (auto* bar = findChild<QWidget*>(QStringLiteral("podcastModeRow")))
-        bar->setVisible(podcast_local_);
     if (auto* sub = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
         sub->setVisible(podcast_local_);
     for (const char* name : {"podcastModeShows", "podcastModeLatest", "podcastModeLoaded"})
@@ -6487,6 +6499,9 @@ void Window::restorePodcastTreeExpansion(const std::set<int>& feed_rows) {
 
 void Window::setPodcastPresentation(PodcastPresentation mode) {
     if (!podcast_tree_) return;
+    if (podcast_tree_view_)
+        static_cast<PodcastRowDelegate*>(podcast_tree_view_->itemDelegate())->latest_list =
+            mode == PodcastPresentation::latest;
     podcast_tree_->presentation(mode);
     // The two page buttons and the View entries are the same switch.
     if (podcast_mode_shows_) {
@@ -6560,6 +6575,7 @@ void Window::showPodcastLoaded() {
 
 void Window::syncPodcastPageMode() {
     if (!podcast_tree_ || !podcast_tree_view_) return;
+    updatePodcastLayout();
     const auto mode = podcast_tree_->presentation();
     const bool shows = mode == PodcastPresentation::shows;
     const auto pick = shows && podcast_local_ ? podcast_show_row_ : -1;
@@ -6579,6 +6595,14 @@ void Window::syncPodcastPageMode() {
     }
     updatePodcastEpisodeButtons();
     updatePodcastEmptyState();
+}
+
+void Window::updatePodcastLayout() {
+    if (!podcast_tree_ || !podcast_library_back_) return;
+    const bool latest = podcast_tree_->presentation() == PodcastPresentation::latest;
+    library_pane_stack_->parentWidget()->setVisible(currentPage() != kPagePodcasts || !latest);
+    podcast_library_back_->setVisible(latest);
+    if (auto* bar = findChild<QWidget*>("podcastModeRow")) bar->setVisible(podcast_local_ && !latest);
 }
 
 void Window::updatePodcastEpisodeButtons() {
@@ -6807,8 +6831,6 @@ void Window::pollPodcasts() {
         podcast_progress_->setRange(0, 0);
         const bool refresh_run = podcast_refresh_running_;
         podcast_refresh_running_ = false;
-        const bool change_run = podcast_change_running_;
-        podcast_change_running_ = false;
         QString message;
         if (finished->task == PodcastTask::failed && finished->error == "Abgebrochen") {
             message = text("Abgebrochen.", "Cancelled.");
@@ -6835,7 +6857,7 @@ void Window::pollPodcasts() {
             if (refreshed == 0)
                 message = text("Podcasts konnten nicht aktualisiert werden",
                                "Podcasts could not refresh");
-        } else if (change_run) {
+        } else if (podcast_change_running_) {
             // "Download entfernt." / "Als gespielt markiert." come from the chain's step;
             // the catalogue reports no title for those tasks.
             message = podcast_change_message_;
@@ -6866,7 +6888,7 @@ void Window::pollPodcasts() {
         }
         // "Als gehört/ungehört" and "Download entfernen…" for a whole show run through the
         // same chain (one catalogue task at a time).
-        if (change_run) {
+        if (podcast_change_running_) {
             if (finished->task == PodcastTask::failed) podcast_change_queue_.clear();
             startNextPodcastChange();
             return;
@@ -10457,12 +10479,8 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
             podcast_download_queue_.push_back(entry);
     }
     if (podcast_download_queue_.empty()) {
-        // Every selected episode already has a local copy or sits on the iPod.
-        setPodcastStatus(
-            text("Keine der gewählten Folgen kann geladen werden: sie sind bereits geladen "
-                 "oder auf dem iPod.",
-                 "None of the selected episodes can be loaded: they are already downloaded "
-                 "or on the iPod."));
+        setPodcastStatus(text("Keine der ausgewählten Folgen steht zum Download bereit.",
+                              "None of the selected episodes are available to download."));
         return;
     }
     startNextPodcastDownload();
