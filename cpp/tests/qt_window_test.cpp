@@ -1762,7 +1762,33 @@ void checks() {
     sidebar->clearCategory();
     require(sidebar->selectedCategory() == kSidebarDeviceCategory,
             "Clearing the category left a row selected");
-    window.findChild<QPushButton*>("sidebarCategory0")->click(); settle(window);
+    auto* device_music = sidebar->categoryButton(kSidebarMusicCategory);
+    const auto has_focus_border = [](QPushButton* button) {
+        const auto image = button->grab().toImage();
+        return image.pixelColor(image.width() / 2, 0) == QColor(style::accent());
+    };
+    window.activateWindow();
+    require(QTest::qWaitForWindowActive(&window), "The navigation window did not become active");
+    QTest::mouseClick(local_row, Qt::LeftButton); settle(window);
+    QTest::mouseClick(device_music, Qt::LeftButton); settle(window);
+    require(device_music->isChecked() && !local_row->isChecked(), "The category selection did not move to the iPod");
+    for (int i = 0; i < kSidebarCategoryCount; ++i) {
+        auto* row = window.findChild<QPushButton*>(QStringLiteral("libraryLocal%1").arg(i));
+        require(!has_focus_border(row), qPrintable(QStringLiteral("Mouse navigation left a focus border on %1").arg(row->objectName())));
+    }
+    QTest::mouseClick(local_row, Qt::LeftButton); settle(window);
+    local_row->setFocus(Qt::OtherFocusReason);
+    QTest::keyClick(local_row, Qt::Key_Tab);
+    qWarning() << "sidebar tab" << QApplication::focusWidget() << "expected" << pc_podcasts
+               << "checked" << local_row->isChecked() << "visible" << local_row->isVisible()
+               << "keyboard" << window.testAttribute(Qt::WA_KeyboardFocusChange)
+               << "top" << pc_podcasts->grab().toImage().pixelColor(pc_podcasts->width()/2, 0)
+               << "accent" << style::accent();
+    require(pc_podcasts->hasFocus() && has_focus_border(pc_podcasts) && local_row->isChecked(),
+            "Tab did not visibly focus the next PC category independently of the selection");
+    QTest::mouseClick(device_music, Qt::LeftButton); settle(window);
+    require(!has_focus_border(pc_podcasts) && !has_focus_border(device_music),
+            "Mouse navigation retained a keyboard focus border on a sidebar category");
     const auto* shown = window.trackModel()->track(0);
     require(window.currentPage() == kPageDevice && shown != nullptr && !shown->local_path &&
                 window.findChild<QLabel*>("viewTitle")->text() == "Music",
