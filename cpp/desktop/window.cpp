@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "window.hpp"
+#include "sidebar_button.hpp"
 #include "itunes_library.hpp"
 #include "window_support.hpp"
 #include "album_header.hpp"
@@ -524,16 +525,12 @@ private:
 // episodes per row (localPodcastBrowser.py lists the shows beside the episode list).
 class LibraryPodcastDelegate final : public QStyledItemDelegate {
 public:
-    static constexpr int AuthorRole = Qt::UserRole + 60;
-    static constexpr int CountRole = Qt::UserRole + 61;
+    static constexpr int MetadataRole = Qt::UserRole + 60;
     // Upper bound of a row's width hint; the list stretches the row to its viewport width.
     static constexpr int kFitWidth = 180;
     explicit LibraryPodcastDelegate(QObject* parent = nullptr) : QStyledItemDelegate(parent) {}
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override {
-        // The row draws title, author and count itself and elides every text to the space
-        // it has, so the base class would only measure strings nobody shows. The width is
-        // capped at the pane's share for the same reason: a long show name must not widen
-        // the item past the 248 px pane, where it would push the count out of view (§89).
+        // A long title must not widen the row beyond the sidebar viewport.
         return QSize(kFitWidth, style::design::PODCAST_FEED_ROW_HEIGHT);
     }
     void paint(QPainter* painter, const QStyleOptionViewItem& option,
@@ -560,15 +557,7 @@ public:
         }
         auto small = option.font;
         small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
-        const QFontMetrics small_metrics(small);
-        const auto count = index.data(CountRole).toString();
-        // The count keeps a small share of the row: in the narrow pane the title has to stay
-        // readable, so an unusually long count is elided instead of crowding it out.
-        const int count_limit = std::max(28, area.width() / 2);
-        const int count_width =
-            count.isEmpty() ? 0
-                            : std::min(small_metrics.horizontalAdvance(count) + 4, count_limit);
-        const int text_width = std::max(0, area.right() - left + 1 - count_width);
+        const int text_width = std::max(0, area.right() - left + 1);
         constexpr int kTitleHeight = 20;
 
         painter->save();
@@ -585,15 +574,8 @@ public:
         painter->drawText(QRect(left, area.top() + kTitleHeight, text_width,
                                 std::max(0, area.height() - kTitleHeight)),
                           Qt::AlignLeft | Qt::AlignTop,
-                          small_metrics.elidedText(index.data(AuthorRole).toString(),
-                                                   Qt::ElideRight, text_width));
-        if (!count.isEmpty()) {
-            painter->drawText(QRect(area.right() - count_width + 1, area.top(), count_width,
-                                    kTitleHeight),
-                              Qt::AlignRight | Qt::AlignVCenter,
-                              small_metrics.elidedText(count, Qt::ElideRight,
-                                                       std::max(0, count_width - 2)));
-        }
+                          QFontMetrics(small).elidedText(index.data(MetadataRole).toString(),
+                                                       Qt::ElideRight, text_width));
         painter->restore();
     }
 };
@@ -1452,7 +1434,7 @@ Window::Window(bool english) : english_(english) {
     // The device categories live in the right sidebar only
     // (podsyncShell.add_device_shortcuts), so this pane has no second section.
     for (int index = 0; index < kMediaCategoryCount; ++index) {
-        auto* row = new QPushButton;
+        auto* row = new SidebarButton;
         row->setObjectName(QStringLiteral("libraryLocal%1").arg(index));
         row->setFlat(true); row->setCheckable(true); row->setFixedHeight(32);
         row->setIcon(style::category_icon(index));
@@ -1467,7 +1449,7 @@ Window::Window(bool english) : english_(english) {
     auto* shows_layout = new QVBoxLayout(shows);
     shows_layout->setContentsMargins(0, 0, 0, 0);
     shows_layout->setSpacing(style::design::CONTROL_GAP);
-    library_podcast_back_ = new QPushButton(shows);
+    library_podcast_back_ = new SidebarButton(shows);
     library_podcast_back_->setObjectName(QStringLiteral("libraryPodcastBack"));
     library_podcast_back_->setFlat(true);
     library_podcast_back_->setCursor(Qt::PointingHandCursor);
@@ -6719,8 +6701,8 @@ void Window::refreshPodcastShowList() {
             const auto count_text = feed.episodes.size() == 1
                 ? text("1 Folge", "1 episode")
                 : text("%1 Folgen", "%1 episodes").arg(feed.episodes.size());
-            item->setData(LibraryPodcastDelegate::AuthorRole, author);
-            item->setData(LibraryPodcastDelegate::CountRole, count_text);
+            item->setData(LibraryPodcastDelegate::MetadataRole,
+                          author.isEmpty() ? count_text : count_text + QStringLiteral(" · ") + author);
             // The row elides long texts, so the tooltip carries the full title, author and count.
             item->setToolTip(title + QLatin1Char('\n') + author + QLatin1Char('\n') + count_text);
         }

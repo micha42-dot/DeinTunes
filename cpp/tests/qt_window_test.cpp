@@ -178,6 +178,14 @@ void settle(Window& window, const std::source_location caller = std::source_loca
     if (window.busy())
         throw std::runtime_error("Qt viewer operation timed out at line " + std::to_string(caller.line()));
 }
+bool has_sidebar_focus_border(QPushButton* row) {
+    const auto image = row->grab().toImage();
+    return image.pixelColor(image.width() / 2, 0) == QColor(style::accent());
+}
+bool has_sidebar_dot(QPushButton* row) {
+    const auto image = row->grab().toImage();
+    return image.pixelColor(qRound(8 * image.devicePixelRatio()), image.height() / 2) == QColor(style::accent());
+}
 void checks() {
     QTemporaryDir temporary(QDir::tempPath() + "/deintunes-qt-test-XXXXXX"); temporary.setAutoRemove(false);
     require(temporary.isValid() && QFileInfo(temporary.path()).dir().absolutePath() == QDir::tempPath(), "Unexpected Qt test directory");
@@ -237,7 +245,9 @@ void checks() {
         auto* pc_playlists = window.findChild<QPushButton*>("libraryLocal6");
         require(pc_music && pc_playlists && pc_music->isEnabled() && pc_playlists->isEnabled(),
                 "The PC rows do not work without a library index");
-        pc_music->click(); settle(window);
+        window.activateWindow();
+        require(QTest::qWaitForWindowActive(&window), "The navigation window did not become active");
+        QTest::mouseClick(pc_music, Qt::LeftButton); settle(window);
         require(window.currentPage() == kPageLibrary &&
                     window.findChild<QWidget*>("libraryEmpty")->isVisible() &&
                     !window.findChild<QWidget*>("libraryTrackList")->isVisible(),
@@ -249,7 +259,10 @@ void checks() {
         require(window.findChild<QLabel*>("libraryEmptyTitle")->text().contains(
                     "musi", Qt::CaseInsensitive),
                 "The empty state does not name the category");
-        pc_playlists->click(); settle(window);
+        window.findChild<QAction*>("viewLocal2")->trigger(); settle(window);
+        require(!pc_music->isChecked() && !has_sidebar_focus_border(pc_music),
+                "The old PC category kept its mouse focus outline after changing views");
+        QTest::mouseClick(pc_playlists, Qt::LeftButton); settle(window);
         require(window.findChild<QPushButton*>("libraryEmptyNewPlaylist")->isVisible() &&
                     window.findChild<QPushButton*>("libraryEmptyNewSmart")->isVisible(),
                 "The empty playlists category does not offer creating a playlist");
@@ -631,12 +644,14 @@ void checks() {
                         window.trackModel()->rowCount() == 1 &&
                         window.trackModel()->track(0)->title == "PC Track 1",
                     "Repeated PC navigation changed the music label without restoring its rows");
-            audiobook->click(); settle(window);
+            QTest::mouseClick(audiobook, Qt::LeftButton); settle(window);
             require(window.trackModel()->rowCount() == 1 &&
                         window.trackModel()->track(0)->title == "PC Track 3",
                     "Repeated PC navigation retained another category's rows");
         }
-        music->click(); settle(window);
+        QTest::mouseClick(music, Qt::LeftButton); settle(window);
+        require(music->isChecked() && !audiobook->isChecked() && !has_sidebar_focus_border(audiobook) &&
+                !has_sidebar_focus_border(podcasts), "A PC category kept an outline after clicking another category");
         // The shared track model must switch back from device data even when
         // its hidden PC tree already remembers this exact category.
         for (int repeat = 0; repeat < 3; ++repeat) {
@@ -1763,31 +1778,27 @@ void checks() {
     require(sidebar->selectedCategory() == kSidebarDeviceCategory,
             "Clearing the category left a row selected");
     auto* device_music = sidebar->categoryButton(kSidebarMusicCategory);
-    const auto has_focus_border = [](QPushButton* button) {
-        const auto image = button->grab().toImage();
-        return image.pixelColor(image.width() / 2, 0) == QColor(style::accent());
-    };
     window.activateWindow();
     require(QTest::qWaitForWindowActive(&window), "The navigation window did not become active");
     QTest::mouseClick(local_row, Qt::LeftButton); settle(window);
+    require(has_sidebar_dot(local_row) && !has_sidebar_dot(device_music), "Missing or duplicate PC selection dot");
     QTest::mouseClick(device_music, Qt::LeftButton); settle(window);
     require(device_music->isChecked() && !local_row->isChecked(), "The category selection did not move to the iPod");
+    const auto device_image = device_music->grab().toImage();
+    require(has_sidebar_dot(device_music) && !has_sidebar_dot(local_row) &&
+            device_image.pixelColor(0, device_image.height() / 2) != QColor(style::accent()),
+            "The iPod selection did not replace the PC dot or still draws a side border");
     for (int i = 0; i < kSidebarCategoryCount; ++i) {
         auto* row = window.findChild<QPushButton*>(QStringLiteral("libraryLocal%1").arg(i));
-        require(!has_focus_border(row), qPrintable(QStringLiteral("Mouse navigation left a focus border on %1").arg(row->objectName())));
+        require(!has_sidebar_focus_border(row), qPrintable(QStringLiteral("Mouse navigation left a focus border on %1").arg(row->objectName())));
     }
     QTest::mouseClick(local_row, Qt::LeftButton); settle(window);
     local_row->setFocus(Qt::OtherFocusReason);
     QTest::keyClick(local_row, Qt::Key_Tab);
-    qWarning() << "sidebar tab" << QApplication::focusWidget() << "expected" << pc_podcasts
-               << "checked" << local_row->isChecked() << "visible" << local_row->isVisible()
-               << "keyboard" << window.testAttribute(Qt::WA_KeyboardFocusChange)
-               << "top" << pc_podcasts->grab().toImage().pixelColor(pc_podcasts->width()/2, 0)
-               << "accent" << style::accent();
-    require(pc_podcasts->hasFocus() && has_focus_border(pc_podcasts) && local_row->isChecked(),
+    require(pc_podcasts->hasFocus() && has_sidebar_focus_border(pc_podcasts) && local_row->isChecked(),
             "Tab did not visibly focus the next PC category independently of the selection");
     QTest::mouseClick(device_music, Qt::LeftButton); settle(window);
-    require(!has_focus_border(pc_podcasts) && !has_focus_border(device_music),
+    require(!has_sidebar_focus_border(pc_podcasts) && !has_sidebar_focus_border(device_music),
             "Mouse navigation retained a keyboard focus border on a sidebar category");
     const auto* shown = window.trackModel()->track(0);
     require(window.currentPage() == kPageDevice && shown != nullptr && !shown->local_path &&
@@ -2991,7 +3002,7 @@ void podcast_series_window_workflow() {
     std::vector<PodcastFeed> feeds(2);
     for (int show = 0; show < 2; ++show) {
         auto& feed = feeds[show];
-        feed.title = "Show " + std::to_string(show + 1);
+        feed.title = show == 0 ? "Werkstattgespräche über Musik und Technik" : "Show 2";
         feed.feed_url = "https://example.invalid/" + std::to_string(show);
         for (int row = 0; row < (show == 0 ? 51 : 1); ++row) {
             PodcastEpisode episode;
@@ -3018,6 +3029,29 @@ void podcast_series_window_workflow() {
     auto* tree = window.findChild<QTreeView*>("podcastPageTree");
     auto* list = window.findChild<QListWidget*>("libraryPodcastShows");
     auto* model = static_cast<PodcastTreeModel*>(tree->model());
+    // The title should render exactly as it would in a row without an episode count.
+    const auto show_index = list->model()->index(0, 0);
+    QStandardItemModel title_only(1, 1);
+    const auto reference = title_only.index(0, 0);
+    title_only.setData(reference, show_index.data());
+    title_only.setData(reference, show_index.data(Qt::DecorationRole), Qt::DecorationRole);
+    const auto render_row = [&](const QModelIndex& index) {
+        QStyleOptionViewItem option;
+        option.initFrom(list);
+        option.state = QStyle::State_Enabled;
+        option.rect = QRect(QPoint(), list->visualRect(show_index).size());
+        QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        list->itemDelegate()->paint(&painter, option, index);
+        return image;
+    };
+    const auto row = render_row(show_index);
+    const auto plain = render_row(reference);
+    require(!row.isNull() && row != plain &&
+                row.copy(0, 0, row.width(), row.height() / 2) ==
+                    plain.copy(0, 0, plain.width(), plain.height() / 2),
+            "The episode count must appear below the full-width podcast title");
     const auto verify = [&](int show, int episodes) {
         const auto root = tree->rootIndex();
         require(root.isValid() && model->location(root).feed == show &&

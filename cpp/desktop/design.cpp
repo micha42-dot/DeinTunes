@@ -149,9 +149,10 @@ QPushButton[danger="true"] { color: {danger}; }
 QDialogButtonBox QPushButton { min-width: 72px; }
 #podsyncLibrary QPushButton, #sidebar QPushButton {
  text-align: left; min-height: 20px; max-height: 20px; padding: 4px 10px;
- border: 1px solid transparent; border-left: 2px solid transparent; background: transparent; border-radius: 8px; }
+ border: 1px solid transparent; background: transparent; border-radius: 8px; }
+#podsyncLibrary QPushButton[checkable="true"], #sidebar QPushButton[checkable="true"] { padding: 4px 16px; }
 #podsyncLibrary QPushButton:hover, #sidebar QPushButton:hover { background: {surface_hover}; }
-#podsyncLibrary QPushButton:checked, #sidebar QPushButton:checked { background: {selection}; border-left-color: {accent}; font-weight: 600; }
+#podsyncLibrary QPushButton:checked, #sidebar QPushButton:checked { background: {selection}; border-color: transparent; font-weight: 600; }
 #podsyncLibrary QPushButton:focus, #sidebar QPushButton:focus { border-color: {accent}; }
 #podsyncLibrary QPushButton:disabled, #sidebar QPushButton:disabled { background: transparent; color: {text_disabled}; }
 #sidebar QPushButton[podsyncDropActive="true"] { background: {selection}; border: 1px solid {accent}; border-left: 2px solid {accent}; }

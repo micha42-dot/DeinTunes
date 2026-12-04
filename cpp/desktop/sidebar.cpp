@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "sidebar.hpp"
+#include "sidebar_button.hpp"
 #include "cover_art.hpp"
 #include "design.hpp"
 #include "storage_report.hpp"
@@ -200,9 +201,8 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     buildDeviceActions(layout);
 
     const auto make_row_button = [&](const QString& name) {
-        auto* button = new QPushButton;
+        auto* button = new SidebarButton;
         button->setObjectName(name);
-        button->setFocusPolicy(Qt::NoFocus);
         button->setFixedHeight(32);
         button->setCursor(Qt::PointingHandCursor);
         return button;
