@@ -220,7 +220,7 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     for (int index = 0; index < kSidebarCategoryCount; ++index) {
         auto* button = make_row_button(QStringLiteral("sidebarCategory%1").arg(index));
         button->setIcon(style::category_icon(index));
-        button->setIconSize(QSize(16, 16));
+        button->setIconSize(QSize(style::design::SIDEBAR_ICON_SIZE, style::design::SIDEBAR_ICON_SIZE));
         button->setCheckable(true);
         button->setAutoExclusive(false);
         connect(button, &QPushButton::clicked, this, [this, index] { selectCategory(index); });
@@ -249,6 +249,7 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     // past the sidebar width and lost its end.
     auto* tag_row = new QWidget;
     tag_row->setObjectName(QStringLiteral("sidebarTagFixesRow"));
+    tag_row->setContentsMargins(style::design::SIDEBAR_ROW_PADDING, 0, style::design::SIDEBAR_ROW_PADDING, 0);
     auto* tag_row_layout = new QHBoxLayout(tag_row);
     tag_row_layout->setContentsMargins(0, 0, 0, 0);
     tag_row_layout->setSpacing(0);
@@ -1075,7 +1076,7 @@ void Sidebar::refreshTagFixes() {
     // disappears the label still has its old width, and would then elide against a
     // width that no longer applies.
     const QWidget* row = tag_fixes_label_->parentWidget();
-    const int row_width = row != nullptr ? row->width() : tag_fixes_label_->width();
+    const int row_width = row != nullptr ? row->contentsRect().width() : tag_fixes_label_->width();
     const int room = std::max(80, row_width - badge_room);
     tag_fixes_label_->setText(metrics.elidedText(tagFixText(), Qt::ElideRight, room));
     const QString tooltip = tagFixTooltip();

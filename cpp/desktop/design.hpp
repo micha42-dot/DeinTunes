@@ -37,7 +37,7 @@ inline constexpr int FONT_LG = 11;
 inline constexpr int FONT_XL = 11;
 inline constexpr int FONT_XXL = 12;
 inline constexpr int FONT_TITLE = 13;
-inline constexpr int FONT_PAGE_TITLE = 14;
+inline constexpr int FONT_PAGE_TITLE = 17;
 inline constexpr int FONT_DISPLAY = 20;
 inline constexpr int FONT_SECTION = 11;
 inline constexpr int FONT_SIDEBAR = 10;
@@ -118,20 +118,20 @@ inline constexpr int PODCAST_FEED_ROW_HEIGHT = 48;  // the port's two-line show 
 // both with the same attention to separation and quiet borders.
 enum class Theme { dark, light };
 inline Theme active_theme = Theme::dark;
-inline const char* canvas_dark = "#191C22";          inline const char* canvas_light = "#FFFFFF";
-inline const char* background_alt_dark = "#20242B";  inline const char* background_alt_light = "#F4F5F7";
-inline const char* surface_dark = "#252A33";         inline const char* surface_light = "#FFFFFF";
-inline const char* surface_raised_dark = "#252A32";  inline const char* surface_raised_light = "#F8F9FB";
-inline const char* surface_hover_dark = "#303743";   inline const char* surface_hover_light = "#E9EDF3";
-inline const char* border_default_dark = "#404957";  inline const char* border_default_light = "#CDD3DD";
-inline const char* border_subtle_dark = "#333B48";   inline const char* border_subtle_light = "#DDE2E9";
-inline const char* text_primary_dark = "#E7EAF0";    inline const char* text_primary_light = "#1E2126";
-inline const char* text_secondary_dark = "#B9C0CA";  inline const char* text_secondary_light = "#4D545E";
-inline const char* text_tertiary_dark = "#8E97A3";   inline const char* text_tertiary_light = "#6E7681";
+inline const char* canvas_dark = "#181A22";          inline const char* canvas_light = "#FFFFFF";
+inline const char* background_alt_dark = "#20232E";  inline const char* background_alt_light = "#F2F4F9";
+inline const char* surface_dark = "#242835";         inline const char* surface_light = "#FFFFFF";
+inline const char* surface_raised_dark = "#1E212B";  inline const char* surface_raised_light = "#F7F8FC";
+inline const char* surface_hover_dark = "#2D3241";   inline const char* surface_hover_light = "#E7EAF4";
+inline const char* border_default_dark = "#464C60";  inline const char* border_default_light = "#CBD1DF";
+inline const char* border_subtle_dark = "#323644";   inline const char* border_subtle_light = "#DFE3EC";
+inline const char* text_primary_dark = "#EBEDF5";    inline const char* text_primary_light = "#222536";
+inline const char* text_secondary_dark = "#BDC3D3";  inline const char* text_secondary_light = "#4E566C";
+inline const char* text_tertiary_dark = "#9BA3B9";   inline const char* text_tertiary_light = "#646D81";
 inline const char* text_disabled_dark = "#6B7480";   inline const char* text_disabled_light = "#A6ADB6";
-inline const char* accent_dark = "#8DB4F4";          inline const char* accent_light = "#2865BA";
-inline const char* accent_soft_dark = "#A7C8FF";     inline const char* accent_soft_light = "#4B7ED0";
-inline const char* selection_dark = "#2B3B53"; inline const char* selection_light = "#E3EDFC";
+inline const char* accent_dark = "#A9B6FF";          inline const char* accent_light = "#4E5AB7";
+inline const char* accent_soft_dark = "#C0CAFF";     inline const char* accent_soft_light = "#404D9F";
+inline const char* selection_dark = "#323A57";       inline const char* selection_light = "#E4E9FB";
 inline const char* success_dark = "#5FAE85";         inline const char* success_light = "#4A7F62";
 inline const char* danger_dark = "#D97A84";          inline const char* danger_light = "#9E4F58";
 inline const char* warning_dark = "#D3A85E";         inline const char* warning_light = "#8A6E33";
@@ -187,6 +187,7 @@ inline QString expand_tokens(QString css) {
         {"font_xl", QString::number(metrics::FONT_XL)},
         {"font_xxl", QString::number(metrics::FONT_XXL)},
         {"font_title", QString::number(metrics::FONT_TITLE)},
+        {"font_page_title", QString::number(metrics::FONT_PAGE_TITLE)},
         {"font_sidebar", QString::number(metrics::FONT_SIDEBAR)},
         {"font_sidebar_section", QString::number(metrics::FONT_SIDEBAR_SECTION)},
         {"font_browser_title", QString::number(metrics::FONT_BROWSER_TITLE)},
@@ -212,7 +213,7 @@ inline QString expand_tokens(QString css) {
 QString style_sheet();
 
 enum class Symbol { music, podcast, audiobook, series, film, video, playlist,
-                    play, pause, previous, next, back, eject, download, cloud_download };
+                    play, pause, previous, next, back, eject, download, cloud_download, brand };
 
 // Geometry rather than font glyphs: identical strokes at every Windows DPI.
 inline QIcon symbol_icon(Symbol symbol) {
@@ -221,7 +222,8 @@ inline QIcon symbol_icon(Symbol symbol) {
     if (const auto found = cache.find(key); found != cache.end()) return found->second;
     QIcon icon;
     for (const auto mode : {QIcon::Normal, QIcon::Disabled, QIcon::Selected}) {
-        QPixmap pixmap(32, 32); pixmap.setDevicePixelRatio(2); pixmap.fill(Qt::transparent);
+        const int edge = symbol == Symbol::brand ? 24 : 16;
+        QPixmap pixmap(edge * 2, edge * 2); pixmap.setDevicePixelRatio(2); pixmap.fill(Qt::transparent);
         QPainter p(&pixmap); p.setRenderHint(QPainter::Antialiasing);
         const QColor ink(mode == QIcon::Disabled ? text_disabled() : mode == QIcon::Selected ? accent() : text_secondary());
         p.setPen(QPen(ink, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -243,6 +245,14 @@ inline QIcon symbol_icon(Symbol symbol) {
             p.drawPolyline(QPolygonF{QPointF(4.5, 7), QPointF(8, 10.5), QPointF(11.5, 7)});
             p.drawPolyline(QPolygonF{QPointF(2, 10.5), QPointF(2, 14), QPointF(14, 14), QPointF(14, 10.5)});
             break;
+        case Symbol::brand:
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(mode == QIcon::Disabled ? text_disabled() : accent()));
+            p.drawRoundedRect(QRectF(0, 0, edge, edge), 7, 7);
+            p.translate(4, 4);
+            p.setBrush(QColor(primary_text()));
+            p.setPen(QPen(QColor(primary_text()), 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            [[fallthrough]];
         case Symbol::music:
             p.drawLine(QPointF(6, 11), QPointF(6, 4)); p.drawLine(QPointF(6, 4), QPointF(13, 2.5));
             p.drawLine(QPointF(13, 2.5), QPointF(13, 9.5));

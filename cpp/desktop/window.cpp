@@ -4,6 +4,7 @@
 #include "window_support.hpp"
 #include "album_header.hpp"
 #include "page_title_label.hpp"
+#include "search_field.hpp"
 #include "library_groups.hpp"
 #include "user_error.hpp"
 #include "deintunes/ipod/device_integrity.hpp"
@@ -64,6 +65,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QFrame>
 #include <QSpinBox>
 #include <QStringList>
@@ -1273,7 +1275,7 @@ Window::Window(bool english) : english_(english) {
     auto* brand = new QPushButton(QStringLiteral("DeinTunes"), header);
     brand->setObjectName(QStringLiteral("headerBrand"));
     brand->setCursor(Qt::PointingHandCursor);
-    brand->setIconSize(QSize(20, 20));
+    brand->setIconSize(QSize(24, 24));
     connect(brand, &QPushButton::clicked, this, [this] {
         findChild<QLineEdit*>("libraryFilter")->clear();
         openLibraryCategory(0);
@@ -1425,7 +1427,8 @@ Window::Window(bool english) : english_(english) {
         auto* row = new QPushButton;
         row->setObjectName(QStringLiteral("libraryLocal%1").arg(index));
         row->setFlat(true); row->setCheckable(true); row->setFixedHeight(32);
-        row->setIcon(style::category_icon(index)); row->setIconSize(QSize(16, 16));
+        row->setIcon(style::category_icon(index));
+        row->setIconSize(QSize(style::design::SIDEBAR_ICON_SIZE, style::design::SIDEBAR_ICON_SIZE));
         row->setCursor(Qt::PointingHandCursor); row->setEnabled(false);
         connect(row, &QPushButton::clicked, this, [this, index] { openLibraryCategory(index); updateDeviceActions(); });
         categories_layout->addWidget(row);
@@ -1551,13 +1554,16 @@ Window::Window(bool english) : english_(english) {
     auto device_page = new QWidget; device_page->setObjectName(QStringLiteral("pageDevice"));
     device_page->setProperty("available", true);
     auto device_layout = new QVBoxLayout(device_page);
-    device_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::CONTENT_GAP,
+    device_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::SECTION_GAP,
                                      style::design::PAGE_MARGIN, style::design::CONTENT_GAP);
     device_layout->setSpacing(style::design::CONTROL_GAP);
     auto toolbar = new QWidget; auto top = new QHBoxLayout(toolbar);
     top->setContentsMargins(0, 0, 0, 0); top->setSpacing(style::design::CONTROL_GAP);
     heading_ = new PageTitleLabel; heading_->setObjectName("viewTitle"); heading_->setTextFormat(Qt::PlainText); heading_->setMinimumWidth(0); heading_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred); top->addWidget(heading_, 1);
-    search_ = new QLineEdit; search_->setObjectName("librarySearch"); search_->setClearButtonEnabled(true); search_->setMinimumWidth(160); search_->setMaximumWidth(240); top->addWidget(search_); device_layout->addWidget(toolbar);
+    search_ = new SearchField;
+    search_->setObjectName("librarySearch");
+    search_->setMinimumWidth(160); search_->setMaximumWidth(240);
+    top->addWidget(search_); device_layout->addWidget(toolbar);
     table_ = new QTableView; table_->setObjectName("trackTable"); tracks_ = new TrackModel(this); table_->setModel(tracks_); table_->setItemDelegate(new TrackRowDelegate(table_));
     table_->setSelectionBehavior(QAbstractItemView::SelectRows); table_->setSelectionMode(QAbstractItemView::ExtendedSelection); table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setFocusPolicy(Qt::NoFocus);
@@ -1638,7 +1644,7 @@ Window::Window(bool english) : english_(english) {
     auto library_page = new QWidget; library_page->setObjectName(QStringLiteral("pageLibrary"));
     library_page->setProperty("available", true);
     auto page_layout = new QVBoxLayout(library_page);
-    page_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::CONTENT_GAP,
+    page_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::SECTION_GAP,
                                     style::design::PAGE_MARGIN, style::design::CONTENT_GAP);
     page_layout->setSpacing(style::design::CONTROL_GAP);
     auto* page_heading = new QWidget; page_heading->setObjectName(QStringLiteral("libraryHeading"));
@@ -1731,13 +1737,12 @@ Window::Window(bool english) : english_(english) {
     connect(playlist_new, &QPushButton::clicked, this, &Window::createPlaylist);
     library_playlists_new_ = playlist_new;
     heading_layout->addWidget(playlist_new);
-    auto* library_filter = new QLineEdit; library_filter->setObjectName(QStringLiteral("libraryFilter"));
-    library_filter->setClearButtonEnabled(true); library_filter->setMinimumWidth(160);
+    auto* library_filter = new SearchField; library_filter->setObjectName(QStringLiteral("libraryFilter"));
+    library_filter->setMinimumWidth(160);
     library_filter->setMaximumWidth(240);
     heading_layout->addWidget(library_filter);
-    album_filter_ = new QLineEdit(page_heading);
+    album_filter_ = new SearchField(page_heading);
     album_filter_->setObjectName(QStringLiteral("albumFilter"));
-    album_filter_->setClearButtonEnabled(true);
     album_filter_->setMinimumWidth(160);
     album_filter_->setMaximumWidth(240);
     album_filter_->hide();
@@ -1910,7 +1915,9 @@ Window::Window(bool english) : english_(english) {
     auto podcast_page = new QWidget; podcast_page->setObjectName(QStringLiteral("pagePodcasts"));
     podcast_page->setProperty("available", true);
     auto podcast_layout = new QVBoxLayout(podcast_page);
-    podcast_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::CONTENT_GAP, style::design::PAGE_MARGIN, style::design::CONTENT_GAP); podcast_layout->setSpacing(style::design::CONTROL_GAP);
+    podcast_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::SECTION_GAP,
+                                      style::design::PAGE_MARGIN, style::design::CONTENT_GAP);
+    podcast_layout->setSpacing(style::design::CONTROL_GAP);
     auto* podcast_heading = new QWidget;
     auto* podcast_heading_layout = new QHBoxLayout(podcast_heading);
     podcast_heading_layout->setContentsMargins(0, 0, 0, 0); podcast_heading_layout->setSpacing(12);
@@ -2003,8 +2010,8 @@ Window::Window(bool english) : english_(english) {
             [this](int) { applyPodcastLatestRange(); });
     podcast_latest_range_->setFixedHeight(28); // one row with the pills, no extra air
     podcast_heading_layout->addWidget(podcast_latest_range_);
-    podcast_filter_ = new QLineEdit(podcast_heading);
-    podcast_filter_->setObjectName("podcastFilter"); podcast_filter_->setClearButtonEnabled(true);
+    podcast_filter_ = new SearchField(podcast_heading);
+    podcast_filter_->setObjectName("podcastFilter");
     podcast_filter_->setMinimumWidth(160); podcast_filter_->setMaximumWidth(240);
     podcast_heading_layout->addWidget(podcast_filter_);
     auto* podcast_search_timer = new QTimer(podcast_filter_);
@@ -2225,7 +2232,7 @@ Window::Window(bool english) : english_(english) {
     auto sync_page = new QWidget; sync_page->setObjectName(QStringLiteral("pageSync"));
     sync_page->setProperty("available", true);
     auto sync_layout = new QVBoxLayout(sync_page);
-    sync_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::CONTENT_GAP,
+    sync_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::SECTION_GAP,
                                    style::design::PAGE_MARGIN, style::design::CONTENT_GAP);
     sync_layout->setSpacing(style::design::CONTROL_GAP);
     auto* sync_title = new QLabel; sync_title->setObjectName(QStringLiteral("syncPageTitle"));
@@ -2236,50 +2243,50 @@ Window::Window(bool english) : english_(english) {
     sync_layout->addWidget(sync_text);
     sync_layout->addSpacing(style::design::SECTION_GAP);
     // ── library sync (sync_policy.py modes + the read-only review) ─────────
-    auto* library_row = new QWidget;
-    auto* library_sync_layout = new QHBoxLayout(library_row);
-    library_sync_layout->setContentsMargins(0, 4, 0, 0); library_sync_layout->setSpacing(8);
+    auto* sync_options = new QGridLayout;
+    sync_options->setContentsMargins(0, 0, 0, 0);
+    sync_options->setSpacing(style::design::CONTROL_GAP);
+    sync_options->setColumnStretch(2, 1);
+    sync_options->setRowMinimumHeight(3, style::design::CONTROL_GAP);
+    sync_layout->addLayout(sync_options);
     auto* library_mode_label = new QLabel; library_mode_label->setObjectName(QStringLiteral("librarySyncModeLabel"));
     library_mode_label->setTextFormat(Qt::PlainText);
-    library_sync_layout->addWidget(library_mode_label);
+    library_mode_label->setProperty("sectionHeading", true);
+    sync_options->addWidget(library_mode_label, 0, 0, 1, 3);
     library_sync_mode_ = new QComboBox; library_sync_mode_->setObjectName(QStringLiteral("librarySyncMode"));
     for (int index = 0; index < 3; ++index) library_sync_mode_->addItem(QString{});
     library_sync_mode_->setEnabled(false);
     library_sync_mode_->setToolTip(QStringLiteral("manual | mirror | session"));
-    library_sync_layout->addWidget(library_sync_mode_);
+    library_mode_label->setBuddy(library_sync_mode_);
+    sync_options->addWidget(library_sync_mode_, 1, 0);
     // "Sync-Vorschau" of the reference: compare the folders with the device and
     // show what would change. Applying it belongs to the next slice.
-    library_sync_button_ = make_button("librarySyncReview", library_row);
+    library_sync_button_ = make_button("librarySyncReview", sync_page);
     library_sync_button_->setEnabled(false);
-    library_sync_layout->addWidget(library_sync_button_);
-    library_sync_layout->addStretch(1);
-    sync_layout->addWidget(library_row);
+    sync_options->addWidget(library_sync_button_, 1, 1);
     auto* library_hint = new QLabel; library_hint->setObjectName(QStringLiteral("librarySyncHint"));
     library_hint->setTextFormat(Qt::PlainText); library_hint->setWordWrap(true);
-    sync_layout->addWidget(library_hint);
+    sync_options->addWidget(library_hint, 2, 0, 1, 3);
     // ── playlist sync (the playlist files of the configured folders) ────────
     // sync_playlist_files.py + sync_playlist_planner.py: the managed playlists
     // are compared with the device and the plan is committed as one database
     // draft. The row mirrors the library sync row above.
-    auto* playlist_row = new QWidget;
-    auto* playlist_sync_layout = new QHBoxLayout(playlist_row);
-    playlist_sync_layout->setContentsMargins(0, 4, 0, 0); playlist_sync_layout->setSpacing(8);
     auto* playlist_scope_label = new QLabel; playlist_scope_label->setObjectName(QStringLiteral("playlistSyncScopeLabel"));
     playlist_scope_label->setTextFormat(Qt::PlainText);
-    playlist_sync_layout->addWidget(playlist_scope_label);
+    playlist_scope_label->setProperty("sectionHeading", true);
+    sync_options->addWidget(playlist_scope_label, 4, 0, 1, 3);
     playlist_sync_scope_ = new QComboBox; playlist_sync_scope_->setObjectName(QStringLiteral("playlistSyncScope"));
     for (int index = 0; index < 2; ++index) playlist_sync_scope_->addItem(QString{});
     playlist_sync_scope_->setEnabled(false);
     playlist_sync_scope_->setToolTip(QStringLiteral("all | selected"));
-    playlist_sync_layout->addWidget(playlist_sync_scope_);
-    playlist_sync_button_ = make_button("playlistSyncReview", playlist_row);
+    playlist_scope_label->setBuddy(playlist_sync_scope_);
+    sync_options->addWidget(playlist_sync_scope_, 5, 0);
+    playlist_sync_button_ = make_button("playlistSyncReview", sync_page);
     playlist_sync_button_->setEnabled(false);
-    playlist_sync_layout->addWidget(playlist_sync_button_);
-    playlist_sync_layout->addStretch(1);
-    sync_layout->addWidget(playlist_row);
+    sync_options->addWidget(playlist_sync_button_, 5, 1);
     auto* playlist_hint = new QLabel; playlist_hint->setObjectName(QStringLiteral("playlistSyncHint"));
     playlist_hint->setTextFormat(Qt::PlainText); playlist_hint->setWordWrap(true);
-    sync_layout->addWidget(playlist_hint);
+    sync_options->addWidget(playlist_hint, 6, 0, 1, 3);
     connect(playlist_sync_button_, &QPushButton::clicked, this, &Window::showPlaylistSyncReview);
     // Leaving "Nur Auswahl" drops the remembered checklist, so a later switch
     // back starts from "everything" again instead of a stale narrow set.
@@ -2317,7 +2324,7 @@ Window::Window(bool english) : english_(english) {
     auto photo_page = new QWidget; photo_page->setObjectName(QStringLiteral("pagePhotos"));
     photo_page->setProperty("available", true);
     auto photo_layout = new QVBoxLayout(photo_page);
-    photo_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::CONTENT_GAP,
+    photo_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::SECTION_GAP,
                                     style::design::PAGE_MARGIN, style::design::CONTENT_GAP);
     photo_layout->setSpacing(style::design::CONTENT_GAP);
     auto photo_header = new QWidget; auto photo_top = new QHBoxLayout(photo_header);
@@ -2424,16 +2431,17 @@ Window::Window(bool english) : english_(english) {
     auto settings_page = new QWidget; settings_page->setObjectName(QStringLiteral("pageSettings"));
     settings_page->setProperty("available", true);
     auto settings_layout = new QVBoxLayout(settings_page);
-    settings_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::CONTENT_GAP,
+    settings_layout->setContentsMargins(style::design::PAGE_MARGIN, style::design::SECTION_GAP,
                                        style::design::PAGE_MARGIN, style::design::CONTENT_GAP);
-    settings_layout->setSpacing(style::design::CONTROL_GAP);
     auto* settings_title = new QLabel; settings_title->setObjectName(QStringLiteral("settingsPageTitle"));
     settings_title->setTextFormat(Qt::PlainText); settings_layout->addWidget(settings_title);
-    settings_layout->setSpacing(style::design::CONTENT_GAP);
+    settings_layout->setSpacing(style::design::SECTION_GAP);
     auto* settings_body = new QWidget(settings_page);
-    auto* settings_sections = new QVBoxLayout(settings_body);
-    settings_sections->setContentsMargins(0, 0, 0, 0);
-    settings_sections->setSpacing(style::design::SECTION_GAP);
+    settings_body->setMaximumWidth(680);
+    auto* settings_form = new QFormLayout(settings_body);
+    settings_form->setContentsMargins(0, 0, 0, 0);
+    settings_form->setSpacing(style::design::CONTROL_GAP);
+    settings_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     auto* settings_scroll = new QScrollArea(settings_page);
     settings_scroll->setObjectName(QStringLiteral("settingsScroll"));
     settings_scroll->setWidgetResizable(true);
@@ -2442,25 +2450,19 @@ Window::Window(bool english) : english_(english) {
     settings_content->setObjectName(QStringLiteral("settingsContent"));
     auto* settings_content_layout = new QVBoxLayout(settings_content);
     settings_content_layout->setContentsMargins(0, 0, 0, 0);
-    settings_content_layout->addWidget(settings_body);
+    auto* form_column = new QHBoxLayout;
+    form_column->addWidget(settings_body, 1);
+    form_column->addStretch();
+    settings_content_layout->addLayout(form_column);
     settings_content_layout->addStretch(1);
     settings_scroll->setWidget(settings_content);
     settings_layout->addWidget(settings_scroll, 1);
-    const auto settings_section = [settings_sections](const char* name) {
-        auto* section = new QWidget;
-        auto* layout = new QVBoxLayout(section);
-        layout->setContentsMargins(0, 6, 0, 0);
-        layout->setSpacing(style::design::CONTROL_GAP);
+    const auto settings_section = [settings_form](const char* name) {
         auto* heading = new QLabel;
         heading->setObjectName(QString::fromLatin1(name));
         heading->setProperty("sectionHeading", true);
-        layout->addWidget(heading);
-        auto* form = new QFormLayout;
-        form->setSpacing(style::design::CONTROL_GAP);
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        layout->addLayout(form);
-        settings_sections->addWidget(section);
-        return form;
+        if (settings_form->rowCount() > 0) heading->setContentsMargins(0, style::design::CONTENT_GAP, 0, 0);
+        settings_form->addRow(heading);
     };
     const auto form_label = [](const char* name, QWidget* field) {
         auto* label = new QLabel; label->setObjectName(QString::fromLatin1(name));
@@ -2468,22 +2470,22 @@ Window::Window(bool english) : english_(english) {
         label->setBuddy(field);
         return label;
     };
-    auto* display_form = settings_section("settingsDisplaySection");
+    settings_section("settingsDisplaySection");
     settings_language_ = new QComboBox; settings_language_->setObjectName(QStringLiteral("settingsLanguage"));
     settings_language_->addItems({QStringLiteral("Deutsch"), QStringLiteral("English")});
     settings_language_->setMaximumWidth(220);
-    display_form->addRow(form_label("settingsLanguageLabel", settings_language_), settings_language_);
+    settings_form->addRow(form_label("settingsLanguageLabel", settings_language_), settings_language_);
     settings_theme_ = new QComboBox; settings_theme_->setObjectName(QStringLiteral("settingsTheme"));
     for (int index = 0; index < 3; ++index) settings_theme_->addItem(QString{});
     settings_theme_->setMaximumWidth(220);
-    display_form->addRow(form_label("settingsThemeLabel", settings_theme_), settings_theme_);
+    settings_form->addRow(form_label("settingsThemeLabel", settings_theme_), settings_theme_);
     settings_show_art_ = new SettingsSwitch;
     settings_show_art_->setObjectName(QStringLiteral("settingsShowArt"));
-    display_form->addRow(settings_show_art_);
+    settings_form->addRow(settings_show_art_);
     settings_quick_actions_ = new SettingsSwitch;
     settings_quick_actions_->setObjectName(QStringLiteral("settingsQuickActions"));
-    display_form->addRow(settings_quick_actions_);
-    auto* storage_form = settings_section("settingsStorageSection");
+    settings_form->addRow(settings_quick_actions_);
+    settings_section("settingsStorageSection");
     settings_backup_dir_ = new QLineEdit;
     settings_backup_dir_->setObjectName(QStringLiteral("settingsBackupDir"));
     settings_backup_dir_->setClearButtonEnabled(true);
@@ -2493,16 +2495,16 @@ Window::Window(bool english) : english_(english) {
     auto* backup_browse = new QPushButton;
     backup_browse->setObjectName(QStringLiteral("settingsBackupBrowse"));
     backup_layout->addWidget(backup_browse);
-    storage_form->addRow(form_label("settingsBackupLabel", settings_backup_dir_), backup_row);
+    settings_form->addRow(form_label("settingsBackupLabel", settings_backup_dir_), backup_row);
     settings_max_backups_ = new QSpinBox;
     settings_max_backups_->setObjectName(QStringLiteral("settingsMaxBackups"));
     settings_max_backups_->setRange(1, 10);
     settings_max_backups_->setValue(5);
     settings_max_backups_->setFixedWidth(72);
-    storage_form->addRow(form_label("settingsMaxBackupsLabel", settings_max_backups_), settings_max_backups_);
+    settings_form->addRow(form_label("settingsMaxBackupsLabel", settings_max_backups_), settings_max_backups_);
     settings_backup_reminder_ = new SettingsSwitch;
     settings_backup_reminder_->setObjectName(QStringLiteral("settingsBackupReminder"));
-    storage_form->addRow(settings_backup_reminder_);
+    settings_form->addRow(settings_backup_reminder_);
     settings_log_ = new QLineEdit; settings_log_->setObjectName(QStringLiteral("settingsLogDir"));
     settings_log_->setClearButtonEnabled(true);
     auto* log_row = new QWidget; auto* log_layout = new QHBoxLayout(log_row);
@@ -2510,11 +2512,11 @@ Window::Window(bool english) : english_(english) {
     log_layout->addWidget(settings_log_, 1);
     auto* log_browse = new QPushButton; log_browse->setObjectName(QStringLiteral("settingsLogBrowse"));
     log_layout->addWidget(log_browse);
-    storage_form->addRow(form_label("settingsLogLabel", settings_log_), log_row);
+    settings_form->addRow(form_label("settingsLogLabel", settings_log_), log_row);
     auto* settings_path_label = new PageTitleLabel;
     settings_path_label->setObjectName(QStringLiteral("settingsPath"));
     settings_path_label->setTextFormat(Qt::PlainText);
-    storage_form->addRow(form_label("settingsPathLabel", nullptr), settings_path_label);
+    settings_form->addRow(form_label("settingsPathLabel", nullptr), settings_path_label);
     central_->addWidget(settings_page); // kPageSettings
     // The file is read once; the controls show what the port will apply.
     settings_store_.load();
@@ -2892,7 +2894,7 @@ void Window::applyTheme(int index) {
     const bool repaint = updatesEnabled();
     if (repaint) setUpdatesEnabled(false);
     style::apply_theme(this, light ? style::Theme::light : style::Theme::dark);
-    if (auto* brand = findChild<QPushButton*>("headerBrand")) brand->setIcon(style::category_icon(0));
+    if (auto* brand = findChild<QPushButton*>("headerBrand")) brand->setIcon(style::symbol_icon(style::Symbol::brand));
     for (int category = 0; category < kMediaCategoryCount; ++category) {
         for (const auto& prefix : {QStringLiteral("libraryLocal"), QStringLiteral("sidebarCategory")})
             if (auto* button = findChild<QPushButton*>(prefix + QString::number(category)))
@@ -6978,9 +6980,8 @@ void Window::subscribePodcast() {
     dialog.resize(820, 480);
     auto* layout = new QVBoxLayout(&dialog);
     auto* search_row = new QHBoxLayout;
-    auto* input = new QLineEdit;
+    auto* input = new SearchField;
     input->setObjectName(QStringLiteral("podcastSearchInput"));
-    input->setClearButtonEnabled(true);
     input->setPlaceholderText(text("Podcasts nach Namen suchen…", "Search podcasts by name…"));
     search_row->addWidget(input, 1);
     auto* search_button = new QPushButton(text("Suchen", "Search"));
@@ -7707,10 +7708,9 @@ bool Window::showTrackEditor(std::uint32_t track_id) {
     dialog.setWindowTitle(text("Titel bearbeiten", "Edit track"));
     dialog.resize(560, 640);
     auto* layout = new QVBoxLayout(&dialog);
-    auto* filter = new QLineEdit;
+    auto* filter = new SearchField;
     filter->setObjectName(QStringLiteral("trackEditorFilter"));
     filter->setPlaceholderText(text("Feld suchen…", "Filter fields…"));
-    filter->setClearButtonEnabled(true);
     layout->addWidget(filter);
     auto* area = new QScrollArea;
     area->setWidgetResizable(true);

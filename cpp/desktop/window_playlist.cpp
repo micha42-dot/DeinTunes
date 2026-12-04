@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "window.hpp"
+#include "search_field.hpp"
 #include "device_playlist_edit.hpp"
 #include "background_operation.hpp"
 #include "playlist_rules_dialog.hpp"
@@ -198,7 +199,10 @@ void Window::inspectDevicePlaylist(bool edit) {
             connect(remove, &QToolButton::clicked, &dialog, [list] { qDeleteAll(list->selectedItems()); });
             connect(add, &QToolButton::clicked, &dialog, [&, source, list] {
                 QDialog chooser(&dialog); chooser.setObjectName("devicePlaylistTrackChooser"); chooser.setWindowTitle(text("Titel hinzufügen", "Add tracks")); chooser.resize(580, 400);
-                auto* box = new QVBoxLayout(&chooser); auto* search = new QLineEdit; search->setPlaceholderText(text("Suchen", "Search")); search->setClearButtonEnabled(true); box->addWidget(search);
+                auto* box = new QVBoxLayout(&chooser);
+                auto* search = new SearchField;
+                search->setPlaceholderText(text("Suchen", "Search"));
+                box->addWidget(search);
                 auto* choices = new QListWidget; choices->setSelectionMode(QAbstractItemView::ExtendedSelection); box->addWidget(choices, 1);
                 for (const auto& track : source->tracks) append(choices, track);
                 connect(search, &QLineEdit::textChanged, &chooser, [choices](const QString& value) {
