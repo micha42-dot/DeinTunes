@@ -123,10 +123,48 @@ void LibraryGroupModel::setEnglish(bool english) {
     if (rowCount()) emit dataChanged(index(0), index(rowCount() - 1), {CountTextRole, AlbumArtistRole, Qt::AccessibleTextRole, Qt::ToolTipRole});
 }
 
+void paint_album_cover(QPainter& painter, const QRect& tile, const QIcon& cover) {
+    if (!cover.isNull()) {
+        cover.paint(&painter, tile);
+        return;
+    }
+    // A record sleeve, shared by the shelf and the detail view. All geometry
+    // is relative to the cover so the grooves stay sharp at every display DPI.
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.translate(tile.topLeft());
+    painter.scale(tile.width() / 100.0, tile.height() / 100.0);
+    QLinearGradient sleeve(0, 0, 100, 100);
+    sleeve.setColorAt(0, QColor(style::selection()));
+    sleeve.setColorAt(1, QColor(style::background_alt()));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(sleeve);
+    const qreal radius = 100.0 * style::design::CHIP_RADIUS / tile.width();
+    painter.drawRoundedRect(QRectF(0, 0, 100, 100), radius, radius);
+    const QPointF center(50, 50);
+    QColor ink(style::accent());
+    ink.setAlpha(44);
+    painter.setBrush(ink);
+    painter.drawEllipse(center, 32, 32);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(ink, 0.65));
+    for (const int groove : {19, 23, 27})
+        painter.drawEllipse(center, groove, groove);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(style::accent()));
+    painter.drawEllipse(center, 10, 10);
+    painter.setBrush(QColor(style::canvas()));
+    painter.drawEllipse(center, 2, 2);
+    painter.restore();
+}
+
 QSize LibraryGroupDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const {
-    if (album_tiles_) {
-        const int cover = index.data(LibraryGroupModel::ShowCoverRole).toBool() ? 156 : 0;
-        return {168, cover + 2 * option.fontMetrics.height() + 22};
+    if (gallery_) {
+        const int available = std::max(1, gallery_->viewport()->width());
+        const int columns = std::max(1, qRound(available / 204.0));
+        const int width = std::min(248, available / columns);
+        const int cover = index.data(LibraryGroupModel::ShowCoverRole).toBool() ? std::max(0, width - 22) + 10 : 0;
+        return {width, cover + 2 * option.fontMetrics.height() + 26};
     }
     return {120, std::max(52, 2 * option.fontMetrics.height() + 14)};
 }
@@ -149,32 +187,23 @@ void LibraryGroupDelegate::paint(QPainter* painter, const QStyleOptionViewItem& 
         painter->drawRoundedRect(card.adjusted(0, 0, -1, -1), 6, 6);
     }
     auto body = card.adjusted(8, 0, -8, 0);
-    if (album_tiles_ && index.data(LibraryGroupModel::ShowCoverRole).toBool()) {
-        const int edge = std::min(body.width(), 148);
-        const QRect tile(body.left(), body.top() + 6, edge, edge);
-        const auto icon = index.data(Qt::DecorationRole).value<QIcon>();
-        if (icon.isNull()) {
-            painter->setBrush(QColor(style::background_alt()));
-            painter->setPen(QColor(style::border_subtle()));
-            painter->drawRoundedRect(tile.adjusted(0, 0, -1, -1), 6, 6);
-            const int inset = edge / 3;
-            style::symbol_icon(style::Symbol::music).paint(painter, tile.adjusted(inset, inset, -inset, -inset));
-        } else {
-            icon.paint(painter, tile);
-        }
-        body.setTop(tile.bottom() + 8);
+    if (gallery_) body.setTop(body.top() + 8);
+    if (gallery_ && body.width() > 0 && index.data(LibraryGroupModel::ShowCoverRole).toBool()) {
+        const QRect tile(body.topLeft(), QSize(body.width(), body.width()));
+        paint_album_cover(*painter, tile, index.data(Qt::DecorationRole).value<QIcon>());
+        body.setTop(tile.bottom() + 10);
     }
     auto font = option.font;
     font.setWeight(QFont::DemiBold);
     painter->setFont(font);
     const QFontMetrics name_metrics(font);
-    const int top = album_tiles_ ? body.top() + 2 : body.center().y() - (name_metrics.height() + option.fontMetrics.height()) / 2;
+    const int top = gallery_ ? body.top() : body.center().y() - (name_metrics.height() + option.fontMetrics.height()) / 2;
     painter->setPen(QColor(style::text_primary()));
     painter->drawText(body.left(), top + name_metrics.ascent(),
                       name_metrics.elidedText(index.data().toString(), Qt::ElideRight, body.width()));
     painter->setFont(option.font);
     painter->setPen(QColor(style::text_secondary()));
-    auto subtitle = album_tiles_ ? index.data(LibraryGroupModel::AlbumArtistRole).toString() : QString{};
+    auto subtitle = gallery_ ? index.data(LibraryGroupModel::AlbumArtistRole).toString() : QString{};
     if (subtitle.isEmpty()) subtitle = index.data(LibraryGroupModel::CountTextRole).toString();
     painter->drawText(body.left(), top + name_metrics.height() + option.fontMetrics.ascent(),
                       option.fontMetrics.elidedText(subtitle, Qt::ElideRight, body.width()));

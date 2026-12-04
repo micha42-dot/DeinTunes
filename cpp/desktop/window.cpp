@@ -1248,10 +1248,38 @@ Window::Window(bool english) : english_(english) {
     open_logs_ = help->addAction(QString{}); open_logs_->setObjectName("openLogFolder");                 // :115
     connect(open_logs_, &QAction::triggered, this, &Window::openLogFolder);
     help->addSeparator();
-    about_ = help->addAction(QString{});                                                                 // :117
-    connect(about_, &QAction::triggered, this, [this] { QMessageBox::about(this, text("Über DeinTunes", "About DeinTunes"), text(
-        "DeinTunes\nAutor: Michael Förtsch\nEigener Projektcode: MIT License\n\nBasiert auf iOpenPod von John Gibbons (MIT).\nQt 6: LGPL v3 / GPL v3.\n\nMediendateien lassen sich auf Musik, Podcasts oder Hörbücher ziehen; jede Übertragung wird bestätigt und schreibt die Gerätedatenbank nach einer Sicherung neu. PC-Daten stammen aus dem gespeicherten Mediathekindex.",
-        "DeinTunes\nAuthor: Michael Förtsch\nProject code: MIT License\n\nBased on iOpenPod by John Gibbons (MIT).\nQt 6: LGPL v3 / GPL v3.\n\nThis C++ database viewer is read-only. PC data comes from the saved library index.")); });
+    about_ = help->addAction(QString{});
+    about_->setObjectName("aboutDeinTunes");
+    connect(about_, &QAction::triggered, this, [this] {
+        QMessageBox dialog(QMessageBox::NoIcon, text("Über DeinTunes", "About DeinTunes"),
+                           text("DeinTunes von Michael Förtsch", "DeinTunes by Michael Förtsch"),
+                           QMessageBox::Ok, this);
+        dialog.setInformativeText(text(
+            "DeinTunes ist eine eigenständige Musik- und Podcast-Mediathek für Windows. "
+            "Du kannst deine iTunes-Mediathek importieren, Musik abspielen und deinen iPod synchronisieren.\n\n"
+            "Für die iPod-Unterstützung übernimmt DeinTunes Datenbankdefinitionen, Gerätemodelle und Coverformate "
+            "aus iOpenPod 1.68.1 von John Gibbons (MIT).",
+            "DeinTunes is an independent music and podcast library for Windows. "
+            "You can import your iTunes library, play music and sync your iPod.\n\n"
+            "For iPod support, DeinTunes uses database definitions, device model tables and artwork formats "
+            "from iOpenPod 1.68.1 by John Gibbons (MIT)."));
+        dialog.setDetailedText(text(
+            "Die heutige Oberfläche und der Player sind in C++ und Qt 6 implementiert. "
+            "Der iTunes-Import übernimmt auch Titel, Playlists und archivierte Podcastfolgen.\n\n"
+            "Aus der iOpenPod-Referenz stammen außerdem Vorgaben für neue Datenbankeinträge und Konstanten für "
+            "die iPod-Prüfsummen HASH58 und HASH72. Die C++-Implementierung von intelligenten Playlists und "
+            "Podcast-Feeds folgt dem Verhalten der im Projekt gepflegten Python-Referenz.\n\n"
+            "DeinTunes und iOpenPod stehen unter der MIT-Lizenz. Für Qt 6 gelten die LGPL v3 / GPL v3. "
+            "Die Lizenztexte liegen im Windows-Paket neben DeinTunes.exe und im Ordner licenses.",
+            "The current interface and player are implemented in C++ with Qt 6. "
+            "The iTunes importer also brings in tracks, playlists and archived podcast episodes.\n\n"
+            "The iOpenPod reference also supplies defaults for new database records and constants for "
+            "the HASH58 and HASH72 iPod checksums. The C++ implementations of smart playlists and podcast feeds "
+            "follow the behavior of the Python reference maintained in this project.\n\n"
+            "DeinTunes and iOpenPod are MIT-licensed. Qt 6 is licensed under LGPL v3 / GPL v3. "
+            "The Windows package includes the license texts alongside DeinTunes.exe and in the licenses folder."));
+        dialog.exec();
+    });
     // Every menu re-derives its states when it opens (podsyncHeader.py:125-126
     // aboutToShow -> refresh_menu_actions).
     for (QMenu* menu : {file, new_menu_, library_menu_, devices_menu_, edit, playlist_menu_,
@@ -3300,7 +3328,7 @@ void Window::retranslate() {
     // The device page's playlist list carries section headers and playlist titles, so it
     // follows the language like every other list of the window.
     updateDevicePlaylists();
-    if (!snapshot_) setWindowTitle(text("DeinTunes — Datenbankansicht", "DeinTunes — Database Viewer"));
+    if (!snapshot_) setWindowTitle(QStringLiteral("DeinTunes"));
     else {
         // The model comes from SysInfo only, so this never re-reads a database.
         QString suffix;
@@ -3319,7 +3347,7 @@ void Window::retranslate() {
         }
         setWindowTitle((snapshot_->host_index ? text("PC-Mediathekindex", "PC Library Index")
                                               : QFileInfo(path(snapshot_->source_path)).fileName()) +
-                       text(" — DeinTunes · Datenbankansicht", " — DeinTunes · Database Viewer") + suffix);
+                       QStringLiteral(" — DeinTunes") + suffix);
     }
     // Der Build-Stempel hängt dauerhaft am Titel: er wird hier gesetzt, weil
     // updateHeading() den Titel nach jedem Publizieren neu schreibt. So lässt

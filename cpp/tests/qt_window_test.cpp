@@ -439,7 +439,10 @@ void checks() {
     require(table->model()->rowCount() == 3 &&
                 table->model()->index(0, playlist_headers.indexOf("Titel")).data().toString() == "Track 3",
             "Manual playlist order was lost");
-    window.setEnglish(true); require(table->model()->headerData(playlist_headers.indexOf("Titel"), Qt::Horizontal).toString() == "Title" && table->model()->rowCount() == 3 && window.windowTitle().contains("Database Viewer"), "Language switch changed data or left German text");
+    window.setEnglish(true);
+    require(table->model()->headerData(playlist_headers.indexOf("Titel"), Qt::Horizontal).toString() == "Title" &&
+            table->model()->rowCount() == 3 && window.windowTitle().startsWith(QFileInfo(file).fileName() + QStringLiteral(" — DeinTunes")),
+            "Language switch changed the open database, data or column language");
     window.openDatabase(bad); settle(window); require(!window.lastError().isEmpty() && table->model()->rowCount() == 3, "Failed open discarded previous view");
     search->setText("STRASSE"); QElapsedTimer wait; wait.start();
     while (wait.elapsed() < 230) { QApplication::processEvents(QEventLoop::AllEvents, 10); QThread::msleep(1); } settle(window);
@@ -1335,6 +1338,10 @@ void checks() {
     require(header && header->height() == 48 && brand && !brand->icon().isNull() &&
                 brand->text() == "DeinTunes",
             "The header does not follow podsyncHeader.py");
+    const auto note = brand->icon().pixmap(QSize(24, 24), 1.0).toImage();
+    require(note.size() == QSize(24, 24) && note.pixelColor(12, 12).alpha() == 0 &&
+                note.pixelColor(0, 12).alpha() == 0 && brand->font().weight() <= QFont::Medium,
+            "The DeinTunes wordmark has a filled badge, a frame or a heavy font");
     const auto* player_bar = window.findChild<QWidget*>("playbackBar");
     require(player_bar && player_bar->parentWidget() != header && !player_bar->isVisible(),
             "An idle player occupies the header or remains visible");
@@ -1547,13 +1554,30 @@ void checks() {
     }
     // The bar names itself in the active language: "Anzeige" instead of the reference's
     // "Ansicht", plus the iTunes names for the podcast and device entries.
+    const auto check_about = [&](const QString& title, const QString& product) {
+        auto* action = window.findChild<QAction*>("aboutDeinTunes");
+        require(window.findChild<QMenu*>("helpMenu")->actions().contains(action), "Missing About action in Help");
+        bool credited = false;
+        QTimer::singleShot(0, &window, [&] {
+            if (auto* about = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                credited = about->windowTitle() == title && about->text().contains("Michael Förtsch") &&
+                    about->informativeText().contains(product) && about->informativeText().contains("John Gibbons") &&
+                    about->informativeText().contains("iOpenPod 1.68.1") && about->detailedText().contains("HASH72");
+                about->accept();
+            }
+        });
+        action->trigger();
+        require(credited, "About did not describe the current application and credit its iOpenPod components");
+    };
     window.setEnglish(false); settle(window);
+    check_about(QStringLiteral("Über DeinTunes"), QStringLiteral("Musik- und Podcast-Mediathek"));
     require(window.findChild<QMenu*>("viewMenu")->title() == QStringLiteral("&Anzeige") &&
                 window.findChild<QMenu*>("podcastMenu")->title() == QStringLiteral("&Podcast") &&
                 window.findChild<QMenu*>("devicesMenu")->title() == QStringLiteral("Geräte") &&
                 window.findChild<QMenu*>("libraryMenu")->title() == QStringLiteral("Mediathek"),
             "The menu titles do not follow the language");
     window.setEnglish(true); settle(window);
+    check_about(QStringLiteral("About DeinTunes"), QStringLiteral("music and podcast library"));
     auto* new_menu = window.findChild<QMenu*>("newMenu");
     // Two playlist entries plus the template submenu (localPlaylists.py:363-367).
     require(new_menu && new_menu->actions().size() == 3,
@@ -2809,6 +2833,19 @@ void local_cover_workflow() {
     settle(window);
     require(gallery->isVisible() && !table->isVisible() && albums_search->isVisible() && !search->isVisible(),
             "The album gallery shares its page with the track table or the wrong search field");
+    const auto original_size = window.size();
+    window.resize(1400, 900);
+    settle(window);
+    const auto first_album = gallery->model()->index(0, 0);
+    const auto wide_tile = gallery->visualRect(first_album);
+    window.resize(1344, 900);
+    settle(window);
+    const auto resized_tile = gallery->visualRect(first_album);
+    require(resized_tile.width() != wide_tile.width() && resized_tile.height() != wide_tile.height() &&
+            resized_tile.width() > 0 && gallery->viewport()->width() % resized_tile.width() < 12,
+            "Album covers did not fit evenly across the resized viewport");
+    window.resize(original_size);
+    settle(window);
     window.findChild<QAction*>("findInView")->trigger();
     require(albums_search->hasFocus(), "Find did not focus the gallery search");
     albums_search->setText("no such album");
@@ -2889,6 +2926,12 @@ void local_cover_workflow() {
     show_art->setChecked(false);
     require(header->isVisible() && !cover_tile->isVisible() && groups->currentIndex().data().toString() == QStringLiteral("Nachtzug – Live"),
             "Disabling covers lost the selected album or kept its artwork tile");
+    back->click();
+    settle(window);
+    const auto text_tile = gallery->visualRect(gallery->currentIndex());
+    require(gallery->isVisible() && text_tile.isValid() && text_tile.height() < text_tile.width(),
+            "Disabling artwork left a cover-sized gap above the gallery captions");
+    QTest::keyClick(gallery, Qt::Key_Return);
     show_art->setChecked(true);
     require(cover_tile->isVisible(), "Enabling covers did not restore the album artwork tile");
     select_group(2, "Westend", 4);

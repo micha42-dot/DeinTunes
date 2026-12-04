@@ -98,9 +98,9 @@ QMainWindow, QDialog { background: {canvas}; }
 QWidget { color: {text_primary}; font-size: 10pt; }
 QWidget:disabled { color: {text_disabled}; }
 #podsyncHeader { background: {surface_raised}; border-bottom: 1px solid {border_subtle}; }
-#headerBrand { font-size: 13pt; font-weight: 700; background: transparent; border: 1px solid transparent; padding: 2px 6px; min-height: 24px; max-height: 24px; }
-#headerBrand:hover { background: {surface_hover}; }
-#headerBrand:focus { border-color: {accent}; }
+#headerBrand { font-size: 13pt; font-weight: 400; background: transparent; border: none; padding: 2px 6px; min-height: 24px; max-height: 24px; }
+#headerBrand:enabled:hover, #headerBrand:focus { color: {accent}; }
+#headerBrand:focus { text-decoration: underline; }
 #headerConnection { color: {text_tertiary}; font-size: 9pt; }
 #podsyncLibrary, #sidebar { background: {background_alt}; }
 #podsyncLibrary { border-right: 1px solid {border_subtle}; }
@@ -173,10 +173,11 @@ QDialogButtonBox QPushButton { min-width: 72px; }
 #libraryEmpty, #podcastEmpty { background: transparent; }
 #libraryEmptyTitle, #podcastEmptyTitle { font-size: 20pt; font-weight: 600; }
 #libraryNoMatches { font-size: 14pt; font-weight: 600; }
-#albumHeading { font-size: 22pt; font-weight: 700; }
+#albumHeading { font-size: 24pt; font-weight: 600; }
 #albumArtist { font-size: 12pt; font-weight: 500; }
 #albumDetails { font-size: 9pt; color: {text_secondary}; }
-#albumPlay { padding: 4px 14px; }
+#albumPlay { padding: 6px 16px; }
+#albumPlay:focus { border-color: {primary_text}; }
 #albumBack, #photoBack, #podcastLibraryBack { color: {text_secondary}; background: transparent; border: 1px solid transparent; padding: 4px 6px; }
 #albumBack:hover, #photoBack:hover, #podcastLibraryBack:hover { background: {surface_hover}; color: {text_primary}; }
 #albumBack:focus, #photoBack:focus, #podcastLibraryBack:focus { border-color: {accent}; }

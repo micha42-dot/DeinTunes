@@ -1,11 +1,10 @@
 # DeinTunes C++-Kern
 
-Eigenständige C++20-Bibliothek für die schrittweise Übernahme der iPod-Verwaltung.
-Die installierte Python/Qt-Anwendung bleibt während der Migration funktionsfähig.
-Der neue Kern führt keinen Python-Code aus und hat keine Qt-Abhängigkeit.
-
-Die lesende Qt/C++-Datenbankansicht ist jetzt startbar und wird parallel zum Kern erweitert:
-[Nächste Meilensteine und Abnahmekriterien](DESKTOP-PLAN.md).
+Die native DeinTunes-Anwendung besteht aus einem C++20-Kern für die iPod-Verwaltung
+und einer Desktop-Oberfläche in Qt 6. Die im Repository gepflegte Python-Referenz
+dient zur Tabellengenerierung und zum Vergleich des Verhaltens.
+[Herkunft der Komponenten](../THIRD_PARTY.md#welche-teile-aus-iopenpod-stammen) ·
+[Meilensteine und Abnahmekriterien](DESKTOP-PLAN.md)
 
 ## Aktueller Stand
 

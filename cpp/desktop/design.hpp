@@ -245,14 +245,17 @@ inline QIcon symbol_icon(Symbol symbol) {
             p.drawPolyline(QPolygonF{QPointF(4.5, 7), QPointF(8, 10.5), QPointF(11.5, 7)});
             p.drawPolyline(QPolygonF{QPointF(2, 10.5), QPointF(2, 14), QPointF(14, 14), QPointF(14, 10.5)});
             break;
-        case Symbol::brand:
+        case Symbol::brand: {
+            const QColor note(mode == QIcon::Disabled ? text_disabled() : accent());
+            p.setPen(QPen(note, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPolyline(QPolygonF{QPointF(8.5, 17.5), QPointF(8.5, 7),
+                                     QPointF(18.5, 4.5), QPointF(18.5, 15)});
             p.setPen(Qt::NoPen);
-            p.setBrush(QColor(mode == QIcon::Disabled ? text_disabled() : accent()));
-            p.drawRoundedRect(QRectF(0, 0, edge, edge), 7, 7);
-            p.translate(4, 4);
-            p.setBrush(QColor(primary_text()));
-            p.setPen(QPen(QColor(primary_text()), 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            [[fallthrough]];
+            p.setBrush(note);
+            p.drawEllipse(QRectF(3.5, 15.9, 5.65, 3.8));
+            p.drawEllipse(QRectF(13.5, 13.4, 5.65, 3.8));
+            break;
+        }
         case Symbol::music:
             p.drawLine(QPointF(6, 11), QPointF(6, 4)); p.drawLine(QPointF(6, 4), QPointF(13, 2.5));
             p.drawLine(QPointF(13, 2.5), QPointF(13, 9.5));

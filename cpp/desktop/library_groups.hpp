@@ -3,6 +3,7 @@
 #include <QAbstractListModel>
 #include <QIcon>
 #include <QStyledItemDelegate>
+#include <QListView>
 #include <filesystem>
 #include <cstdint>
 #include <string>
@@ -12,6 +13,7 @@
 
 namespace deintunes::desktop::qt {
 class TrackModel;
+void paint_album_cover(QPainter& painter, const QRect& tile, const QIcon& cover);
 
 class LibraryGroupModel final : public QAbstractListModel {
 public:
@@ -49,11 +51,11 @@ private:
 
 class LibraryGroupDelegate final : public QStyledItemDelegate {
 public:
-    explicit LibraryGroupDelegate(QObject* parent, bool album_tiles = false)
-        : QStyledItemDelegate(parent), album_tiles_(album_tiles) {}
+    explicit LibraryGroupDelegate(QListView* view, bool album_tiles = false)
+        : QStyledItemDelegate(view), gallery_(album_tiles ? view : nullptr) {}
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override;
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 private:
-    bool album_tiles_;
+    const QListView* gallery_;
 };
 }

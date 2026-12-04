@@ -1,8 +1,11 @@
 # DeinTunes Desktop (C++)
 
-DeinTunes ist eine native C++-/Qt-Anwendung. Die Python-Referenz unter
-`native/src/iopenpod` bleibt als Pruef-Orakel fuer Generatoren und
-Parity-Programme erhalten. Die alte Python-/Qt-Oberflaeche wurde entfernt.
+DeinTunes ist eine eigenständige Musik- und Podcast-Mediathek für Windows,
+entwickelt von Michael Förtsch in C++ mit Qt 6. Für die iPod-Unterstützung
+übernimmt DeinTunes unter anderem Datenbankdefinitionen, Gerätemodelle und
+Coverformate aus iOpenPod 1.68.1 von John Gibbons.
+Die [Herkunft der Komponenten](THIRD_PARTY.md#welche-teile-aus-iopenpod-stammen)
+dokumentiert die übernommenen Daten, die C++-Portierungen und die Erweiterungen von DeinTunes.
 
 Die [C++-Dokumentation](cpp/README.md) beschreibt Kern und Anwendung.
 Die [Desktop-Meilensteine](cpp/DESKTOP-PLAN.md) beschreiben die weitere
@@ -32,9 +35,6 @@ Hinweise fuer Beitraege: CONTRIBUTING.md; Veroeffentlichung: GITHUB.md. DeinTune
 Einstellungen liegen in `runtime/native-state` (siehe cpp/README.md).
 Referenz: `native/src/iopenpod`, Pruefungen: `cpp/tests`, `scripts`.
 Details: `cpp/README.md`, Build: `scripts/build_cpp_desktop.ps1`.
-
-Stand: C++-App (Details: cpp/README.md).
-Technische Grundlage ist iOpenPod (MIT). Details: THIRD_PARTY.md.
 
 ## Entwicklung
 

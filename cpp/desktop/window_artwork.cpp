@@ -39,7 +39,7 @@ QImage read_local_cover(const QString& file) {
         reader.setAutoTransform(true);
         const auto size = reader.size();
         if (!size.isValid()) return {};
-        constexpr int edge = 160;
+        constexpr int edge = 384;
         if (size.width() > edge || size.height() > edge)
             reader.setScaledSize(size.scaled(edge, edge, Qt::KeepAspectRatio));
         return reader.read();
@@ -79,7 +79,13 @@ void Window::startLocalArtworkBatch() {
             if (generation == local_artwork_generation_) {
                 for (const auto& [file, image] : covers) {
                     local_artwork_pending_.erase(file);
-                    local_artwork_cache_.insert(file, new QIcon(style::cover_icon(QPixmap::fromImage(image))));
+                    // Charge larger album sleeves against the same budget as the
+                    // original 512 thumbnails (160 x 160 RGBA); misses cost one slot.
+                    constexpr int slot_bytes = 160 * 160 * 4;
+                    auto pixmap = QPixmap::fromImage(image);
+                    const auto bytes = static_cast<qint64>(pixmap.width()) * pixmap.height() * pixmap.depth() / 8;
+                    const int cost = std::max(1, static_cast<int>((bytes + slot_bytes - 1) / slot_bytes));
+                    local_artwork_cache_.insert(file, new QIcon(style::cover_icon(pixmap)), cost);
                 }
                 // Only pixels changed. Repaint the visible cells without
                 // asking the proxy to refilter a potentially large library.

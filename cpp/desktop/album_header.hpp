@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <QColor>
 #include <QIcon>
 #include <QWidget>
 
@@ -22,5 +23,6 @@ private:
     QLabel *title_, *artist_, *details_;
     QPushButton* play_;
     QIcon cover_;
+    QColor cover_color_;
 };
 }
