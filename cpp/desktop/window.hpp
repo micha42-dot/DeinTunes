@@ -295,9 +295,6 @@ private:
     // Loads one show's episodes into the dock's episode table and keeps a valid
     // current row. Shared by the full refresh and a pick in the page tree.
     void applyPodcastFeedSelection(int feed_row);
-    // The same with a catalogue snapshot the caller already holds (refreshPodcastViews):
-    // another copy of the subscription vector is what made a refresh crawl.
-    void applyPodcastFeedSelection(int feed_row, const std::vector<PodcastFeed>& feeds);
     // Enables the actions that need a feed or an episode selection.
     void updatePodcastActions();
     // The page's grouped tree: reopens the shows that were expanded before the
@@ -424,7 +421,7 @@ private:
     // Sends the downloaded episode to the open device as a podcast track.
     void sendPodcastToDevice();
     // Takes over the state the device reports for the stored subscriptions.
-    void reconcilePodcasts();
+    bool reconcilePodcasts();
     // Folds the device's Play Counts into its database and clears the file.
     void commitPlayCounts();
     // Removes the selected device tracks: plans one draft for the whole selection,

@@ -3926,7 +3926,7 @@ void Window::applyLocalPlaylist() {
 
 void Window::updateHeading() {
     syncPodcasts();
-    reconcilePodcasts();
+    if (reconcilePodcasts()) refreshPodcastViews();
     // Opening the subscriptions changes which device actions are available (the
     // sync preview needs them), so the actions follow the loaded state.
     updateDeviceActions();
@@ -4502,7 +4502,7 @@ bool Window::localCategoryReady(int category) const {
     // without an index: its empty state names the category and offers the action that
     // fills it ("Musikordner hinzufügen", files, a playlist), so a fresh start is not
     // a row of greyed-out dead ends (podsyncHeader.py:70 still navigates the scans).
-    if (category == kPodcastCategoryRow) return podcasts_ && podcasts_->opened();
+    if (category == kPodcastCategoryRow) return podcasts_ != nullptr;
     return !busy_;
 }
 void Window::openLibraryCategory(int category) {
@@ -4515,6 +4515,7 @@ void Window::openLibraryCategory(int category) {
         // The PC's own catalogue, never the iPod's (podsyncHeader.py:70).
         openPodcasts(false);
         setPage(kPagePodcasts);
+        if (!podcast_local_) return;
         // The reference swaps the library pane for the show list; its first show opens
         // with the newest page of episodes.
         showPodcastPane();
@@ -6233,6 +6234,16 @@ void Window::openPodcasts(bool device_source) {
     // (sidebar.py:1062 vs podsyncHeader.py:70). Without a device the device row falls
     // back to the PC catalogue, which is the only one that exists then.
     const bool from_device = device_source && device.has_value();
+    // Keep polling until the terminal result (and any remaining queued jobs) has
+    // been handled for its original catalogue, even if the worker has just finished.
+    if (podcast_poll_.isActive() || podcasts_->progress().active()) {
+        if ((!from_device && !podcast_local_) ||
+            (from_device && (podcast_local_ || podcast_root_ != *device))) {
+            setPodcastStatus(text("Ein Vorgang läuft noch. Bitte gleich erneut versuchen.",
+                                  "A task is still running. Please try again shortly."));
+        }
+        return;
+    }
     // The catalogue follows the open source. A device keeps its own file; without
     // one the PC's own subscriptions are used (podcasts/local_store.py), so
     // subscribing works without an iPod - the reference's PC podcasts behave the
@@ -6240,15 +6251,6 @@ void Window::openPodcasts(bool device_source) {
     if (!from_device) {
         const auto library = localLibraryDirectory();
         if (podcast_local_ && podcasts_->opened()) return;
-        // A running task owns the stored state; switching now would read a file the
-        // worker is about to replace. Keep the catalogue and say why.
-        if (podcasts_->progress().active()) {
-            setPodcastStatus(text("Ein Vorgang läuft noch. Bitte gleich erneut versuchen.",
-                                  "A task is still running. Please try again shortly."));
-            refreshPodcastViews();
-            updatePodcastMode();
-            return;
-        }
         podcast_poll_.stop();
         podcast_refresh_running_ = false;
         podcast_progress_->hide();
@@ -6257,9 +6259,8 @@ void Window::openPodcasts(bool device_source) {
         // The cache key is the relative artwork path, which means a file of another
         // catalogue: switching source re-reads the pictures.
         podcast_icon_cache_.clear();
+        podcast_local_ = true;
         if (!podcasts_->open_local(library, error)) {
-            // A failed switch leaves the previous catalogue in charge: an empty page
-            // would read as "the PC's subscriptions are gone".
             setPodcastStatus(text("Die Abo-Datei konnte nicht gelesen werden: ",
                                   "The subscription file could not be read: ") +
                              QString::fromUtf8(error.c_str()));
@@ -6267,9 +6268,7 @@ void Window::openPodcasts(bool device_source) {
             updatePodcastMode();
             return;
         }
-        // Only a successful load makes this the PC catalogue.
-        podcast_local_ = true;
-        if (podcasts_->feeds().empty()) {
+        if (podcasts_->feed_count() == 0) {
             setPodcastStatus(text("Noch keine Abos. Über „Abo hinzufügen…“ beginnt eines.",
                                   "No subscriptions yet. Start one with \"Add subscription…\"."));
         } else {
@@ -6283,8 +6282,7 @@ void Window::openPodcasts(bool device_source) {
     if (device && podcast_root_ == *device && podcasts_->opened() && !podcast_local_) {
         // Already the device's catalogue: refill it from the database that belongs to it,
         // so the shows the device carries without a subscription still appear (§94).
-        reconcilePodcasts();
-        refreshPodcastViews();
+        if (reconcilePodcasts()) refreshPodcastViews();
         updatePodcastMode();
         return;
     }
@@ -6299,13 +6297,12 @@ void Window::openPodcasts(bool device_source) {
         setPodcastStatus(text("Die Abo-Datei konnte nicht gelesen werden: ",
                                       "The subscription file could not be read: ") +
                                  QString::fromUtf8(error.c_str()));
-    } else if (podcasts_->feeds().empty()) {
+    } else if (podcasts_->feed_count() == 0) {
         setPodcastStatus(text("Noch keine Abos. Über „Abo hinzufügen…“ beginnt eines.",
                                       "No subscriptions yet. Start one with \"Add subscription…\"."));
     } else {
         setPodcastStatus(QString{});
     }
-    refreshPodcastViews();
     reconcilePodcasts();
     refreshPodcastViews();
     updatePodcastEmptyState();
@@ -6443,21 +6440,8 @@ int Window::podcastSelectedFeedRow() const {
 
 void Window::applyPodcastFeedSelection(int feed_row) {
     if (feed_row >= 0) podcast_selected_row_ = feed_row;
-    // One show's episodes only. Asking the catalogue for the whole vector here copied
-    // every subscription (the feed model keeps its own copy for the table), which turned
-    // each click in the show list into a multi-megabyte stall.
-    const auto feed = podcasts_ ? podcasts_->feed(feed_row) : std::nullopt;
+    const auto* feed = podcast_feeds_->feed(feed_row);
     podcast_episodes_->replace(feed ? feed->episodes : std::vector<PodcastEpisode>{});
-    if (feed_row >= 0 && podcast_episode_filter_->rowCount() > 0 &&
-        !podcast_episode_table_->currentIndex().isValid())
-        podcast_episode_table_->setCurrentIndex(podcast_episode_filter_->index(0, 0));
-}
-
-void Window::applyPodcastFeedSelection(int feed_row, const std::vector<PodcastFeed>& feeds) {
-    if (feed_row >= 0) podcast_selected_row_ = feed_row;
-    podcast_episodes_->replace(feed_row >= 0 && feed_row < static_cast<int>(feeds.size())
-                                   ? feeds[static_cast<std::size_t>(feed_row)].episodes
-                                   : std::vector<PodcastEpisode>{});
     if (feed_row >= 0 && podcast_episode_filter_->rowCount() > 0 &&
         !podcast_episode_table_->currentIndex().isValid())
         podcast_episode_table_->setCurrentIndex(podcast_episode_filter_->index(0, 0));
@@ -6812,7 +6796,7 @@ void Window::refreshPodcastViews(bool library_files_changed) {
         if (row >= 0) podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(row, 0));
         else podcast_feed_table_->clearSelection();
     }
-    applyPodcastFeedSelection(row, feeds);
+    applyPodcastFeedSelection(row);
     // The tree reads the whole catalogue, the dock's episode table one show.
     if (podcast_tree_) {
         podcast_tree_->replace(std::move(feeds));
@@ -7331,8 +7315,8 @@ void Window::refreshAllPodcasts() {
     // Only real subscriptions can be refreshed: a show the device merely carries has
     // no feed address (PodcastFeed::device_only).
     int count = 0;
-    for (const auto& feed : podcasts_->feeds())
-        if (!feed.feed_url.empty()) ++count;
+    for (int row = 0; row < podcast_feeds_->rowCount(); ++row)
+        if (!podcast_feeds_->feed(row)->feed_url.empty()) ++count;
     if (count == 0) {
         setPodcastStatus(text("Keine Abos zum Aktualisieren", "No subscriptions to refresh"));
         return;
@@ -9577,18 +9561,17 @@ void Window::commitPlayCounts() {
         QMessageBox::warning(this, text("Play Counts übernehmen", "Commit play counts"), user_error_text(error, english_));
     }
 }
-void Window::reconcilePodcasts() {
-    if (!podcasts_ || !podcasts_->opened()) return;
+bool Window::reconcilePodcasts() {
+    if (!podcasts_ || !podcasts_->opened()) return false;
     // The device's podcast tracks come from the device database, not from whatever the
     // list shows: with a PC collection on screen (§94) the podcast page still belongs to
     // the iPod. Without a device database there is nothing to reconcile.
     const auto source = (snapshot_ && !snapshot_->host_index && snapshot_->database)
                             ? snapshot_
                             : device_snapshot_;
-    if (!source || !source->database) return;
+    if (!source || !source->database) return false;
     // Never fight a running task: it owns the stored state until it reports.
-    if (podcasts_->progress().active()) return;
-    bool changed = false;
+    if (podcasts_->progress().active()) return false;
     try {
         // The root of the database that carries the tracks, not the one on screen: the
         // device keeps its own file even while a PC collection is shown.
@@ -9605,11 +9588,10 @@ void Window::reconcilePodcasts() {
             if (const auto counts = ipod::read_play_counts(*root))
                 apply_play_counts(tracks, *counts, time);
         }
-        changed = podcasts_->reconcile(tracks);
+        return podcasts_->reconcile(tracks);
     } catch (const std::exception&) {
-        return; // a broken database leaves the stored subscriptions alone
+        return false; // a broken database leaves the stored subscriptions alone
     }
-    if (changed) refreshPodcastViews();
 }
 
 void Window::updatePlaybackActions() {
@@ -10364,7 +10346,7 @@ void Window::updatePodcastFeedSettings() {
     if (dock_feed_settings_) dock_feed_settings_->reload();
     const auto row = podcast_feed_table_ ? podcast_feed_table_->currentIndex().row() : -1;
     if (podcast_row_settings_)
-        podcast_row_settings_->setEnabled(podcasts_ != nullptr && podcasts_->feed(row).has_value());
+        podcast_row_settings_->setEnabled(podcast_feeds_ && podcast_feeds_->feed(row));
 }
 
 void Window::applyPodcastSlots() {

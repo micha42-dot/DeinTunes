@@ -32,6 +32,7 @@ struct PodcastEpisode {
     // survives a refresh like the listening override.
     bool disliked = false;
     bool archived = false; // An imported episode can outlive its entry in the live feed.
+    bool operator==(const PodcastEpisode&) const = default;
 };
 
 struct PodcastFeed {

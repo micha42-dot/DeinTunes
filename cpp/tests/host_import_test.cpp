@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // End-to-end check of the first PC index writer: scan, tags, upsert, snapshot.
 #include "host_index.hpp"
+#include "host_index_fixture.hpp"
 #include "host_index_writer.hpp"
 #include <QCoreApplication>
 #include <filesystem>
@@ -183,6 +184,28 @@ void checks() {
     }
     require(cancelled, "A cancelled import was accepted");
     require(!std::filesystem::exists(other), "A cancelled import created the index");
+
+    // Both imports must distinguish media read failures from index write failures.
+    const auto fresh = music / "A-new.mp3";
+    write_mp3(fresh, {});
+    for (bool folder_scan : {true, false}) {
+        const auto& target = folder_scan ? index : singles;
+        host_fixture::Connection connection(QFileInfo(target).filePath());
+        QSqlQuery query(connection.database);
+        host_fixture::sql(query, "CREATE TRIGGER reject_episode BEFORE INSERT ON tracks "
+                                 "WHEN NEW.path LIKE '%Episode.mp3' "
+                                 "BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END");
+        bool reported = false;
+        try {
+            if (folder_scan) import_media_folder(target, music, true, {}, {"music", "video"});
+            else import_media_files(target, {fresh, music / "Episode.mp3"}, {}, {"music", "video"});
+        } catch (const std::runtime_error& error) {
+            reported = std::string(error.what()).find("fixture write failure") != std::string::npos;
+        }
+        require(reported, "The import silently skipped a database write failure");
+        host_fixture::sql(query, "SELECT COUNT(*) FROM tracks WHERE path LIKE '%A-new.mp3'");
+        require(query.next() && query.value(0).toInt() == 0, "A partial import was committed");
+    }
 
     // ── maintenance: flags, play counter, invalidation and removal ──
     const auto song = music / "cd1" / "Song.mp3";

@@ -4,6 +4,7 @@ This structural check detects user data, oversized files and personal home
 paths. It is not a complete credential scanner; review the staged diff too.
 """
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -13,6 +14,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PRIVATE_ROOTS = {".venv", "runtime", "cache", "release", "_internal", ".codex", ".agents", ".aws"}
 HOME_PATH = re.compile(r"(?:[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s\"']+|/(?:home|Users)/[^/\s\"']+)")
 TEXT_SUFFIXES = {".py", ".md", ".txt", ".json", ".ps1", ".bat", ".vbs", ".yml", ".yaml"}
+VIDEO_FIXTURE = "cpp/tests/fixtures/h264-baseline-aac.mp4"
+VIDEO_FIXTURE_SHA256 = "7a4baaa335ed9701ef9bbd3dc0b744baba4312544429781a443bbe8ed61fc590"
 
 
 def candidates(root):
@@ -42,7 +45,12 @@ def inspect(root, names):
         if not path.is_file():
             continue  # Git may still list a tracked file deleted in the worktree.
         if path.name.startswith(".env") or path.suffix.lower() in {".db", ".sqlite", ".sqlite3", ".mp3", ".m4a", ".mp4", ".pem", ".key"} or path.name.endswith((".db-wal", ".db-shm")):
-            problems.append(f"Mögliche Nutzerdatei/Zugangsdaten: {name}")
+            is_fixture = False
+            if name == VIDEO_FIXTURE:
+                with path.open("rb") as stream:
+                    is_fixture = hashlib.file_digest(stream, "sha256").hexdigest() == VIDEO_FIXTURE_SHA256
+            if not is_fixture:
+                problems.append(f"Mögliche Nutzerdatei/Zugangsdaten: {name}")
         size = path.stat().st_size
         total += size
         if size > 50 * 1024 * 1024:

@@ -248,6 +248,29 @@ QByteArray metadata_json(const std::filesystem::path& file, const std::filesyste
     row.insert("chapters", chapters);
     return QJsonDocument(row).toJson(QJsonDocument::Compact);
 }
+
+// An unreadable source can be skipped. A failed index write must roll back the scan.
+bool import_track(QSqlQuery& upsert, const std::filesystem::path& file,
+                  const std::filesystem::path& folder, const QString& key,
+                  double added, std::stop_token stop) {
+    QString stamp, metadata;
+    try {
+        const auto facts = ipod::probe_media_file(file, {}, stop);
+        const auto tags = ipod::read_media_tags(file);
+        stamp = QString::fromStdString(file_stamp(file));
+        metadata = QString::fromUtf8(metadata_json(file, folder, facts, tags));
+    } catch (const ipod::DatabaseError&) {
+        throw;
+    } catch (const std::runtime_error&) {
+        return false;
+    }
+    upsert.bindValue(0, key);
+    upsert.bindValue(1, stamp);
+    upsert.bindValue(2, metadata);
+    upsert.bindValue(3, added);
+    if (!upsert.exec()) fail("Cannot write PC track: " + upsert.lastError().text().toStdString());
+    return true;
+}
 } // namespace
 
 HostImportResult import_media_folder(const std::filesystem::path& index, const std::filesystem::path& folder,
@@ -317,20 +340,11 @@ HostImportResult import_media_folder(const std::filesystem::path& index, const s
         for (const auto& file : files) {
             if (stop.stop_requested())
                 throw ipod::DatabaseError(ipod::DatabaseErrorCode::cancelled, 0, "Import cancelled");
-            try {
-                const auto facts = ipod::probe_media_file(file);
-                const auto tags = ipod::read_media_tags(file);
-                const auto key = index_path_key(file);
-                upsert.addBindValue(QString::fromStdString(key));
-                upsert.addBindValue(QString::fromStdString(file_stamp(file)));
-                upsert.addBindValue(QString::fromUtf8(metadata_json(file, folder, facts, tags)));
-                upsert.addBindValue(now);
-                if (!upsert.exec()) fail("Cannot write PC track: " + upsert.lastError().text().toStdString());
-                paths.append(QString::fromStdString(key));
+            const auto key = QString::fromStdString(index_path_key(file));
+            if (import_track(upsert, file, folder, key, now, stop)) {
+                paths.append(key);
                 ++result.tracks_written;
-            } catch (const ipod::DatabaseError&) {
-                throw; // cancellation must abort the whole import
-            } catch (const std::exception&) {
+            } else {
                 ++result.skipped;
             }
         }
@@ -404,40 +418,36 @@ HostImportResult import_media_files(const std::filesystem::path& index,
                                 "ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,metadata=excluded.metadata"))
                 fail("Cannot prepare the PC track statement");
             // The collection keeps what it had: adding files never shrinks it.
-            QStringList merged;
+            QJsonArray paths;
+            QSet<QString> known_paths;
             {
                 QSqlQuery existing(connection.database);
                 existing.prepare("SELECT paths FROM snapshots WHERE configuration=?");
                 existing.addBindValue(QString::fromStdString(configuration));
-                if (existing.exec() && existing.next()) {
-                    const auto parsed =
-                        QJsonDocument::fromJson(existing.value(0).toString().toUtf8()).array();
-                    for (const auto& entry : parsed) merged.append(entry.toString());
+                if (!existing.exec()) fail("Cannot read the PC snapshot: " + existing.lastError().text().toStdString());
+                if (existing.next()) {
+                    const auto saved = QJsonDocument::fromJson(existing.value(0).toString().toUtf8());
+                    if (!saved.isArray()) fail("Invalid path list in PC snapshot");
+                    paths = saved.array();
+                    known_paths.reserve(paths.size());
+                    for (const auto& entry : paths) known_paths.insert(entry.toString());
                 }
             }
             total.candidates += list.size();
             for (const auto& file : list) {
                 if (stop.stop_requested())
                     throw ipod::DatabaseError(ipod::DatabaseErrorCode::cancelled, 0, "Import cancelled");
-                try {
-                    const auto facts = ipod::probe_media_file(file);
-                    const auto tags = ipod::read_media_tags(file);
-                    const auto text = QString::fromStdString(index_path_key(file));
-                    upsert.addBindValue(text);
-                    upsert.addBindValue(QString::fromStdString(file_stamp(file)));
-                    upsert.addBindValue(QString::fromUtf8(metadata_json(file, folder, facts, tags)));
-                    upsert.addBindValue(now);
-                    if (!upsert.exec()) fail("Cannot write PC track: " + upsert.lastError().text().toStdString());
-                    if (!merged.contains(text)) merged.append(text);
+                const auto key = QString::fromStdString(index_path_key(file));
+                if (import_track(upsert, file, folder, key, now, stop)) {
+                    if (!known_paths.contains(key)) {
+                        paths.append(key);
+                        known_paths.insert(key);
+                    }
                     ++total.tracks_written;
-                } catch (const ipod::DatabaseError&) {
-                    throw; // cancellation must abort the whole import
-                } catch (const std::exception&) {
+                } else {
                     ++total.skipped;
                 }
             }
-            QJsonArray paths;
-            for (const auto& entry : merged) paths.append(entry);
             QSqlQuery snapshot(connection.database);
             if (!snapshot.prepare("INSERT OR REPLACE INTO snapshots VALUES(?,?)"))
                 fail("Cannot prepare the PC snapshot statement");

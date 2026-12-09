@@ -2372,6 +2372,9 @@ void checks() {
         require(poll && poll->property("progressPerMille").toInt() == -1,
                 "The feed poll reports progress without a run");
         poll->click();
+        window.findChild<QPushButton*>("libraryLocal1")->click();
+        require(window.findChild<QStackedWidget*>("libraryPaneStack")->currentIndex() == 0,
+                "A pending device refresh exposed the PC podcast pane");
         require(poll->property("progressPerMille").toInt() >= 0 &&
                     poll->text().contains(QStringLiteral("/1")),
                 qPrintable(QStringLiteral("The feed poll shows no progress (%1, '%2')")
@@ -3024,6 +3027,15 @@ void podcast_series_window_workflow() {
     save_local_subscriptions(std::filesystem::path(library.toStdWString()), feeds);
     Window window(false);
     window.show();
+    const auto device_dir = profile.filePath("iPod_Control/iTunes");
+    require(QDir().mkpath(device_dir), "Cannot create the test iPod");
+    QFile device_db(device_dir + "/iTunesDB");
+    require(device_db.open(QIODevice::WriteOnly), "Cannot write the test iPod database");
+    const auto bytes = database(5);
+    device_db.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    device_db.close();
+    window.openDatabase(device_db.fileName());
+    settle(window);
     window.findChild<QPushButton*>("libraryLocal1")->click();
     settle(window);
     auto* tree = window.findChild<QTreeView*>("podcastPageTree");
@@ -3108,6 +3120,10 @@ void podcast_series_window_workflow() {
         menu->close();
     });
     tree->customContextMenuRequested(tree->visualRect(newest).center());
+    auto* device_podcasts = window.findChild<QPushButton*>("sidebarCategory1");
+    require(device_podcasts->isEnabled(), "The fixture iPod cannot be selected");
+    device_podcasts->click();
+    require(!device_podcasts->isChecked(), "A pending PC podcast operation switched catalogues");
     require(removal_triggered && QTest::qWaitFor([&] {
                 auto updated = model->index(0, 0);
                 return !download.exists() && updated.data(PodcastTreeModel::DownloadableRole).toBool() &&

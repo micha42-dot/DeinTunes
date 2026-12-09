@@ -265,6 +265,22 @@ void checks(const fs::path& base) {
             "The device file does not hold the reconciled state");
     require(!catalog.reconcile({on_device}), "A second pass must not report a change");
 
+    DevicePodcastTrack extra;
+    extra.track_id = 43;
+    extra.media_type = 0x04;
+    extra.title = "An episode without a subscription";
+    extra.album = "Another show";
+    const auto subscriptions = podcast_subscriptions_path(root);
+    fs::last_write_time(subscriptions, fs::file_time_type::clock::now() - std::chrono::hours(24));
+    const auto saved_at = fs::last_write_time(subscriptions);
+    require(catalog.reconcile({on_device, extra}) && !catalog.reconcile({on_device, extra}),
+            "An unchanged device-only show triggered another catalogue rebuild");
+    extra.play_count = 3;
+    require(catalog.reconcile({on_device, extra}) && catalog.feeds().back().episodes[0].play_count == 3,
+            "New play counts on the same device track were ignored");
+    require(catalog.reconcile({on_device}) && fs::last_write_time(subscriptions) == saved_at,
+            "Device-only changes rewrote the subscriptions file");
+
     catalog.remove_download(0, 0);
     const auto removed_local_copy = wait_for(catalog);
     require(removed_local_copy && removed_local_copy->task == PodcastTask::done && !fs::exists(downloaded_file),

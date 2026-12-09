@@ -55,6 +55,7 @@ public:
     // (subscription_store.py:31,57 and local_store.py:35).
     std::filesystem::path podcast_directory() const;
     std::vector<PodcastFeed> feeds() const;
+    std::size_t feed_count() const;
     std::optional<PodcastFeed> feed(int index) const;
 
     // Fetches the URL and stores it, or refreshes the entry with that URL.
@@ -115,7 +116,7 @@ private:
     void finish(PodcastTask task, std::string message, std::string error);
     void publish(PodcastTask task);
     std::vector<PodcastFeed> snapshot_feeds() const;
-    void store(std::vector<PodcastFeed> feeds);
+    void store(const std::vector<PodcastFeed>& feeds);
 
     mutable std::mutex mutex_;
     std::filesystem::path root_;

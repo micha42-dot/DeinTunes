@@ -108,6 +108,11 @@ std::string PodcastCatalog::load_error() const {
 
 std::vector<PodcastFeed> PodcastCatalog::feeds() const { return snapshot_feeds(); }
 
+std::size_t PodcastCatalog::feed_count() const {
+    std::lock_guard lock(mutex_);
+    return feeds_.size();
+}
+
 std::vector<PodcastFeed> PodcastCatalog::snapshot_feeds() const {
     std::lock_guard lock(mutex_);
     return feeds_;
@@ -168,7 +173,7 @@ void PodcastCatalog::finish(PodcastTask task, std::string message, std::string e
     done_ = true;
 }
 
-void PodcastCatalog::store(std::vector<PodcastFeed> feeds) {
+void PodcastCatalog::store(const std::vector<PodcastFeed>& feeds) {
     std::filesystem::path root;
     bool local = false;
     {
@@ -299,9 +304,9 @@ void PodcastCatalog::refresh_all() {
     // The port ran one task per feed, and each task rewrote the complete subscription
     // document and rebuilt the whole episode tree - with 61 feeds of tens of megabytes
     // that is what made the window crawl.
-    const auto feeds = snapshot_feeds();
-    if (feeds.empty()) return;
-    launch(PodcastTask::fetching, -1, -1, [this, feeds](std::stop_token stop) {
+    if (feed_count() == 0) return;
+    launch(PodcastTask::fetching, -1, -1, [this](std::stop_token stop) {
+        const auto feeds = snapshot_feeds();
         int refreshed = 0;
         for (const auto& wanted : feeds) {
             if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
@@ -495,52 +500,43 @@ bool PodcastCatalog::update_settings(int index, std::uint32_t episode_slots, con
 }
 
 bool PodcastCatalog::reconcile(const std::vector<DevicePodcastTrack>& tracks) {
-    std::vector<PodcastFeed> feeds;
+    std::vector<PodcastFeed> feeds, previous_derived;
+    bool local;
     {
         std::lock_guard lock(mutex_);
         if (!opened_) return false;
-        feeds = feeds_;
+        local = local_;
+        for (const auto& feed : feeds_) {
+            if (feed.device_only) previous_derived.push_back(feed);
+            else feeds.push_back(feed);
+        }
     }
     // The shows the device carries without a subscription are a projection of its
     // database: drop the previous ones first, so an episode removed on the device does
     // not leave an empty show behind.
-    std::vector<PodcastFeed> previous_derived;
-    for (const auto& feed : feeds)
-        if (feed.device_only) previous_derived.push_back(feed);
-    const auto removed =
-        std::erase_if(feeds, [](const PodcastFeed& feed) { return feed.device_only; });
     // One index for the whole catalogue: it was rebuilt inside the per-feed call, which
     // made a reconciliation O(feeds × tracks) with a full set of case-folded strings for
     // every subscription.
     const auto index = build_podcast_track_index(tracks);
-    bool changed = removed > 0;
+    bool subscriptions_changed = false;
     for (auto& feed : feeds)
-        if (reconcile_feed(feed, index)) changed = true;
+        if (reconcile_feed(feed, index)) subscriptions_changed = true;
     // The podcast page has to name every show the device holds, not only the
     // subscriptions this PC knows (podcastTree.py groups the device's tracks by show).
     // The PC catalogue stays the list of what the user subscribed: its tracks are the
     // host's own files, not a device it should project.
-    auto derived = local_ ? std::vector<PodcastFeed>{} : device_only_podcast_feeds(tracks, feeds);
-    const auto same = [](const std::vector<PodcastFeed>& a, const std::vector<PodcastFeed>& b) {
-        if (a.size() != b.size()) return false;
-        for (std::size_t i = 0; i < a.size(); ++i) {
-            if (a[i].title != b[i].title || a[i].episodes.size() != b[i].episodes.size())
-                return false;
-            for (std::size_t j = 0; j < a[i].episodes.size(); ++j)
-                if (a[i].episodes[j].ipod_db_track_id != b[i].episodes[j].ipod_db_track_id)
-                    return false;
-        }
-        return true;
-    };
-    if (!same(previous_derived, derived)) changed = true;
+    auto derived = local ? std::vector<PodcastFeed>{} : device_only_podcast_feeds(tracks, feeds);
+    if (subscriptions_changed) store(feeds);
+    else if (std::equal(previous_derived.begin(), previous_derived.end(), derived.begin(), derived.end(),
+                        [](const PodcastFeed& a, const PodcastFeed& b) {
+                            return a.title == b.title && a.episodes == b.episodes;
+                        })) return false;
     for (auto& show : derived) feeds.push_back(std::move(show));
-    if (!changed) return false;
     {
         std::lock_guard lock(mutex_);
         // Moving back keeps one copy of the catalogue instead of two.
         feeds_ = std::move(feeds);
     }
-    store(snapshot_feeds());
     return true;
 }
 
