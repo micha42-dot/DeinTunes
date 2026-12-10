@@ -3,6 +3,7 @@
 // sync/pc_library.py. Keys, stamps and the SQLite schema must stay compatible.
 #include "host_index_writer.hpp"
 #include "itunes_library.hpp"
+#include "playback_store.hpp"
 #include "playlist_store.hpp"
 #include "podcast_store.hpp"
 #include "subscription_import.hpp"
@@ -10,6 +11,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QDirListing>
 #include <QSet>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -562,6 +564,12 @@ ItunesImportResult import_itunes_library(const std::filesystem::path& file,
         track.prepare("INSERT INTO tracks(path,stamp,metadata,added) VALUES(?,?,?,?) "
                       "ON CONFLICT(path) DO UPDATE SET metadata=json_patch(tracks.metadata,excluded.metadata)");
         QHash<quint32,QString> members;
+        // A later import of the same ITL must keep confirmed file locations.
+        QHash<QString, QString> relocated;
+        exec(query, "SELECT json_extract(metadata,'$.itunes_original_key'),json_extract(metadata,'$.path') "
+                    "FROM tracks WHERE json_extract(metadata,'$.itunes_original_key') IS NOT NULL");
+        while (query.next()) relocated.insert(query.value(0).toString(), query.value(1).toString());
+        query.finish();
         QSet<QString> seen;
         QJsonArray paths;
         for (auto& song : library.tracks) {
@@ -569,6 +577,8 @@ ItunesImportResult import_itunes_library(const std::filesystem::path& file,
                 if (!song.episode_key.isEmpty()) members.insert(song.id, song.episode_key);
                 continue;
             }
+            const auto mapped = relocated.constFind(index_key(QFileInfo(song.path).filesystemFilePath()));
+            if (mapped != relocated.cend()) song.path = mapped.value();
             members.insert(song.id,song.path);
             const auto key = index_key(QFileInfo(song.path).filesystemFilePath());
             if (seen.contains(key)) continue;
@@ -623,6 +633,146 @@ ItunesImportResult import_itunes_library(const std::filesystem::path& file,
         if (!db.commit()) fail("Cannot commit iTunes import: " + db.lastError().text().toStdString());
     });
     return result;
+}
+
+std::vector<MissingItunesFile> find_itunes_files(const std::filesystem::path& directory,
+                                                 const QString& music_folder, std::stop_token stop) {
+    std::vector<MissingItunesFile> missing;
+    const auto index = directory / "media-index.sqlite3";
+    if (!std::filesystem::exists(index)) return missing;
+    if (!QFileInfo(music_folder).isDir()) fail("Music folder is unavailable");
+    QHash<QString, QList<size_t>> wanted;
+    QSet<QString> occupied;
+    {
+        Connection connection;
+        auto& db = connection.database;
+        db.setDatabaseName(QString::fromStdString(utf8(index)));
+        db.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=500");
+        if (!db.open()) fail(db.lastError().text().toStdString());
+        QSqlQuery q(db);
+        exec(q, "SELECT path FROM tracks");
+        while (q.next()) occupied.insert(q.value(0).toString());
+        exec(q, "SELECT json_extract(metadata,'$.path'),json_extract(metadata,'$.size') FROM tracks "
+                "WHERE path IN (SELECT j.value FROM snapshots s,json_each(s.paths) j "
+                "WHERE s.configuration LIKE 'itunes:%') AND NOT coalesce(json_extract(metadata,'$.is_podcast'),0) "
+                "AND NOT coalesce(json_extract(metadata,'$.is_audiobook'),0) AND NOT coalesce(json_extract(metadata,'$.is_video'),0)");
+        const QSet<QString> audio{"mp3","m4a","aac","wav","aiff","aif","alac","flac","ogg","opus"};
+        while (q.next()) {
+            const QFileInfo original(q.value(0).toString());
+            if (stop.stop_requested()) return {};
+            if (!audio.contains(original.suffix().toLower()) || original.exists()) continue;
+            wanted[original.fileName().toCaseFolded()].append(missing.size());
+            missing.push_back({original.filePath(), q.value(1).toLongLong(), {}});
+        }
+    }
+    if (missing.empty()) return missing;
+    using Flag = QDirListing::IteratorFlag;
+    for (const auto& entry : QDirListing(music_folder, Flag::Recursive | Flag::FilesOnly)) {
+        if (stop.stop_requested()) return {};
+        const auto group = wanted.constFind(entry.fileName().toCaseFolded());
+        if (group == wanted.cend()) continue;
+        const auto file = entry.fileInfo();
+        if (occupied.contains(index_key(file.filesystemFilePath()))) continue;
+        for (const auto i : group.value())
+            if (missing[i].size <= 0 || missing[i].size == file.size())
+                missing[i].candidates.append(file.absoluteFilePath());
+    }
+    for (auto& item : missing) item.candidates.sort();
+    return missing;
+}
+
+void relink_itunes_files(const std::filesystem::path& directory,
+                         const std::vector<std::pair<MissingItunesFile, QString>>& choices) {
+    if (choices.empty()) return;
+    with_index(directory / "media-index.sqlite3", [&](QSqlDatabase& db) {
+        QSqlQuery q(db);
+        const auto run = [](QSqlQuery& query) {
+            if (!query.exec()) fail(query.lastError().text().toStdString());
+        };
+        const auto attach = [&](const char* file, const char* statement) {
+            if (!std::filesystem::exists(directory / file)) return false;
+            q.prepare(statement);
+            q.addBindValue(QString::fromStdString(utf8(directory / file)));
+            run(q);
+            return true;
+        };
+        const bool lists = attach("playlists.sqlite3", "ATTACH DATABASE ? AS lists");
+        const bool history = attach("playback.sqlite3", "ATTACH DATABASE ? AS history");
+        if (!db.transaction()) fail(db.lastError().text().toStdString());
+        exec(q, "CREATE TEMP TABLE itunes_paths(path TEXT PRIMARY KEY) WITHOUT ROWID");
+        exec(q, "INSERT OR IGNORE INTO itunes_paths SELECT j.value FROM snapshots s,json_each(s.paths) j "
+                "WHERE s.configuration LIKE 'itunes:%'");
+        QHash<QString, QString> replacements;
+        for (const auto& [item, target] : choices) {
+            const QFileInfo from(item.path), to(target);
+            if (from.exists() || !to.isFile() || !item.candidates.contains(target) ||
+                (item.size > 0 && to.size() != item.size)) fail("File locations changed. Please search again.");
+            const QString old_key = index_key(from.filesystemFilePath());
+            const QString new_key = index_key(to.filesystemFilePath());
+            q.prepare("UPDATE tracks SET path=?,metadata=json_set(metadata,'$.path',?,"
+                      "'$.itunes_original_key',coalesce(json_extract(metadata,'$.itunes_original_key'),path)) "
+                      "WHERE path=? AND path IN itunes_paths");
+            q.addBindValue(new_key);
+            q.addBindValue(target);
+            q.addBindValue(old_key);
+            run(q);
+            if (q.numRowsAffected() != 1) fail("The library changed. Please search again.");
+            replacements.insert(old_key, target);
+            if (history) {
+                q.prepare("UPDATE history.playback SET path=? WHERE path=?");
+                q.addBindValue(QString::fromStdString(PlaybackStore::key(to.filesystemFilePath())));
+                q.addBindValue(QString::fromStdString(PlaybackStore::key(from.filesystemFilePath())));
+                run(q);
+            }
+        }
+        const auto replace_paths = [&](QJsonArray& values, bool keys) {
+            bool changed = false;
+            for (qsizetype i = 0; i < values.size(); ++i) {
+                const auto value = values.at(i).toString();
+                if (!keys && !QDir::isAbsolutePath(value)) continue;
+                const auto replacement = replacements.constFind(keys ? value : index_key(QFileInfo(value).filesystemFilePath()));
+                if (replacement == replacements.cend()) continue;
+                values[i] = keys ? index_key(QFileInfo(*replacement).filesystemFilePath()) : *replacement;
+                changed = true;
+            }
+            return changed;
+        };
+        const auto update_documents = [&](bool playlists) {
+            exec(q, playlists ? "SELECT id,payload FROM lists.playlists" : "SELECT configuration,paths FROM snapshots");
+            QList<std::pair<QVariant, QByteArray>> updates;
+            while (q.next()) {
+                auto doc = QJsonDocument::fromJson(q.value(1).toByteArray());
+                if (playlists) {
+                    if (!doc.isObject()) fail("Invalid playlist document");
+                    auto object = doc.object();
+                    bool changed = false;
+                    for (const auto name : {"local_paths","itunes_members"}) {
+                        auto array = object.value(name).toArray();
+                        if (replace_paths(array, false)) { object.insert(name, array); changed = true; }
+                    }
+                    if (!changed) continue;
+                    doc.setObject(object);
+                } else {
+                    if (!doc.isArray()) fail("Invalid library collection");
+                    auto array = doc.array();
+                    if (!replace_paths(array, true)) continue;
+                    doc.setArray(array);
+                }
+                updates.append({q.value(0), doc.toJson(QJsonDocument::Compact)});
+            }
+            q.finish();
+            q.prepare(playlists ? "UPDATE lists.playlists SET payload=? WHERE id=?" :
+                                  "UPDATE snapshots SET paths=? WHERE configuration=?");
+            for (const auto& [id, data] : updates) {
+                q.bindValue(0, QString::fromUtf8(data));
+                q.bindValue(1, id);
+                run(q);
+            }
+        };
+        update_documents(false);
+        if (lists) update_documents(true);
+        if (!db.commit()) fail(db.lastError().text().toStdString());
+    });
 }
 
 void set_index_checked(const std::filesystem::path& index,

@@ -120,7 +120,7 @@ public:
     // artwork column shifts every field, so no caller may hard-code an index.
     int columnOf(Column column) const;
     const LibraryTrack* track(int row) const;
-    bool titleContains(int row, std::u32string_view folded_query) const;
+    bool matchesLibrarySearch(int row, std::u32string_view folded_query) const;
     std::shared_ptr<const LibraryTrack> retainTrack(int row) const;
     std::function<void(TrackSort, Qt::SortOrder)> requestSort;
     std::function<QIcon(const LibraryTrack&)> artwork_for;
@@ -169,6 +169,7 @@ public:
     // of their own folder (podsyncHeader.py:43).
     void importFiles(const QStringList& files);
     void importItunesLibrary(const QString& file, bool podcasts_only = false);
+    void locateItunesMusic();
     // Both import entries share one worker: an empty file list means the folder
     // is scanned, a list means those files are added to their folder's collection.
     void importSources(const QStringList& files, const QString& folder);
@@ -349,6 +350,7 @@ private:
         int episode = -1;
     };
     std::vector<PodcastRow> podcastRowsOfFeed(int feed_row) const;
+    std::vector<PodcastRow> selectedPodcastEpisodes() const;
     // "Folgen laden": one download per row, chained because the catalogue runs one task
     // at a time (localPodcastBrowser.py:287-292 starts one download per selected row).
     void downloadPodcastRows(std::vector<PodcastRow> rows);
@@ -1020,6 +1022,11 @@ private:
     // starts the next task when the current one finished (the catalogue runs one task
     // at a time, localPodcastBrowser.py:287-292 downloads each selected row).
     std::deque<std::pair<int, int>> podcast_download_queue_;
+    std::set<std::pair<std::string, std::string>> failed_downloads_;
+    int download_total_ = 0, download_completed_ = 0;
+    bool download_cancelled_ = false;
+    QPushButton* retry_downloads_ = nullptr;
+    std::filesystem::path displayed_podcast_root_;
     bool podcast_download_running_ = false;
     // Local playback: one file at a time, tracked by the host-owned journal.
     std::unique_ptr<LocalPlayer> player_;

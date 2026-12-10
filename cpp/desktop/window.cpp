@@ -500,7 +500,7 @@ protected:
     bool filterAcceptsRow(int row, const QModelIndex&) const override {
         if (group_id_ >= 0 && !groups_.contains(group_id_, row)) return false;
         const auto* model = static_cast<const TrackModel*>(sourceModel());
-        if (hasSearch() && (!model || !model->titleContains(row, search_))) return false;
+        if (hasSearch() && (!model || !model->matchesLibrarySearch(row, search_))) return false;
         if (paths_) {
             const auto* track = model ? model->track(row) : nullptr;
             if (!track || !paths_->contains(memberKey(*track))) return false;
@@ -593,12 +593,15 @@ std::shared_ptr<const LibraryTrack> TrackModel::retainTrack(int row) const {
     if (const auto* item = track(row)) return {snapshot_, item};
     return {};
 }
-bool TrackModel::titleContains(int row, std::u32string_view folded_query) const {
+bool TrackModel::matchesLibrarySearch(int row, std::u32string_view folded_query) const {
     if (!snapshot_ || !rows_ || row < 0 || static_cast<std::size_t>(row) >= rows_->size()) return false;
     const auto index = (*rows_)[static_cast<std::size_t>(row)];
     if (index >= snapshot_->search_keys.size()) return false;
-    const auto& title = snapshot_->search_keys[index].text[0];
-    return title && title->find(folded_query) != std::u32string::npos;
+    const auto& fields = snapshot_->search_keys[index].text;
+    // The first three indexed fields are title, artist and album.
+    return std::any_of(fields.begin(), fields.begin() + 3, [&](const auto& value) {
+        return value && value->find(folded_query) != std::u32string::npos;
+    });
 }
 void TrackModel::content(Content value) {
     if (value == content_) return;
@@ -852,6 +855,9 @@ Window::Window(bool english) : english_(english) {
             QStandardPaths::writableLocation(QStandardPaths::MusicLocation), QStringLiteral("iTunes (*.itl)"));
         if (!file.isEmpty()) importItunesLibrary(file);
     });
+    auto* locate_music = file->addAction(QString{});
+    locate_music->setObjectName("locateItunesMusic");
+    connect(locate_music, &QAction::triggered, this, &Window::locateItunesMusic);
     import_ = file->addAction(QString{}); import_->setObjectName("importFolder");
     connect(import_, &QAction::triggered, this, [this] {                                   // podsyncHeader.py:44
         QString start;
@@ -1479,6 +1485,15 @@ Window::Window(bool english) : english_(english) {
     // (the delegate paints State_MouseOver as a light accent tint).
     library_podcast_shows_->setMouseTracking(true);
     library_podcast_shows_->setWordWrap(false);
+    library_podcast_shows_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(library_podcast_shows_, &QWidget::customContextMenuRequested, this, [this](const QPoint& point) {
+        const auto index = library_podcast_shows_->indexAt(point);
+        if (!index.isValid() || !podcast_local_) return;
+        library_podcast_shows_->setCurrentRow(index.row());
+        QMenu menu(this);
+        addPodcastEpisodeActions(&menu, podcastRowsOfFeed(index.row()), index.row(), true);
+        menu.exec(library_podcast_shows_->viewport()->mapToGlobal(point));
+    });
     connect(library_podcast_shows_, &QListWidget::currentRowChanged, this,
             [this](int row) { selectPodcastShow(row); });
     shows_layout->addWidget(library_podcast_shows_, 1);
@@ -2128,9 +2143,8 @@ Window::Window(bool english) : english_(english) {
                 if (place.feed < 0) return;
                 if (!podcast_tree_view_->selectionModel()->isSelected(index))
                     podcast_tree_view_->setCurrentIndex(index);
-                const auto rows = place.episode >= 0
-                                      ? std::vector<PodcastRow>{{place.feed, place.episode}}
-                                      : podcastRowsOfFeed(place.feed);
+                auto rows = place.episode >= 0 ? selectedPodcastEpisodes() : podcastRowsOfFeed(place.feed);
+                if (rows.empty() && place.episode >= 0) rows.push_back({place.feed, place.episode});
                 QMenu menu(this);
                 if (podcasts_ && podcast_local_) {
                     addPodcastEpisodeActions(&menu, rows, place.feed, place.episode < 0);
@@ -2212,6 +2226,22 @@ Window::Window(bool english) : english_(english) {
     podcast_page_status->setWordWrap(true);
     podcast_page_status->hide(); // only takes space when it has something to say
     podcast_layout->addWidget(podcast_page_status);
+    retry_downloads_ = new QPushButton;
+    retry_downloads_->setObjectName("podcastRetryFailed");
+    retry_downloads_->hide();
+    podcast_layout->addWidget(retry_downloads_, 0, Qt::AlignLeft);
+    connect(retry_downloads_, &QPushButton::clicked, this, [this] {
+        std::vector<PodcastRow> rows;
+        for (int i = 0; i < podcast_feeds_->rowCount(); ++i) {
+            const auto& feed = *podcast_feeds_->feed(i);
+            for (int j = 0; j < static_cast<int>(feed.episodes.size()); ++j) {
+                const auto& ep = feed.episodes[j];
+                if (failed_downloads_.contains({feed.feed_url, ep.guid.empty() ? ep.audio_url : ep.guid}))
+                    rows.push_back({i, j});
+            }
+        }
+        downloadPodcastRows(std::move(rows));
+    });
     // One selection for both places: a tree row selects the same feed and episode
     // the dock and the actions read.
     connect(podcast_tree_view_->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
@@ -2750,7 +2780,15 @@ Window::Window(bool english) : english_(english) {
     playback_poll_.setInterval(500); connect(&playback_poll_, &QTimer::timeout, this, &Window::pollPlayback);
     cancel_ = new QAction(this); cancel_->setShortcut(QKeySequence(Qt::Key_Escape)); addAction(cancel_); connect(cancel_, &QAction::triggered, this, [this] {
         if (transfer_->progress().active()) { transfer_->cancel(); return; }
-        if (podcasts_ && podcasts_->progress().active()) { podcast_refresh_running_ = false; podcasts_->cancel(); return; }
+        if (podcasts_ && podcasts_->progress().active()) {
+            podcast_refresh_running_ = false;
+            if (podcast_download_running_) {
+                download_cancelled_ = true;
+                podcast_download_queue_.clear();
+            }
+            podcasts_->cancel();
+            return;
+        }
         if (import_running_) { if (import_stop_) import_stop_->request_stop(); return; }
         debounce_.stop(); reader_.cancel();
     });
@@ -2931,6 +2969,7 @@ void Window::setEnglish(bool english) {
 }
 void Window::retranslate() {
     findChild<QAction*>("importItunesLibrary")->setText(text("iTunes-Mediathek importieren…", "Import iTunes Library…"));
+    findChild<QAction*>("locateItunesMusic")->setText(text("Fehlende iTunes-Musikdateien suchen…", "Locate missing iTunes music files…"));
     if (auto* brand = findChild<QPushButton*>("headerBrand")) {
         brand->setToolTip(text("Zur Musik auf diesem PC", "Go to music on this PC"));
         brand->setAccessibleName(QStringLiteral("DeinTunes – ") + brand->toolTip());
@@ -3004,6 +3043,7 @@ void Window::retranslate() {
     podcast_subscribe_->setText(text("Podcast abonnieren…", "Subscribe to podcast…"));
     podcast_refresh_->setText(text("Alle Feeds aktualisieren", "Refresh All Feeds"));
     podcast_download_->setText(text("Ausgewählte Folgen laden", "Download selected episodes"));
+    retry_downloads_->setText(text("Fehlgeschlagene erneut versuchen", "Retry failed downloads"));
     podcast_send_->setText(text("Folge auf den iPod übertragen…", "Send episode to the iPod…"));
     podcast_remove_->setText(text("Ausgewählte Abonnements beenden…", "Unsubscribe selected podcasts…"));
     if (podcast_device_remove_)
@@ -3141,8 +3181,9 @@ void Window::retranslate() {
     // Toolbar of the library page (localMusicBrowser.py:141-160): the view box, the two
     // buttons and the search field of the template.
     if (auto* field = findChild<QLineEdit*>(QStringLiteral("libraryFilter"))) {
-        const auto label = text("Titel suchen", "Search titles");
-        field->setPlaceholderText(label);
+        const auto label = text("Titel, Interpret oder Album suchen", "Search for a title, artist or album");
+        field->setPlaceholderText(text("Suchen", "Search"));
+        field->setToolTip(label);
         field->setAccessibleName(label);
     }
     page_label("libraryNoMatches", "Keine passenden Titel", "No matching tracks");
@@ -4036,6 +4077,112 @@ void Window::importItunesLibrary(const QString& file, bool podcasts_only) {
     } catch (const std::exception& error) {
         last_error_ = user_error_text(error,english_);
         QMessageBox::warning(this, text("iTunes-Import fehlgeschlagen", "iTunes import failed"), last_error_);
+    }
+}
+
+void Window::locateItunesMusic() {
+    if (busy_ || import_running_ || (transfer_ && transfer_->progress().active())) {
+        statusBar()->showMessage(text("Bitte warte, bis der laufende Vorgang beendet ist.",
+                                      "Please wait for the current operation to finish."), 8000);
+        return;
+    }
+    const auto title = text("Fehlende iTunes-Musikdateien suchen", "Locate missing iTunes music files");
+    const auto folder = QFileDialog::getExistingDirectory(this, text("Neuen Musikordner auswählen", "Choose the new music folder"),
+                                                         QStandardPaths::writableLocation(QStandardPaths::MusicLocation));
+    if (folder.isEmpty()) return;
+    const auto directory = localLibraryDirectory();
+    try {
+        std::stop_source stop;
+        auto job = std::async(std::launch::async, [directory, folder, token = stop.get_token()] {
+            return find_itunes_files(directory, folder, token);
+        });
+        QProgressDialog progress(text("Musikdateien werden gesucht…", "Searching for music files…"),
+                                 text("Abbrechen", "Cancel"), 0, 0, this);
+        progress.setWindowTitle(title);
+        QTimer ready;
+        connect(&ready, &QTimer::timeout, &progress, [&] {
+            if (job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) progress.accept();
+        });
+        ready.start(40);
+        if (progress.exec() != QDialog::Accepted) { stop.request_stop(); return; }
+        ready.stop();
+        const auto missing = job.get();
+        if (missing.empty()) {
+            QMessageBox::information(this, title, text("Keine fehlenden iTunes-Musikdateien gefunden.",
+                                                       "No missing iTunes music files found."));
+            return;
+        }
+        QDialog dialog(this);
+        dialog.setWindowTitle(title);
+        dialog.resize(780, 430);
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* summary = new QLabel;
+        layout->addWidget(summary);
+        auto* table = new QTableWidget(static_cast<int>(missing.size()), 2);
+        table->setObjectName("itunesLocationPreview");
+        table->setHorizontalHeaderLabels({text("Bisherige Datei", "Previous file"), text("Neue Datei", "New file")});
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        layout->addWidget(table);
+        QHash<QString,int> references;
+        for (const auto& item : missing)
+            for (const auto& candidate : item.candidates) ++references[candidate];
+        int unique = 0, ambiguous = 0;
+        for (int i = 0; i < table->rowCount(); ++i) {
+            const auto& item = missing[i];
+            auto* old = new QTableWidgetItem(QDir::toNativeSeparators(item.path));
+            old->setToolTip(old->text());
+            table->setItem(i, 0, old);
+            if (item.candidates.size() == 1 && references.value(item.candidates.front()) == 1) {
+                ++unique;
+                old->setCheckState(Qt::Checked);
+                auto* match = new QTableWidgetItem(QDir::toNativeSeparators(item.candidates.front()));
+                match->setToolTip(match->text());
+                table->setItem(i, 1, match);
+            } else if (!item.candidates.isEmpty()) {
+                ++ambiguous;
+                auto* pick = new QComboBox;
+                pick->addItem(text("Nicht zuordnen", "Skip"));
+                for (const auto& candidate : item.candidates) pick->addItem(QDir::toNativeSeparators(candidate), candidate);
+                table->setCellWidget(i, 1, pick);
+            } else table->setItem(i, 1, new QTableWidgetItem(text("Kein Treffer", "No match")));
+        }
+        summary->setText(text("%1 eindeutig · %2 mehrdeutig · %3 ohne Treffer",
+                              "%1 unique · %2 ambiguous · %3 unmatched")
+                             .arg(unique).arg(ambiguous).arg(table->rowCount() - unique - ambiguous));
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+        auto* apply = buttons->addButton(text("Zuordnung übernehmen", "Apply locations"), QDialogButtonBox::AcceptRole);
+        apply->setEnabled(unique + ambiguous > 0);
+        layout->addWidget(buttons);
+        std::vector<std::pair<MissingItunesFile, QString>> choices;
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+            choices.clear();
+            QSet<QString> selected;
+            for (int i = 0; i < table->rowCount(); ++i) {
+                QString target;
+                if (auto* pick = qobject_cast<QComboBox*>(table->cellWidget(i, 1))) target = pick->currentData().toString();
+                else if (table->item(i, 0)->checkState() == Qt::Checked) target = missing[i].candidates.front();
+                if (target.isEmpty()) continue;
+                if (selected.contains(target)) {
+                    QMessageBox::information(&dialog, title, text("Die gleiche Datei wurde für zwei Titel gewählt.",
+                                                                  "The same file was selected for two tracks."));
+                    return;
+                }
+                choices.emplace_back(missing[i], target);
+                selected.insert(target);
+            }
+            dialog.accept();
+        });
+        if (dialog.exec() != QDialog::Accepted || choices.empty()) return;
+        run_background_operation(this, title, [&] { relink_itunes_files(directory, choices); });
+        refreshLocalPlaylists();
+        const auto index = directory / "media-index.sqlite3";
+        if (host_snapshot_ && host_snapshot_->source_path == index)
+            openHostIndex(path(index), host_snapshot_->configuration);
+        statusBar()->showMessage(text("%1 Musikdateien zugeordnet.", "Updated %1 file locations.").arg(choices.size()), 8000);
+    } catch (const std::exception& error) {
+        QMessageBox::warning(this, title, user_error_text(error, english_));
     }
 }
 
@@ -6385,6 +6532,8 @@ void Window::resetFeedPollProgress() {
 }
 
 void Window::updatePodcastMode() {
+    if (podcast_tree_view_) podcast_tree_view_->setSelectionMode(podcast_local_
+        ? QAbstractItemView::ExtendedSelection : QAbstractItemView::SingleSelection);
     // The page names the catalogue it shows: the open device, or this PC
     // (podsyncHeader.py offers both paths through the same sidebar category).
     auto* hint = findChild<QLabel*>(QStringLiteral("podcastPageHint"));
@@ -6788,9 +6937,33 @@ void Window::refreshPodcastViews(bool library_files_changed) {
     // does the same): one copy into the feed model, one move into the tree, and the
     // episode rows are taken from the same vector instead of asking the catalogue again.
     auto feeds = podcasts_ ? podcasts_->feeds() : std::vector<PodcastFeed>{};
+    const auto root = podcasts_ ? podcasts_->root() : std::filesystem::path{};
+    const auto identity = [](const PodcastFeed& feed) {
+        return std::pair{feed.device_only, feed.device_only ? feed.title : feed.feed_url};
+    };
+    std::map<std::pair<bool, std::string>, int> new_rows;
+    for (int i = 0; i < static_cast<int>(feeds.size()); ++i) new_rows.emplace(identity(feeds[i]), i);
+    const auto remap = [&](int old_row) {
+        const auto* old = podcast_feeds_->feed(old_row);
+        if (!old || root != displayed_podcast_root_) return -1;
+        const auto found = new_rows.find(identity(*old));
+        return found == new_rows.end() ? -1 : found->second;
+    };
+    const int first = feeds.empty() ? -1 : 0;
+    auto row = remap(selected);
+    if (row < 0) row = first;
+    podcast_show_row_ = remap(podcast_show_row_);
+    if (podcast_show_row_ < 0) podcast_show_row_ = first;
+    std::set<int> expanded_now;
+    for (int old : expanded) if (const auto next = remap(old); next >= 0) expanded_now.insert(next);
+    if (displayed_podcast_root_ != root) {
+        failed_downloads_.clear();
+        podcast_download_queue_.clear();
+        podcast_download_running_ = false;
+        retry_downloads_->hide();
+    }
+    displayed_podcast_root_ = root;
     podcast_feeds_->replace(feeds);
-    auto row = selected;
-    if (row < 0 || row >= static_cast<int>(feeds.size())) row = feeds.empty() ? -1 : 0;
     {
         QSignalBlocker block(podcast_feed_table_->selectionModel());
         if (row >= 0) podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(row, 0));
@@ -6800,7 +6973,7 @@ void Window::refreshPodcastViews(bool library_files_changed) {
     // The tree reads the whole catalogue, the dock's episode table one show.
     if (podcast_tree_) {
         podcast_tree_->replace(std::move(feeds));
-        restorePodcastTreeExpansion(expanded);
+        restorePodcastTreeExpansion(expanded_now);
     }
     updatePodcastActions();
     // The settings strip follows the current show (podsyncHeader.py:249).
@@ -6876,9 +7049,16 @@ void Window::pollPodcasts() {
             return;
         }
         // "Folgen laden" on a show row downloads its episodes one after the other
-        // (localPodcastBrowser.py:287-292); a failure ends the chain.
+        // (localPodcastBrowser.py:287-292). Retry only the failed episode identities.
         if (podcast_download_running_) {
-            if (finished->task == PodcastTask::failed) podcast_download_queue_.clear();
+            if (finished->task == PodcastTask::done) ++download_completed_;
+            else if (!download_cancelled_) {
+                const auto* feed = podcast_feeds_->feed(finished->feed);
+                if (feed && finished->episode >= 0 && finished->episode < static_cast<int>(feed->episodes.size())) {
+                    const auto& ep = feed->episodes[finished->episode];
+                    failed_downloads_.emplace(feed->feed_url, ep.guid.empty() ? ep.audio_url : ep.guid);
+                }
+            }
             startNextPodcastDownload();
             return;
         }
@@ -7335,6 +7515,10 @@ void Window::refreshAllPodcasts() {
 
 void Window::downloadPodcast() {
     if (!podcasts_ || podcasts_->progress().active()) return;
+    if (currentPage() == kPagePodcasts && podcast_local_) {
+        auto selection = selectedPodcastEpisodes();
+        if (!selection.empty()) { downloadPodcastRows(std::move(selection)); return; }
+    }
     const auto feed_row = podcast_feed_table_->currentIndex().row();
     // The episode table is filtered, so the visible row maps back to the feed's
     // episode list before it reaches the catalogue.
@@ -7342,14 +7526,7 @@ void Window::downloadPodcast() {
                                  ? podcast_episode_filter_->mapToSource(podcast_episode_table_->currentIndex()).row()
                                  : -1;
     if (feed_row < 0 || episode_row < 0) return;
-    const auto directory = podcastDirectory();
-    if (!directory) return;
-    podcasts_->download(feed_row, episode_row, *directory);
-    setPodcastStatus(text("Folge wird geladen…", "Downloading the episode…"));
-    podcast_progress_->setRange(0, 0);
-    podcast_progress_->show();
-    refreshPodcastViews();
-    podcast_poll_.start();
+    downloadPodcastRows({{feed_row, episode_row}});
 }
 
 void Window::removePodcast() {
@@ -10449,8 +10626,17 @@ std::vector<Window::PodcastRow> Window::podcastRowsOfFeed(int feed_row) const {
     return rows;
 }
 
+std::vector<Window::PodcastRow> Window::selectedPodcastEpisodes() const {
+    std::vector<PodcastRow> rows;
+    for (const auto& index : podcast_tree_view_->selectionModel()->selectedRows(0)) {
+        const auto place = podcast_tree_->location(index);
+        if (place.feed >= 0 && place.episode >= 0) rows.push_back({place.feed, place.episode});
+    }
+    return rows;
+}
+
 void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
-    if (!podcasts_ || podcasts_->progress().active()) {
+    if (!podcasts_ || podcast_poll_.isActive() || podcasts_->progress().active()) {
         // A silently ignored click reads as "the download does not work"; say why.
         if (podcasts_ && podcasts_->progress().active())
             setPodcastStatus(text("Ein Vorgang läuft noch. Bitte gleich erneut versuchen.",
@@ -10459,6 +10645,11 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
     }
     // "Folgen laden" starts one download per row and skips the rows that cannot be
     // loaded any more (podcastTree.py:210 _can_download, localPodcastBrowser.py:287-292).
+    failed_downloads_.clear();
+    retry_downloads_->hide();
+    last_error_.clear();
+    download_cancelled_ = false;
+    std::set<std::pair<int, int>> queued;
     for (const auto& row : rows) {
         const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
         if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
@@ -10466,8 +10657,7 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
         if (!podcast_episode_can_download(feed->episodes[static_cast<std::size_t>(row.episode)]))
             continue;
         const std::pair<int, int> entry{row.feed, row.episode};
-        if (std::find(podcast_download_queue_.begin(), podcast_download_queue_.end(), entry) ==
-            podcast_download_queue_.end())
+        if (queued.insert(entry).second)
             podcast_download_queue_.push_back(entry);
     }
     if (podcast_download_queue_.empty()) {
@@ -10475,6 +10665,8 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
                               "None of the selected episodes are available to download."));
         return;
     }
+    download_total_ = static_cast<int>(podcast_download_queue_.size());
+    download_completed_ = 0;
     startNextPodcastDownload();
 }
 
@@ -10489,6 +10681,13 @@ void Window::startNextPodcastDownload() {
             // One list rebuild for the whole chain, like "Alle Feeds aktualisieren":
             // a rebuild per finished download copied the catalogue again and again.
             refreshPodcastViews(true);
+            auto message = text("%1 von %2 Folgen geladen.", "Downloaded %1 of %2 episodes.")
+                               .arg(download_completed_).arg(download_total_);
+            if (download_cancelled_) message += text(" Abgebrochen.", " Cancelled.");
+            else if (!failed_downloads_.empty() && !last_error_.isEmpty()) message += " " + last_error_;
+            setPodcastStatus(message);
+            statusBar()->showMessage(message, 8000);
+            retry_downloads_->setVisible(!failed_downloads_.empty());
         }
         return;
     }

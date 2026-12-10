@@ -6,6 +6,7 @@
 #include "itunes_library.hpp"
 #include "host_index.hpp"
 #include "playlist_store.hpp"
+#include "playback_store.hpp"
 #include "podcast_store.hpp"
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -370,6 +371,7 @@ void full_library_import() {
             feed_record("Artist",4,2,little) +
             feed_record(QUrl::fromLocalFile(QString::fromStdWString(media.wstring())).toEncoded().toStdString(),11,2,little));
         put_number(song,16,42,little);
+        put_number(song,36,3,little);
         const auto make_episode = [&](const std::string& guid) {
             std::string guid_record = block("mhoh",24,0x13,guid);
             return block("mith",156,5,feed_record("Episode",2,2,little) + guid_record +
@@ -407,6 +409,32 @@ void full_library_import() {
                         itunes_episode_key(catalog.front(),catalog.front().episodes.front()) &&
                     payload.value("local_paths").toArray().size()==1, "The playlist lost its mixed membership");
         }
+        const auto moved = output / "moved";
+        for (const auto* album : {"album-a", "album-b", "wrong-size"}) {
+            std::filesystem::create_directories(moved / album);
+            std::ofstream(moved / album / media.filename()) << (std::string(album) == "wrong-size" ? "x" : "abc");
+        }
+        const auto missing = find_itunes_files(output, QString::fromStdWString(moved.wstring()));
+        require(missing.size() == 1 && missing[0].candidates.size() == 2,
+                "The location preview lost ambiguous candidates or accepted a wrong file size");
+        const auto selected = missing[0].candidates.at(1);
+        PlaybackStore history(output / "playback.sqlite3");
+        history.save_playback(media, 1000, 9000, 1, false);
+        relink_itunes_files(output, {{missing[0], selected}});
+        const auto imported_again = import_itunes_library(file, output);
+        const auto snapshot = read_host_index(output / "media-index.sqlite3", imported_again.configuration);
+        const auto located = std::filesystem::path(selected.toStdWString());
+        require(snapshot->tracks.size() == 1 && *snapshot->tracks[0].local_path == located &&
+                    history.playback_state(located).position == 1000 &&
+                    find_itunes_files(output, QString::fromStdWString(moved.wstring())).empty(),
+                "Reimport lost the confirmed location or its playback position");
+        PlaylistStore playlists(output / "playlists.sqlite3");
+        std::string err;
+        require(playlists.open(err), "Cannot read relocated playlist");
+        const auto payload = QJsonDocument::fromJson(QByteArray::fromStdString(playlists.all()[0].payload)).object();
+        require(payload.value("local_paths").toArray().at(0).toString() == selected &&
+                    payload.value("itunes_members").toArray().at(1).toString() == selected,
+                "A mixed iTunes playlist retained the missing path");
         const auto podcasts_only = output / "podcasts-only";
         const auto result = import_itunes_library(file,podcasts_only,true);
         require(result.feeds==1 && result.episodes==2 && !std::filesystem::exists(podcasts_only/"media-index.sqlite3"),

@@ -27,6 +27,7 @@
 #include <QDockWidget>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileDialog>
 #include <QFrame>
 #include <QHeaderView>
 #include <QIcon>
@@ -58,6 +59,9 @@
 #include <QStringList>
 #include <QListWidget>
 #include <QTableView>
+#include <QTableWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTest>
 #include <QTemporaryDir>
 #include <QThread>
@@ -2807,6 +2811,62 @@ void smart_playlist_window_workflow() {
     window.close();
 }
 
+void itunes_locations_workflow() {
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create relocation profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    const auto library = profile.filePath("data/library");
+    const auto moved = profile.filePath("Moved");
+    require(QDir().mkpath(library) && QDir().mkpath(moved), "Cannot create relocation folders");
+    const auto index = library + "/media-index.sqlite3";
+    host_fixture::write(index);
+    {
+        host_fixture::Connection db(index);
+        QSqlQuery query(db.database);
+        host_fixture::sql(query, "UPDATE snapshots SET configuration='itunes:test'");
+    }
+    const auto target = moved + QStringLiteral("/Straße 1.mp3");
+    QFile file(target);
+    require(file.open(QIODevice::WriteOnly), "Cannot create moved track");
+    file.close();
+    Window window(false); window.show(); settle(window);
+    auto* locate = window.findChild<QAction*>("locateItunesMusic");
+    require(locate, "Missing relocation menu action");
+    for (const bool confirm : {false, true}) {
+        bool chose_folder = false, previewed = false, timed_out = false;
+        QElapsedTimer elapsed; elapsed.start();
+        QTimer driver;
+        QObject::connect(&driver, &QTimer::timeout, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (elapsed.elapsed() > 8000) { timed_out = true; dialog->reject(); return; }
+            if (auto* picker = qobject_cast<QFileDialog*>(dialog); picker && !chose_folder) {
+                chose_folder = true;
+                picker->selectFile(moved);
+                QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+            } else if (auto* table = dialog->findChild<QTableWidget*>("itunesLocationPreview")) {
+                previewed = table->rowCount() == 1 && table->item(0, 0)->checkState() == Qt::Checked &&
+                            table->item(0, 1) && QDir::fromNativeSeparators(table->item(0, 1)->text()) == target;
+                auto* buttons = dialog->findChild<QDialogButtonBox*>();
+                for (auto* button : buttons->buttons())
+                    if (buttons->buttonRole(button) == (confirm ? QDialogButtonBox::AcceptRole : QDialogButtonBox::RejectRole)) {
+                        button->click(); break;
+                    }
+            }
+        });
+        driver.start(25);
+        locate->trigger();
+        driver.stop();
+        require(chose_folder && previewed && !timed_out, "The relocation menu did not show the expected music preview");
+        host_fixture::Connection db(index);
+        QSqlQuery query(db.database);
+        host_fixture::sql(query, "SELECT path FROM tracks WHERE id=1");
+        require(query.next() && query.value(0).toString() == host_fixture::key(confirm ? target : library + "/Straße 1.mp3"),
+                "The relocation dialog did not respect the user's confirmation");
+    }
+}
+
 void local_cover_workflow() {
     QTemporaryDir profile;
     require(profile.isValid(), "Cannot create isolated cover profile");
@@ -2951,6 +3011,11 @@ void local_cover_workflow() {
     require(view->currentIndex() == 0 && search->text() == "Spiegelung" && table->model()->rowCount() == 1 &&
                 table->model()->index(0, title).data().toString() == "Spiegelung",
             "Expanding the search failed to find the song in a different album");
+    for (const auto* term : {"lina WINTER", "stadt aus glas"}) {
+        search->setText(term);
+        require(table->model()->rowCount() == 1 && table->model()->index(0, title).data().toString() == "Spiegelung",
+                "The library search did not match the artist or album");
+    }
     search->clear();
     select_group(1, QStringLiteral("Nachtzug – Live"), 2);
     require(artist->text() == QStringLiteral("Verschiedene Interpreten") && !table->isColumnHidden(artist_column) &&
@@ -3002,12 +3067,12 @@ void podcast_series_window_workflow() {
     require(profile.isValid(), "Cannot create isolated podcast profile");
     qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
     const auto library = profile.filePath("data/library");
-    std::vector<PodcastFeed> feeds(2);
-    for (int show = 0; show < 2; ++show) {
+    std::vector<PodcastFeed> feeds(3);
+    for (int show = 0; show < 3; ++show) {
         auto& feed = feeds[show];
         feed.title = show == 0 ? "Werkstattgespräche über Musik und Technik" : "Show 2";
         feed.feed_url = "https://example.invalid/" + std::to_string(show);
-        for (int row = 0; row < (show == 0 ? 51 : 1); ++row) {
+        for (int row = 0; row < (show == 0 ? 51 : show); ++row) {
             PodcastEpisode episode;
             episode.guid = std::to_string(row);
             episode.title = feed.title + " Episode " + std::to_string(row + 1);
@@ -3151,7 +3216,70 @@ void podcast_series_window_workflow() {
     require(QTest::qWaitFor([back] { return !back->isVisible(); }, 1500),
             "Alt+Left did not return to the library");
     verify(1, 1);
+    auto* feed_table = window.findChild<QTableView*>("podcastFeeds");
+    feed_table->setCurrentIndex(feed_table->model()->index(0, 0));
+    QTimer::singleShot(0, &window, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Yes)->click();
+    });
+    window.findChild<QAction*>("podcastRemoveAction")->trigger();
+    require(QTest::qWaitFor([&] { return list->count() == 2; }, 5000), "The earlier subscription was not removed");
+    verify(0, 1);
+    require(list->currentItem()->text() == "Show 2", "Removing another subscription changed the selected show");
     window.close();
+}
+
+void podcast_batch_workflow() {
+    QTemporaryDir profile;
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    QTcpServer server;
+    require(server.listen(QHostAddress::LocalHost), "Cannot start the download fixture");
+    bool recover = false;
+    int ok_requests = 0, recovered_requests = 0;
+    QObject::connect(&server, &QTcpServer::newConnection, [&] {
+        while (auto* socket = server.nextPendingConnection()) {
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                auto request = socket->property("pending").toByteArray() + socket->readAll();
+                if (!request.contains("\r\n\r\n")) { socket->setProperty("pending", request); return; }
+                const bool missing = request.startsWith("GET /missing.mp3 ");
+                if (!missing) ++ok_requests;
+                else if (recover) ++recovered_requests;
+                const auto status = missing && !recover ? "404 Not Found" : "200 OK";
+                socket->write(QByteArray("HTTP/1.0 ") + status +
+                    "\r\nContent-Type: audio/mpeg\r\nContent-Length: 5\r\n\r\naudio");
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    PodcastFeed feed;
+    feed.title = "Batch";
+    feed.feed_url = "https://example.invalid/batch";
+    for (const auto* name : {"missing", "available"}) {
+        PodcastEpisode ep;
+        ep.title = ep.guid = name;
+        ep.audio_url = "http://127.0.0.1:" + std::to_string(server.serverPort()) + "/" + name + ".mp3";
+        feed.episodes.push_back(ep);
+    }
+    const auto library = fs_path(profile.filePath("data/library"));
+    save_local_subscriptions(library, std::vector<PodcastFeed>{feed});
+    Window window(false);
+    window.show();
+    window.findChild<QPushButton*>("libraryLocal1")->click();
+    settle(window);
+    auto* tree = window.findChild<QTreeView*>("podcastPageTree");
+    tree->selectAll();
+    require(tree->selectionModel()->selectedRows().size() == 2, "Cannot select both podcast episodes");
+    window.findChild<QAction*>("podcastDownloadAction")->trigger();
+    auto* retry = window.findChild<QPushButton*>("podcastRetryFailed");
+    auto* status = window.findChild<QLabel*>("podcastPageStatus");
+    require(QTest::qWaitFor([&] { return retry->isVisible(); }, 15000) && ok_requests == 1 &&
+                status->text().contains("1 von 2"), "A failed episode stopped the batch or was hidden");
+    recover = true;
+    retry->click();
+    require(QTest::qWaitFor([&] { return status->text().contains("1 von 1"); }, 15000) &&
+                !retry->isVisible() && ok_requests == 1 && recovered_requests == 1,
+            "Retry downloaded successful episodes again or lost the failed episode");
 }
 }
 int main(int argc, char** argv) {
@@ -3165,7 +3293,9 @@ int main(int argc, char** argv) {
 #endif
         {QStringLiteral("--smart-playlist"), smart_playlist_window_workflow},
         {QStringLiteral("--local-cover"), local_cover_workflow},
+        {QStringLiteral("--itunes-locations"), itunes_locations_workflow},
         {QStringLiteral("--podcast-series"), podcast_series_window_workflow},
+        {QStringLiteral("--podcast-batch"), podcast_batch_workflow},
     };
     try {
         if (requested == "--itunes" && application.arguments().size() == 3) {
