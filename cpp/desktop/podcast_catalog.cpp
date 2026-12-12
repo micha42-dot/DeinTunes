@@ -359,59 +359,132 @@ void PodcastCatalog::remove(int index) {
 
 void PodcastCatalog::download(int feed_index, int episode_index,
                               const std::filesystem::path& directory) {
-    PodcastEpisode episode;
-    std::string feed_title;
-    {
-        std::lock_guard lock(mutex_);
-        if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()) || episode_index < 0 ||
-            episode_index >= static_cast<int>(feeds_[static_cast<std::size_t>(feed_index)].episodes.size()))
-            return;
-        const auto& feed = feeds_[static_cast<std::size_t>(feed_index)];
-        episode = feed.episodes[static_cast<std::size_t>(episode_index)];
-        feed_title = feed.title;
-    }
-    launch(PodcastTask::downloading, feed_index, episode_index,
-           [this, feed_index, episode_index, directory, episode, feed_title](std::stop_token stop) mutable {
-               const bool on_ipod = episode.status == podcast_status_on_ipod || episode.ipod_db_track_id != 0;
-               const auto result = download_local_episode(
-                   episode, directory,
-                   [this](std::int64_t received, std::int64_t total) {
-                       std::lock_guard lock(mutex_);
-                       progress_.received = received;
-                       progress_.total = total;
-                   },
-                   stop, {}, feed_title);
-               if (on_ipod) episode.status = podcast_status_on_ipod;
-               {
-                   std::lock_guard lock(mutex_);
-                   if (feed_index < static_cast<int>(feeds_.size()) &&
-                       episode_index < static_cast<int>(
-                           feeds_[static_cast<std::size_t>(feed_index)].episodes.size()))
-                       feeds_[static_cast<std::size_t>(feed_index)]
-                           .episodes[static_cast<std::size_t>(episode_index)] = episode;
-               }
-               publish(PodcastTask::saving);
-               store(snapshot_feeds());
-               finish(PodcastTask::downloading, result.path.filename().string(), {});
-           });
+    download_many({{feed_index, episode_index}}, directory);
+}
+
+void PodcastCatalog::download_many(std::vector<PodcastEpisodeIndex> rows,
+                                   const std::filesystem::path& directory) {
+    if (rows.empty()) return;
+    const auto first = rows.front();
+    launch(PodcastTask::downloading, first.feed, first.episode,
+           [this, rows = std::move(rows), directory](std::stop_token stop) {
+        std::vector<PodcastEpisodeIndex> failures;
+        std::string last_error, filename;
+        int completed = 0, pending = 0;
+        for (const auto& row : rows) {
+            if (stop.stop_requested()) break;
+            PodcastEpisode episode;
+            std::string title;
+            {
+                std::lock_guard lock(mutex_);
+                progress_.task = PodcastTask::downloading;
+                progress_.feed = row.feed;
+                progress_.episode = row.episode;
+                progress_.received = progress_.total = 0;
+                ++progress_.current;
+                const auto& feed = feeds_.at(row.feed);
+                title = feed.title;
+                episode = feed.episodes.at(row.episode);
+            }
+            const bool on_ipod = episode.status == podcast_status_on_ipod || episode.ipod_db_track_id != 0;
+            try {
+                const auto result = download_local_episode(episode, directory,
+                    [this](std::int64_t received, std::int64_t total) {
+                        std::lock_guard lock(mutex_);
+                        progress_.received = received;
+                        progress_.total = total;
+                    }, stop, {}, title);
+                filename = result.path.filename().string();
+            } catch (const std::exception& failure) {
+                if (stop.stop_requested()) break;
+                failures.push_back(row);
+                last_error = failure.what();
+                continue;
+            }
+            if (on_ipod) episode.status = podcast_status_on_ipod;
+            {
+                std::lock_guard lock(mutex_);
+                feeds_[row.feed].episodes[row.episode] = std::move(episode);
+                progress_.completed = ++completed;
+            }
+            // Bound the amount of work at risk on a long download run.
+            if (++pending == 10) {
+                publish(PodcastTask::saving);
+                store(snapshot_feeds());
+                pending = 0;
+            }
+        }
+        {
+            std::lock_guard lock(mutex_);
+            progress_.failures = std::move(failures);
+            progress_.cancelled = stop.stop_requested();
+        }
+        if (pending) {
+            publish(PodcastTask::saving);
+            store(snapshot_feeds());
+        }
+        if (stop.stop_requested()) last_error = "Abgebrochen";
+        finish(PodcastTask::downloading, filename, last_error);
+    });
 }
 
 void PodcastCatalog::set_listened(int feed_index, int episode_index, bool listened) {
-    launch(PodcastTask::saving, feed_index, episode_index,
-           [this, feed_index, episode_index, listened](std::stop_token) {
-               {
-                   std::lock_guard lock(mutex_);
-                   if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
-                       throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
-                   auto& episodes = feeds_[static_cast<std::size_t>(feed_index)].episodes;
-                   if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
-                       throw UserError("podcast/episode-missing", "Die Folge existiert nicht mehr.");
-                   // The override wins over what the device reports (podcast_sync.cpp:157).
-                   episodes[static_cast<std::size_t>(episode_index)].listened_override = listened;
-               }
-               store(snapshot_feeds());
-               finish(PodcastTask::saving, {}, {});
-           });
+    change_episodes({{feed_index, episode_index}}, listened ? EpisodeChange::played : EpisodeChange::unplayed);
+}
+
+void PodcastCatalog::remove_download(int feed_index, int episode_index) {
+    change_episodes({{feed_index, episode_index}}, EpisodeChange::remove_download);
+}
+
+void PodcastCatalog::change_episodes(std::vector<PodcastEpisodeIndex> rows, EpisodeChange change) {
+    if (rows.empty()) return;
+    const auto first = rows.front();
+    launch(PodcastTask::saving, first.feed, first.episode,
+           [this, rows = std::move(rows), change](std::stop_token stop) {
+        auto updated = snapshot_feeds();
+        std::string failure;
+        int completed = 0;
+        for (const auto& row : rows) {
+            if (stop.stop_requested()) break;
+            if (row.feed < 0 || row.feed >= static_cast<int>(updated.size())) {
+                failure = "Das Abo existiert nicht mehr.";
+                break;
+            }
+            auto& episodes = updated[row.feed].episodes;
+            if (row.episode < 0 || row.episode >= static_cast<int>(episodes.size())) {
+                failure = "Die Folge existiert nicht mehr.";
+                break;
+            }
+            auto& episode = episodes[row.episode];
+            if (change == EpisodeChange::remove_download) {
+                if (!episode.downloaded_path.empty()) {
+                    std::error_code error;
+                    std::filesystem::remove(std::filesystem::path(episode.downloaded_path), error);
+                    if (error) {
+                        failure = "Der Podcast-Download konnte nicht entfernt werden: " + error.message();
+                        break;
+                    }
+                    episode.downloaded_path.clear();
+                }
+                if (!episode.ipod_db_track_id && episode.status != podcast_status_on_ipod)
+                    episode.status = podcast_status_not_downloaded;
+                else
+                    episode.status = podcast_status_on_ipod;
+            } else {
+                episode.listened_override = change == EpisodeChange::played;
+            }
+            ++completed;
+        }
+        // Persist completed removals even when a later file is locked or the user cancels.
+        if (completed) {
+            store(updated);
+            std::lock_guard lock(mutex_);
+            feeds_.swap(updated);
+            progress_.completed = completed;
+        }
+        if (stop.stop_requested()) failure = "Abgebrochen";
+        finish(PodcastTask::saving, {}, failure);
+    });
 }
 
 void PodcastCatalog::set_favorite(int feed_index, bool favorite) {
@@ -439,33 +512,6 @@ void PodcastCatalog::set_disliked(int feed_index, int episode_index, bool dislik
                    if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
                        throw UserError("podcast/episode-missing", "Die Folge existiert nicht mehr.");
                    episodes[static_cast<std::size_t>(episode_index)].disliked = disliked;
-               }
-               store(snapshot_feeds());
-               finish(PodcastTask::saving, {}, {});
-           });
-}
-
-void PodcastCatalog::remove_download(int feed_index, int episode_index) {
-    launch(PodcastTask::saving, feed_index, episode_index,
-           [this, feed_index, episode_index](std::stop_token) {
-               {
-                   std::lock_guard lock(mutex_);
-                   if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
-                       throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
-                   auto& episodes = feeds_[static_cast<std::size_t>(feed_index)].episodes;
-                   if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
-                       throw UserError("podcast/episode-missing", "Die Folge existiert nicht mehr.");
-                   auto& episode = episodes[static_cast<std::size_t>(episode_index)];
-                   if (!episode.downloaded_path.empty()) {
-                       std::error_code error;
-                       std::filesystem::remove(std::filesystem::path(episode.downloaded_path), error);
-                       if (error)
-                           throw std::runtime_error("Der Podcast-Download konnte nicht entfernt werden: " + error.message());
-                       episode.downloaded_path.clear();
-                   }
-                   // The device entry (and its status) stays: only the PC file goes.
-                   episode.status = episode.ipod_db_track_id != 0 || episode.status == podcast_status_on_ipod
-                                        ? podcast_status_on_ipod : podcast_status_not_downloaded;
                }
                store(snapshot_feeds());
                finish(PodcastTask::saving, {}, {});

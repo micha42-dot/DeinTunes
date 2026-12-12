@@ -79,6 +79,7 @@ inline constexpr int kMediaCategoryCount = 7;
 class LocalPlayer;
 class LibraryGroupModel;
 class AlbumHeader;
+class PlaybackQueueModel;
 class PlaybackJournal;
 class PlaybackStore;
 class TrackModel final : public QAbstractTableModel {
@@ -345,16 +346,10 @@ private:
     // of the two podcast menus expands to its episodes (podcastTree.py:240-250
     // selected_rows), and those commands act on the rows under the cursor instead of
     // the dock's selection (podcastTree.py:206-219, localPodcastBrowser.py:304-320).
-    struct PodcastRow {
-        int feed = -1;
-        int episode = -1;
-    };
+    using PodcastRow = PodcastEpisodeIndex;
     std::vector<PodcastRow> podcastRowsOfFeed(int feed_row) const;
     std::vector<PodcastRow> selectedPodcastEpisodes() const;
-    // "Folgen laden": one download per row, chained because the catalogue runs one task
-    // at a time (localPodcastBrowser.py:287-292 starts one download per selected row).
     void downloadPodcastRows(std::vector<PodcastRow> rows);
-    void startNextPodcastDownload();
     // "Auf den iPod": one batch for every downloaded row, the same transfer the drop
     // and the Device menu use (podcastTree.py:211, podcastBrowser.py:3006-3025).
     void transferPodcastRows(std::vector<PodcastRow> rows, bool whole_show = false);
@@ -384,21 +379,8 @@ private:
     void savePodcastEpisode(const PodcastRow& row);
     void copyPodcastEpisodeTitle(const PodcastRow& row);
     void copyPodcastFeedUrl(int feed_row);
-    // The catalogue runs one task at a time, so a mark/removal/favorite/dislike for
-    // several rows waits in a chain that pollPodcasts() continues.
-    struct PodcastChange {
-        int feed = -1;
-        int episode = -1;
-        // 0 remove download, 1 mark played, 2 mark unplayed, 3 favorite, 4 dislike.
-        int action = 0;
-        // The new state of the favorite/dislike toggle.
-        bool value = false;
-    };
     void queuePodcastChanges(const std::vector<PodcastRow>& rows, int action,
                              bool value = false);
-    void startNextPodcastChange();
-    // The downloads dialog (podsyncHeader.py:196) keeps its table while it is open; the
-    // chain above refreshes it after every removal.
     void refreshPodcastDownloads();
     void fillPodcastDownloadsTable(QTableWidget* table);
     // The visible selection of the library page goes to the mounted iPod; the kind
@@ -551,7 +533,12 @@ private:
     void playSelected();
     void playSelectedAlbum();
     void enqueueSelected(bool play_next);
-    bool playAtIndex(int index, QIcon cover = {});
+    bool playAtIndex(int index, QIcon cover = {}, int direction = 1);
+    void buildQueuePanel(QBoxLayout* shell);
+    void updateQueuePanel(int selected = -1);
+    void restoreQueue();
+    void saveQueue();
+    void toggleOrStartPlayback();
     void playPrevious();
     void playNext();
     // Row of that list mapped into the model; -1 when nothing is selected.
@@ -811,6 +798,10 @@ private:
     QMenuBar* header_menus_ = nullptr;
     // Bottom playback bar, visible only for active playback (including pause).
     // LocalPlayer drives transport/volume; PlaybackStore owns listening state.
+    QAction* show_queue_ = nullptr;
+    QWidget* queue_panel_ = nullptr;
+    PlaybackQueueModel* queue_model_ = nullptr;
+    QListView* queue_view_ = nullptr;
     QWidget* playback_bar_ = nullptr;
     QLabel* playback_artwork_ = nullptr;
     QLabel* playback_title_ = nullptr;
@@ -1007,10 +998,7 @@ private:
     // The status a "mark as played/unplayed" or "remove download" run reports instead of
     // the generic "Fertig: …" (the catalogue returns no title for those tasks).
     QString podcast_change_message_;
-    // Chain of mark/removal tasks (one catalogue task at a time).
-    std::deque<PodcastChange> podcast_change_queue_;
     bool podcast_change_running_ = false;
-    int podcast_change_done_ = 0;
     // The open "Downloads…" table, null while the dialog is closed.
     QTableWidget* podcast_downloads_table_ = nullptr;
     QStringList podcast_import_queue_;
@@ -1018,13 +1006,8 @@ private:
     int podcast_import_added_ = 0;
     int podcast_import_failed_ = 0;
     bool podcast_import_running_ = false;
-    // "Folgen laden" on a show row queues one download per episode; pollPodcasts()
-    // starts the next task when the current one finished (the catalogue runs one task
-    // at a time, localPodcastBrowser.py:287-292 downloads each selected row).
-    std::deque<std::pair<int, int>> podcast_download_queue_;
     std::set<std::pair<std::string, std::string>> failed_downloads_;
-    int download_total_ = 0, download_completed_ = 0;
-    bool download_cancelled_ = false;
+    int download_total_ = 0;
     QPushButton* retry_downloads_ = nullptr;
     std::filesystem::path displayed_podcast_root_;
     bool podcast_download_running_ = false;

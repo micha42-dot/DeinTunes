@@ -20,12 +20,20 @@
 namespace deintunes::desktop::qt {
 
 enum class PodcastTask { idle, fetching, saving, downloading, done, failed, cancelled };
+struct PodcastEpisodeIndex {
+    int feed = -1;
+    int episode = -1;
+};
+enum class EpisodeChange { remove_download, played, unplayed };
 
 struct PodcastProgress {
     PodcastTask task = PodcastTask::idle;
     int feed = -1, episode = -1;
     std::int64_t received = 0, total = 0;
     std::string message, error;
+    int completed = 0, current = 0;
+    std::vector<PodcastEpisodeIndex> failures;
+    bool cancelled = false;
     bool active() const noexcept {
         return task == PodcastTask::fetching || task == PodcastTask::saving ||
                task == PodcastTask::downloading;
@@ -78,6 +86,8 @@ public:
     void remove(int index);
     // Downloads one episode of a feed into `directory` and stores the new state.
     void download(int feed_index, int episode_index, const std::filesystem::path& directory);
+    void download_many(std::vector<PodcastEpisodeIndex> rows, const std::filesystem::path& directory);
+    void change_episodes(std::vector<PodcastEpisodeIndex> rows, EpisodeChange change);
     // "Als gehört/ungehört markieren" (podcastTree.py:214-215): writes the episode's
     // listening override and stores it. The override stays in charge of the shown state
     // (podcast_sync.cpp keeps a set override over the device signal).

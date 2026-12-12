@@ -2736,6 +2736,56 @@ void playback_queue_workflow() {
     expect(3);
     require(!previous->isEnabled() && !next->isEnabled(), "Idle enqueue played unselected tracks");
     stop->trigger();
+    window.findChild<QPushButton*>("libraryLocal0")->click();
+    settle(window);
+    table->selectRow(0);
+    toggle->trigger();
+    expect(1);
+    toggle->trigger();
+    auto* queue = window.findChild<QListView*>("playbackQueueList");
+    auto* show = window.findChild<QToolButton*>("playbackQueueButton");
+    require(queue && show && show->isEnabled(), "Queue is not accessible from the player");
+    show->click();
+    require(queue->isVisible() && queue->model()->rowCount() == 2, "Unexpected upcoming tracks");
+    const auto first = [&] { return queue->model()->index(0, 0).data().toString(); };
+    require(first().startsWith("PC Track 2"), "The current title is in the editable queue");
+    window.findChild<QPushButton*>("queueDown")->click();
+    require(first().startsWith("Renamed"), "Queue did not move the selected row down");
+    window.findChild<QPushButton*>("queueUp")->click();
+    require(first().startsWith("PC Track 2"), "Queue did not move the selected row up");
+    window.findChild<QPushButton*>("queueRemove")->click();
+    require(queue->model()->rowCount() == 1 && first().startsWith("Renamed"), "Queue removed the wrong row");
+    table->selectRow(1);
+    enqueue_next->trigger();
+    require(first().startsWith("PC Track 2") && queue->model()->rowCount() == 2,
+            "The open list did not reflect Play Next");
+    expect(1);
+    require(window.findChild<QToolButton*>("playbackToggle")->accessibleName() != "Pause",
+            "Queue changes resumed playback");
+    window.close();
+    require(QFile::rename(profile.filePath("Musikstück 2.wav"), profile.filePath("moved.wav")),
+            "Cannot simulate a missing file");
+    Window restored(false);
+    restored.show(); settle(restored);
+    auto* restored_list = restored.findChild<QListView*>("playbackQueueList");
+    auto* restored_title = restored.findChild<QLabel*>("playbackTitle");
+    require(restored_list->model()->rowCount() == 3 && !restored.findChild<QAction*>("playbackPause")->isEnabled(),
+            "Restart lost the pending queue or started playback automatically");
+    restored.findChild<QToolButton*>("playbackToggle")->click();
+    require(restored_title->accessibleName() == "PC Track 1", "Restart did not resume the saved title");
+    restored.findChild<QAction*>("playbackNext")->trigger();
+    require(restored_title->accessibleName() == "Renamed", "The missing file stopped queue playback");
+    restored.findChild<QAction*>("playbackPrevious")->trigger();
+    require(restored_title->accessibleName() == "PC Track 1", "Previous did not skip a missing file");
+    restored.findChild<QAction*>("playbackQueue")->trigger();
+    restored.findChild<QPushButton*>("queueClear")->click();
+    require(restored_list->model()->rowCount() == 0 && restored_title->accessibleName() == "PC Track 1" &&
+            !restored.findChild<QAction*>("playbackNext")->isEnabled(), "Clear interrupted the current title");
+    restored.findChild<QAction*>("playbackStop")->trigger();
+    restored.close();
+    Window empty(false);
+    require(empty.findChild<QListView*>("playbackQueueList")->model()->rowCount() == 0,
+            "Stopped playback reappeared after a restart");
 }
 #endif
 
@@ -3280,6 +3330,36 @@ void podcast_batch_workflow() {
     require(QTest::qWaitFor([&] { return status->text().contains("1 von 1"); }, 15000) &&
                 !retry->isVisible() && ok_requests == 1 && recovered_requests == 1,
             "Retry downloaded successful episodes again or lost the failed episode");
+    window.close();
+    PodcastCatalog catalog;
+    std::string error;
+    require(catalog.open_local(library, error), "Could not reopen the downloaded episodes");
+    const auto before = load_local_subscriptions(library);
+    require(before.size() == 1 && before.front().episodes.size() == 2, "Incomplete podcast collection");
+    const auto saved = profile.filePath("data/library/podcasts/subscriptions.json");
+    QFile original(saved);
+    require(original.open(QIODevice::ReadOnly), "Cannot read original subscriptions");
+    const auto contents = original.readAll();
+    original.close();
+    const auto wait_for_batch = [&] {
+        std::optional<PodcastProgress> result;
+        require(QTest::qWaitFor([&] { result = catalog.take_finished(); return result.has_value(); }, 5000) &&
+                result->task == PodcastTask::done && result->completed == 2, "Podcast batch did not complete");
+    };
+    catalog.change_episodes({{0, 0}, {0, 1}}, EpisodeChange::played);
+    wait_for_batch();
+    QFile previous(profile.filePath("data/library/podcasts/subscriptions.previous.json"));
+    require(previous.open(QIODevice::ReadOnly) && previous.readAll() == contents,
+            "The batch saved an intermediate catalogue instead of a single update");
+    previous.close();
+    const auto marked = load_local_subscriptions(library);
+    for (const auto& ep : marked.front().episodes)
+        require(ep.listened_override == true && !ep.downloaded_path.empty(), "Batch lost an episode or mark");
+    catalog.change_episodes({{0, 0}, {0, 1}}, EpisodeChange::remove_download);
+    wait_for_batch();
+    const auto cleared = load_local_subscriptions(library);
+    for (const auto& ep : cleared.front().episodes)
+        require(ep.downloaded_path.empty() && ep.listened_override == true, "Batch removal lost listening state");
 }
 }
 int main(int argc, char** argv) {

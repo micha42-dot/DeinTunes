@@ -21,6 +21,17 @@ nach Vorschau und Bestätigung synchronisieren. Die lokale Wiedergabe läuft im 
 Für die Warteschlange einen oder mehrere Titel in der PC-Mediathek markieren und
 per Rechtsklick „Als Nächstes spielen“ oder „Später spielen“ wählen. Während der
 Wiedergabe kannst du die Ansicht wechseln und weitere Titel einreihen.
+Unter **Steuerung → Warteschlange** oder über das Listensymbol im Player kannst du
+kommende Titel verschieben, entfernen oder per Doppelklick direkt abspielen.
+„Liste leeren“ lässt den laufenden Titel weiterspielen. Beim Schließen merkt sich
+DeinTunes den aktuellen Titel, die Hörposition und die folgenden Titel. Nach
+dem Neustart setzt du die Wiedergabe mit Play fort. „Stoppen“ beendet die Warteschlange.
+Fehlende Dateien überspringt DeinTunes beim Vor- und Zurückspringen.
+
+Im Podcast-Bereich kannst du mehrere Folgen gemeinsam als gespielt oder ungehört
+markieren, laden oder die Downloads entfernen. Scheitert ein Download, laufen die
+übrigen weiter. „Fehlgeschlagene erneut versuchen“ lädt gezielt die fehlenden Folgen.
+
 Der private Qt-/MinGW-SDK liegt unter `cpp/.cache/qt-sdk` (ignoriert).
 
 Hinweise fuer Beitraege: CONTRIBUTING.md; Veroeffentlichung: GITHUB.md. DeinTunes hiess bisher PodSync.

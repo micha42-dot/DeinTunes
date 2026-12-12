@@ -1137,11 +1137,7 @@ Window::Window(bool english) : english_(english) {
     playback_play_ = playback->addAction(QString{}); playback_play_->setObjectName("playbackPlay");   // :92
     playback_play_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Space));
     playback_play_->setEnabled(false);
-    connect(playback_play_, &QAction::triggered, this, [this] {
-        // "Wiedergabe / Pause": resume the running file, otherwise start the
-        // selected one.
-        if (playback_pause_ && playback_pause_->isEnabled()) togglePlaybackPause(); else playSelected();
-    });
+    connect(playback_play_, &QAction::triggered, this, &Window::toggleOrStartPlayback);
     previous_track_ = playback->addAction(QString{}); previous_track_->setObjectName("playbackPrevious"); // :93
     previous_track_->setEnabled(false);
     connect(previous_track_, &QAction::triggered, this, &Window::playPrevious);
@@ -1155,6 +1151,9 @@ Window::Window(bool english) : english_(english) {
     playback_stop_->setEnabled(false);
     connect(playback_stop_, &QAction::triggered, this, &Window::stopPlayback);
     playback->addSeparator();
+    show_queue_ = playback->addAction(QString{});
+    show_queue_->setObjectName("playbackQueue");
+    show_queue_->setCheckable(true);
     enqueue_next_ = playback->addAction(QString{});
     enqueue_next_->setObjectName("playbackEnqueueNext");
     connect(enqueue_next_, &QAction::triggered, this, [this] { enqueueSelected(true); });
@@ -1392,10 +1391,11 @@ Window::Window(bool english) : english_(english) {
         if (!playback_volume_->isSliderDown()) commitSettings();
     });
     connect(playback_volume_, &QSlider::sliderReleased, this, [this] { commitSettings(); });
-    connect(playback_toggle_, &QToolButton::clicked, this, [this] {
-        if (player_ && player_->active()) togglePlaybackPause();
-        else playSelected();
-    });
+    auto* queue_button = make_transport("playbackQueueButton", style::Symbol::playlist);
+    queue_button->setDefaultAction(show_queue_);
+    queue_button->setFocusPolicy(Qt::StrongFocus);
+    playback_layout->addWidget(queue_button);
+    connect(playback_toggle_, &QToolButton::clicked, this, &Window::toggleOrStartPlayback);
     connect(playback_previous_, &QToolButton::clicked, this, &Window::playPrevious);
     connect(playback_next_, &QToolButton::clicked, this, &Window::playNext);
     connect(playback_timeline_, &QSlider::sliderReleased, this, [this] {
@@ -1573,6 +1573,7 @@ Window::Window(bool english) : english_(english) {
     content_layout->addWidget(central_, 1);
     layout->addWidget(content_pane, 1);
     layout->addWidget(device_pane_);
+    buildQueuePanel(shell);
     shell->addWidget(playback_bar_);
 
     // ── page 0: the device view (tree, table, filter, cover) ───────────────
@@ -2782,10 +2783,6 @@ Window::Window(bool english) : english_(english) {
         if (transfer_->progress().active()) { transfer_->cancel(); return; }
         if (podcasts_ && podcasts_->progress().active()) {
             podcast_refresh_running_ = false;
-            if (podcast_download_running_) {
-                download_cancelled_ = true;
-                podcast_download_queue_.clear();
-            }
             podcasts_->cancel();
             return;
         }
@@ -2881,6 +2878,7 @@ Window::Window(bool english) : english_(english) {
     applyQuickActionsSetting();
     // The stored counter mode of the podcast rows (settings.json).
     applyPodcastBadge(settings_store_.podcastBadge());
+    restoreQueue();
     // infrastructure/local_index.py:69-74 restores the last snapshot of the
     // configured folders at start-up. The port wrote the index at import and then
     // started empty, so a chosen music folder looked "not saved": the library only
@@ -2948,6 +2946,7 @@ void Window::applyTheme(int index) {
             if (auto* button = findChild<QPushButton*>(prefix + QString::number(category)))
                 button->setIcon(style::category_icon(category));
     }
+    show_queue_->setIcon(style::symbol_icon(style::Symbol::playlist));
     if (playback_previous_) playback_previous_->setIcon(style::symbol_icon(style::Symbol::previous));
     if (album_back_) album_back_->setIcon(style::symbol_icon(style::Symbol::back));
     if (auto* back = findChild<QPushButton*>("photoBack")) back->setIcon(style::symbol_icon(style::Symbol::back));
@@ -3076,6 +3075,12 @@ void Window::retranslate() {
     library_menu_->setTitle(text("Mediathek", "Library"));
     exit_->setText(text("Beenden", "Quit"));
     playback_play_->setText(text("Wiedergabe / Pause", "Play / Pause"));
+    show_queue_->setText(text("Warteschlange", "Play queue"));
+    queue_view_->setAccessibleName(show_queue_->text());
+    queue_panel_->findChild<QPushButton*>("queueUp")->setText(text("Nach oben", "Move up"));
+    queue_panel_->findChild<QPushButton*>("queueDown")->setText(text("Nach unten", "Move down"));
+    queue_panel_->findChild<QPushButton*>("queueRemove")->setText(text("Entfernen", "Remove"));
+    queue_panel_->findChild<QPushButton*>("queueClear")->setText(text("Liste leeren", "Clear queue"));
     enqueue_next_->setText(text("Als Nächstes spielen", "Play next"));
     enqueue_last_->setText(text("Später spielen", "Play later"));
     previous_track_->setText(text("Voriger Titel", "Previous track"));
@@ -4003,6 +4008,17 @@ void Window::closeEvent(QCloseEvent* event) {
     if (normal.width() > 0 && normal.height() > 0)
         settings_store_.setWindowSize(normal.width(), normal.height());
     commitSettings();
+    try {
+        if (playback_journal_ && player_ && player_->active()) {
+            playback_journal_->update(player_->position_ms(), player_->duration_ms(), player_->playing());
+            playback_journal_->stop();
+            player_->stop();
+            playback_poll_.stop();
+        }
+        saveQueue();
+    } catch (const std::exception& error) {
+        QMessageBox::warning(this, text("Warteschlange", "Play queue"), user_error_text(error, english_));
+    }
     QMainWindow::closeEvent(event);
 }
 
@@ -6958,8 +6974,8 @@ void Window::refreshPodcastViews(bool library_files_changed) {
     for (int old : expanded) if (const auto next = remap(old); next >= 0) expanded_now.insert(next);
     if (displayed_podcast_root_ != root) {
         failed_downloads_.clear();
-        podcast_download_queue_.clear();
         podcast_download_running_ = false;
+        podcast_change_running_ = false;
         retry_downloads_->hide();
     }
     displayed_podcast_root_ = root;
@@ -7048,25 +7064,27 @@ void Window::pollPodcasts() {
             startNextPodcastImport();
             return;
         }
-        // "Folgen laden" on a show row downloads its episodes one after the other
-        // (localPodcastBrowser.py:287-292). Retry only the failed episode identities.
         if (podcast_download_running_) {
-            if (finished->task == PodcastTask::done) ++download_completed_;
-            else if (!download_cancelled_) {
-                const auto* feed = podcast_feeds_->feed(finished->feed);
-                if (feed && finished->episode >= 0 && finished->episode < static_cast<int>(feed->episodes.size())) {
-                    const auto& ep = feed->episodes[finished->episode];
-                    failed_downloads_.emplace(feed->feed_url, ep.guid.empty() ? ep.audio_url : ep.guid);
-                }
+            podcast_download_running_ = false;
+            for (const auto& row : finished->failures) {
+                const auto* feed = podcast_feeds_->feed(row.feed);
+                if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size())) continue;
+                const auto& ep = feed->episodes[row.episode];
+                failed_downloads_.emplace(feed->feed_url, ep.guid.empty() ? ep.audio_url : ep.guid);
             }
-            startNextPodcastDownload();
+            refreshPodcastViews(true);
+            auto summary = text("%1 von %2 Folgen geladen.", "Downloaded %1 of %2 episodes.")
+                               .arg(finished->completed).arg(download_total_);
+            if (finished->task == PodcastTask::failed) summary += " " + message;
+            setPodcastStatus(summary);
+            statusBar()->showMessage(summary, 8000);
+            retry_downloads_->setVisible(!failed_downloads_.empty());
             return;
         }
-        // "Als gehört/ungehört" and "Download entfernen…" for a whole show run through the
-        // same chain (one catalogue task at a time).
         if (podcast_change_running_) {
-            if (finished->task == PodcastTask::failed) podcast_change_queue_.clear();
-            startNextPodcastChange();
+            podcast_change_running_ = false;
+            refreshPodcastViews(true);
+            refreshPodcastDownloads();
             return;
         }
         // One list rebuild for the run: the template calls _refresh_feed_list() after
@@ -7101,11 +7119,14 @@ void Window::pollPodcasts() {
         }
         const auto percent = progress.total > 0 ? QString::number(progress.received * 100 / progress.total) + " %"
                                                 : QString::number(progress.received / 1024) + " KB";
-        setPodcastStatus(text("Folge wird geladen: ", "Downloading the episode: ") + percent);
+        if (podcast_download_running_ && download_total_ > 1)
+            setPodcastStatus(text("Folge %1 von %2 · %3", "Episode %1 of %2 · %3")
+                                 .arg(std::max(progress.current, 1)).arg(download_total_).arg(percent));
+        else
+            setPodcastStatus(text("Folge wird geladen: ", "Downloading the episode: ") + percent);
     } else if (progress.task == PodcastTask::saving) {
         podcast_progress_->setRange(0, 0);
-        setPodcastStatus(text("Abo wird auf dem Gerät gespeichert…",
-                                      "Saving the subscription on the device…"));
+        setPodcastStatus(text("Podcasts werden gespeichert…", "Saving podcasts…"));
     } else {
         podcast_progress_->setRange(0, 0);
         // A running "refresh all" keeps its own status ("Refreshing {v0} feeds…",
@@ -9779,7 +9800,7 @@ void Window::updatePlaybackActions() {
     const bool supported = LocalPlayer::supported();
     if (album_header_) album_header_->playButton()->setEnabled(local && supported);
     const bool active = player_ && player_->active();
-    if (playback_play_) playback_play_->setEnabled(active || (has_file && supported));
+    if (playback_play_) playback_play_->setEnabled(active || (supported && (has_file || !playback_queue_.empty())));
     auto* library = findChild<QTableView*>(QStringLiteral("libraryTable"));
     const bool can_enqueue = local && supported && library && library->isVisible() && library->selectionModel() &&
                              library->selectionModel()->hasSelection();
@@ -9820,7 +9841,8 @@ QString playback_time_label(std::int64_t ms) {
 void Window::refreshPlaybackBar() {
     if (!playback_bar_) return;
     const bool active = player_ && player_->active();
-    playback_bar_->setVisible(active);
+    const bool ready = !active && playback_index_ < 0 && !playback_queue_.empty();
+    playback_bar_->setVisible(active || ready);
     if (playback_volume_) {
         QSignalBlocker block(playback_volume_);
         const bool available = active && player_->volume_supported();
@@ -9848,7 +9870,7 @@ void Window::refreshPlaybackBar() {
                                    playback_index_ + 1 < static_cast<int>(playback_queue_.size()));
     if (playback_next_) playback_next_->setAccessibleName(text("Nächster Titel", "Next track"));
     // Keep the current title independent of a filtered/replaced library model.
-    const LibraryTrack* current = active ? playback_current_.get() : nullptr;
+    const LibraryTrack* current = active ? playback_current_.get() : ready ? playback_queue_.front().get() : nullptr;
     const auto label_text = [](QLabel* label, const QString& value) {
         if (!label) return;
         label->setAccessibleName(value);
@@ -10001,13 +10023,14 @@ void Window::enqueueSelected(bool play_next) {
         if (track && track->local_path) entries.push_back(std::move(track));
     }
     if (entries.empty()) return;
-    if (playback_index_ < 0) {
+    if (playback_queue_.empty()) {
         playback_queue_ = std::move(entries);
         playAtIndex(0);
         return;
     }
     const auto where = play_next ? playback_queue_.begin() + playback_index_ + 1 : playback_queue_.end();
     playback_queue_.insert(where, entries.begin(), entries.end());
+    updateQueuePanel();
     updatePlaybackActions();
     statusBar()->showMessage(entries.size() == 1 ? text("Titel eingereiht", "Track queued")
         : text("%1 Titel eingereiht", "%1 tracks queued").arg(entries.size()), 4000);
@@ -10015,7 +10038,7 @@ void Window::enqueueSelected(bool play_next) {
 
 void Window::playPrevious() {
     // app.py:966-968: one step back inside the queue, never across its ends.
-    if (playback_index_ > 0) playAtIndex(playback_index_ - 1);
+    if (playback_index_ > 0) playAtIndex(playback_index_ - 1, {}, -1);
 }
 
 void Window::playNext() {
@@ -10024,9 +10047,9 @@ void Window::playNext() {
         playAtIndex(playback_index_ + 1);
 }
 
-bool Window::playAtIndex(int index, QIcon cover) {
+bool Window::playAtIndex(int index, QIcon cover, int direction) {
     if (index < 0 || index >= static_cast<int>(playback_queue_.size())) return false;
-    const auto track = playback_queue_[static_cast<std::size_t>(index)];
+    const int requested = index;
     if (!LocalPlayer::supported()) {
         statusBar()->showMessage(text("Wiedergabe wird auf dieser Plattform nicht unterstützt.",
                                       "Playback is not supported on this platform."), 5000);
@@ -10039,19 +10062,35 @@ bool Window::playAtIndex(int index, QIcon cover) {
     try {
         if (!playback_store_) playback_store_ = std::make_unique<PlaybackStore>();
         if (!playback_journal_) playback_journal_ = std::make_unique<PlaybackJournal>(*playback_store_);
-        // A previous file ends like a stop; its resume position stays stored.
         if (player_->active()) playback_journal_->stop();
-        const auto position = playback_journal_->start(*track->local_path, true);
-        if (!player_->start(*track->local_path, position)) {
-            playback_journal_->stop();
-            throw std::runtime_error(text("Die Datei konnte nicht geöffnet werden.",
-                                          "The file could not be opened.").toStdString());
+        while (index >= 0 && index < static_cast<int>(playback_queue_.size())) {
+            const auto& file = *playback_queue_[index]->local_path;
+            std::error_code error;
+            if (std::filesystem::is_regular_file(file, error)) {
+                const auto position = playback_journal_->start(file, true);
+                if (player_->start(file, position)) break;
+                playback_journal_->stop();
+            }
+            index += direction;
+        }
+        if (index < 0 || index >= static_cast<int>(playback_queue_.size())) {
+            player_->stop();
+            playback_poll_.stop();
+            playback_paused_ = false;
+            playback_current_.reset();
+            playback_index_ = -1;
+            updateQueuePanel();
+            updatePlaybackActions();
+            statusBar()->showMessage(text("Kein weiterer abspielbarer Titel. Warteschlange bleibt erhalten.",
+                                          "No more playable tracks. The queue is still available."), 8000);
+            return false;
         }
     } catch (const std::exception& error) {
         player_->stop();
         playback_poll_.stop();
         playback_paused_ = false;
-        playback_current_.reset(); playback_queue_.clear(); playback_index_ = -1;
+        playback_current_.reset(); playback_index_ = -1;
+        updateQueuePanel();
         updatePlaybackActions();
         QMessageBox::warning(this, text("Wiedergabe", "Playback"), user_error_text(error, english_));
         return false;
@@ -10059,9 +10098,14 @@ bool Window::playAtIndex(int index, QIcon cover) {
     playback_paused_ = false;
     playback_pause_->setText(text("Pause", "Pause"));
     playback_index_ = index;
+    const auto& track = playback_queue_[index];
     playback_current_ = track;
-    playback_cover_ = std::move(cover);
-    if (track->title)
+    playback_cover_ = requested == index ? std::move(cover) : QIcon{};
+    updateQueuePanel();
+    if (requested != index)
+        statusBar()->showMessage(text("%1 nicht abspielbare Titel übersprungen.", "Skipped %1 unavailable tracks.")
+                                     .arg(std::abs(requested - index)), 8000);
+    else if (track->title)
         statusBar()->showMessage(QString(text("Wiedergabe: %1", "Playing: %1"))
                                      .arg(QString::fromStdString(*track->title)), 5000);
     playback_poll_.start();
@@ -10083,6 +10127,7 @@ void Window::stopPlayback() {
     playback_paused_ = false;
     playback_pause_->setText(text("Pause", "Pause"));
     playback_current_.reset(); playback_queue_.clear(); playback_index_ = -1;
+    updateQueuePanel();
     updatePlaybackActions();
     statusBar()->showMessage(text("Wiedergabe gestoppt", "Playback stopped"), 4000);
 }
@@ -10103,6 +10148,7 @@ void Window::finishPlayback() {
         return;
     }
     playback_current_.reset(); playback_queue_.clear(); playback_index_ = -1;
+    updateQueuePanel();
     updatePlaybackActions();
     statusBar()->showMessage(text("Wiedergabe beendet", "Playback finished"), 4000);
 }
@@ -10648,7 +10694,7 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
     failed_downloads_.clear();
     retry_downloads_->hide();
     last_error_.clear();
-    download_cancelled_ = false;
+    std::vector<PodcastRow> downloads;
     std::set<std::pair<int, int>> queued;
     for (const auto& row : rows) {
         const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
@@ -10658,49 +10704,18 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
             continue;
         const std::pair<int, int> entry{row.feed, row.episode};
         if (queued.insert(entry).second)
-            podcast_download_queue_.push_back(entry);
+            downloads.push_back(row);
     }
-    if (podcast_download_queue_.empty()) {
+    if (downloads.empty()) {
         setPodcastStatus(text("Keine der ausgewählten Folgen steht zum Download bereit.",
                               "None of the selected episodes are available to download."));
         return;
     }
-    download_total_ = static_cast<int>(podcast_download_queue_.size());
-    download_completed_ = 0;
-    startNextPodcastDownload();
-}
-
-void Window::startNextPodcastDownload() {
-    if (!podcasts_ || !podcasts_->opened()) return;
-    // The catalogue runs one task at a time; pollPodcasts() continues the chain.
-    if (podcasts_->progress().active()) return;
-    if (podcast_download_queue_.empty()) {
-        if (podcast_download_running_) {
-            podcast_download_running_ = false;
-            podcast_progress_->hide();
-            // One list rebuild for the whole chain, like "Alle Feeds aktualisieren":
-            // a rebuild per finished download copied the catalogue again and again.
-            refreshPodcastViews(true);
-            auto message = text("%1 von %2 Folgen geladen.", "Downloaded %1 of %2 episodes.")
-                               .arg(download_completed_).arg(download_total_);
-            if (download_cancelled_) message += text(" Abgebrochen.", " Cancelled.");
-            else if (!failed_downloads_.empty() && !last_error_.isEmpty()) message += " " + last_error_;
-            setPodcastStatus(message);
-            statusBar()->showMessage(message, 8000);
-            retry_downloads_->setVisible(!failed_downloads_.empty());
-        }
-        return;
-    }
     const auto directory = podcastDirectory();
-    if (!directory) {
-        podcast_download_queue_.clear();
-        podcast_download_running_ = false;
-        return;
-    }
-    const auto next = podcast_download_queue_.front();
-    podcast_download_queue_.pop_front();
+    if (!directory) return;
+    download_total_ = static_cast<int>(downloads.size());
+    podcasts_->download_many(std::move(downloads), *directory);
     podcast_download_running_ = true;
-    podcasts_->download(next.first, next.second, *directory);
     setPodcastStatus(text("Folgen werden geladen…", "Loading episodes…"));
     podcast_progress_->setRange(0, 0);
     podcast_progress_->show();
@@ -10915,67 +10930,35 @@ void Window::playPodcastEpisode(const PodcastRow& row) {
 
 void Window::queuePodcastChanges(const std::vector<PodcastRow>& rows, int action,
                                  bool value) {
-    if (!podcasts_ || !podcasts_->opened() || podcasts_->progress().active()) return;
-    for (const auto& row : rows) {
-        const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
-        if (!feed) continue;
-        // A favorite is a mark of the show, so a show row with episode -1 is valid.
-        if (action == 3) {
-            podcast_change_queue_.push_back(PodcastChange{row.feed, -1, action, value});
-            break;
-        }
-        if (row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
-            continue;
-        if (action == 0 &&
-            !podcast_episode_has_download(feed->episodes[static_cast<std::size_t>(row.episode)]))
-            continue;
-        podcast_change_queue_.push_back(PodcastChange{row.feed, row.episode, action, value});
-    }
-    if (podcast_change_queue_.empty()) return;
-    podcast_change_done_ = 0;
-    startNextPodcastChange();
-}
-
-void Window::startNextPodcastChange() {
-    if (!podcasts_ || !podcasts_->opened()) return;
-    // The catalogue runs one task at a time; pollPodcasts() continues the chain.
-    if (podcasts_->progress().active()) return;
-    if (podcast_change_queue_.empty()) {
-        if (podcast_change_running_) {
-            podcast_change_running_ = false;
-            podcast_progress_->hide();
-            // One list rebuild for the whole chain (a rebuild copies the catalogue).
-            refreshPodcastViews(true);
-            refreshPodcastDownloads();
-        }
-        return;
-    }
-    const auto next = podcast_change_queue_.front();
-    podcast_change_queue_.pop_front();
-    podcast_change_running_ = true;
-    ++podcast_change_done_;
-    if (next.action == 0) {
-        podcast_change_message_ = text("Download entfernt.", "Download removed.");
-        podcasts_->remove_download(next.feed, next.episode);
-    } else if (next.action == 3) {
-        podcast_change_message_ = next.value
-                                      ? text("Zu Favoriten hinzugefügt.",
-                                             "Added to favorites.")
-                                      : text("Aus Favoriten entfernt.",
-                                             "Removed from favorites.");
-        podcasts_->set_favorite(next.feed, next.value);
-    } else if (next.action == 4) {
-        podcast_change_message_ = next.value
-                                      ? text("Als „Gefällt mir nicht“ markiert.",
-                                             "Marked as disliked.")
-                                      : text("Markierung entfernt.", "Mark removed.");
-        podcasts_->set_disliked(next.feed, next.episode, next.value);
+    if (rows.empty() || !podcasts_ || !podcasts_->opened() || podcast_poll_.isActive() ||
+        podcasts_->progress().active()) return;
+    if (action == 3) {
+        podcast_change_message_ = value ? text("Zu Favoriten hinzugefügt.", "Added to favorites.")
+                                        : text("Aus Favoriten entfernt.", "Removed from favorites.");
+        podcasts_->set_favorite(rows.front().feed, value);
+    } else if (action == 4) {
+        podcast_change_message_ = value ? text("Als „Gefällt mir nicht“ markiert.", "Marked as disliked.")
+                                        : text("Markierung entfernt.", "Mark removed.");
+        podcasts_->set_disliked(rows.front().feed, rows.front().episode, value);
     } else {
-        podcast_change_message_ = next.action == 1
-                                      ? text("Als gespielt markiert.", "Marked as played.")
-                                      : text("Als ungehört markiert.", "Marked as unplayed.");
-        podcasts_->set_listened(next.feed, next.episode, next.action == 1);
+        std::vector<PodcastRow> changes;
+        for (const auto& row : rows) {
+            const auto* feed = podcast_feeds_->feed(row.feed);
+            if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size())) continue;
+            if (action == 0 && !podcast_episode_has_download(feed->episodes[row.episode])) continue;
+            changes.push_back(row);
+        }
+        if (changes.empty()) return;
+        const auto change = action == 0 ? EpisodeChange::remove_download :
+                            action == 1 ? EpisodeChange::played : EpisodeChange::unplayed;
+        if (action == 0)
+            podcast_change_message_ = text("Download entfernt.", "Download removed.");
+        else
+            podcast_change_message_ = action == 1 ? text("Als gespielt markiert.", "Marked as played.")
+                                                  : text("Als ungehört markiert.", "Marked as unplayed.");
+        podcasts_->change_episodes(std::move(changes), change);
     }
+    podcast_change_running_ = true;
     podcast_progress_->setRange(0, 0);
     podcast_progress_->show();
     podcast_poll_.start();
