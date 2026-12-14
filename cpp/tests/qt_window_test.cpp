@@ -233,7 +233,7 @@ void checks() {
     require(window.findChild<QWidget*>("coverPane") == nullptr &&
                 window.findChild<QLabel*>("coverPreview") == nullptr,
             "The invented cover pane is still there");
-    require(table->iconSize() == QSize(32, 32), "The artwork column lost its thumbnail size");
+    require(table->iconSize() == QSize(24, 24), "The artwork column lost its thumbnail size");
     // Without an open PC library no library action can act; they are visibly greyed
     // instead of looking clickable.
     require(!window.findChild<QAction*>("libraryRescanAction")->isEnabled() &&
@@ -309,11 +309,10 @@ void checks() {
             "The podcast tree lost its 32 px artwork");
     require(window.findChild<QListWidget*>("libraryPodcastShows")->iconSize() == QSize(36, 36),
             "The subscription list lost the size of its cover");
-    // The track list grows its rows while the artwork column shows: 32 px of cover plus
-    // 4 px of air (MBListView.py:2025), which a 28 px row cut off.
+    // Keep two pixels above and below each thumbnail in the compact list.
     const bool artwork_column = table->model()->columnCount() > 0 &&
                                 table->model()->headerData(0, Qt::Horizontal).toString().isEmpty();
-    require(table->verticalHeader()->defaultSectionSize() == (artwork_column ? 36 : 28),
+    require(table->verticalHeader()->defaultSectionSize() == (artwork_column ? table->iconSize().height() + 4 : 23),
             "The row height does not follow the artwork column");
     // ── the artwork of a podcast row ────────────────────────────────────────
     // A cover is drawn once, at the row's own size: the reference clears it from the
@@ -1354,9 +1353,9 @@ void checks() {
     // ── shell of window_layout.py: header, library pane, content, sidebar ──
     auto* header = window.findChild<QWidget*>("podsyncHeader");
     const auto* brand = window.findChild<QPushButton*>("headerBrand");
-    require(header && header->height() == 48 && brand && !brand->icon().isNull() &&
+    require(header && header->height() == 38 && brand && !brand->icon().isNull() &&
                 brand->text() == "DeinTunes",
-            "The header does not follow podsyncHeader.py");
+            "The compact header lost its height or wordmark");
     const auto note = brand->icon().pixmap(QSize(24, 24), 1.0).toImage();
     require(note.size() == QSize(24, 24) && note.pixelColor(12, 12).alpha() == 0 &&
                 note.pixelColor(0, 12).alpha() == 0 && brand->font().weight() <= QFont::Medium,
@@ -2225,8 +2224,10 @@ void checks() {
                 "The episode row does not carry its notes");
         require(!model.hasChildren(repeated),
                 "Notes that repeat the title still open a row below the episode");
-        require(view.sizeHintForIndex(repeated).height() >= 60,
-                "The two-line episode row lost its height");
+        const auto episode_height = view.sizeHintForIndex(repeated).height();
+        require(episode_height >= 2 * view.fontMetrics().height() + 4 &&
+                    episode_height < 2 * view.fontMetrics().height() + 16,
+                "The compact episode row must fit two lines with modest padding");
         const auto detailed = row_of(QStringLiteral("Folge 2"));
         require(model.hasChildren(detailed),
                 "Notes that say more than the title are not expandable");
@@ -3173,6 +3174,9 @@ void podcast_series_window_workflow() {
         list->itemDelegate()->paint(&painter, option, index);
         return image;
     };
+    require(list->visualRect(show_index).height() == 44 &&
+                window.findChild<QLabel*>("podcastSeriesCover")->isVisible(),
+            "Series view lost the compact show list or selected cover");
     const auto row = render_row(show_index);
     const auto plain = render_row(reference);
     require(!row.isNull() && row != plain &&
@@ -3212,6 +3216,8 @@ void podcast_series_window_workflow() {
     const int series_width = tree->viewport()->width();
     latest->click();
     settle(window);
+    require(!window.findChild<QLabel*>("podcastSeriesCover")->isVisible(),
+            "The previous show's cover leaked into Latest");
     require(!tree->rootIndex().isValid() && back->isVisible() &&
                 back->text() == QStringLiteral("Zur Mediathek-Ansicht") &&
                 !library_pane->isVisible() && device_pane->isVisible() &&

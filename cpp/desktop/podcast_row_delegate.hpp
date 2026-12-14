@@ -63,6 +63,7 @@ public:
     // The card writes the link and the glyph hint itself, so it needs the language the
     // window currently shows (retranslate() pushes both flags).
     bool english = false;
+    bool single_series = false;
 
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         // The description row below an episode grows with its wrapped text.
@@ -72,8 +73,10 @@ public:
         if (latest_list || index.data(ShowTitleRole).isValid())
             return QSize(0, cardHeight(option, index));
         auto size = QStyledItemDelegate::sizeHint(option, index);
-        // podcastTree.py:179: 60 px with notes, 40 px without.
-        size.setHeight(plain(index).isEmpty() ? 40 : 60);
+        const auto line = option.fontMetrics.height();
+        const int minimum = single_series ? 30 : style::design::PODCAST_ROW_ICON + 4;
+        const int content = plain(index).isEmpty() ? line + 8 : line + QFontMetrics(detailFont(option.font)).height() + 11;
+        size.setHeight(std::max(minimum, content));
         return size;
     }
 
@@ -81,6 +84,7 @@ public:
                const QModelIndex& index) const override {
         if (index.column() != 0) {
             TrackRowDelegate::paint(painter, option, index);
+            if (single_series && index.row() > 0) paintDivider(painter, option.rect);
             return;
         }
         // The description row below an expanded episode: the full show notes, wrapped
@@ -99,7 +103,7 @@ public:
         // -1 = no download running, -2 = running without a known size, else per mille.
         const auto progress_role = index.data(ProgressRole);
         const bool transferring = progress_role.isValid() && progress_role.toInt() != -1;
-        if (description.isEmpty()) {
+        if (!single_series && description.isEmpty()) {
             QStyleOptionViewItem row(option);
             initStyleOption(&row, index);
             if (row.icon.isNull()) row.icon = fallbackArtwork();
@@ -123,15 +127,16 @@ public:
             }
             return;
         }
-        // Background and selection stay the item view's own work; only the two text
-        // lines are ours.
-        QStyleOptionViewItem background(option);
-        initStyleOption(&background, index);
-        // The artwork is painted below at the row's own size; the style must not paint it
-        // as well (podcastShowDelegate.py:34-38, item_delegate.hpp).
-        auto icon = take_item_decoration(background);
-        if (icon.isNull()) icon = fallbackArtwork();
+        // In the series view the cover already identifies the show in the heading.
+        QIcon icon;
+        if (!single_series) {
+            QStyleOptionViewItem background(option);
+            initStyleOption(&background, index);
+            icon = take_item_decoration(background);
+            if (icon.isNull()) icon = fallbackArtwork();
+        }
         paint_item_background(painter, option, index);
+        if (single_series && index.row() > 0) paintDivider(painter, option.rect);
 
         const auto area = option.rect.adjusted(6, 0, -6, 0);
         const QColor primary(style::text_primary());
@@ -160,15 +165,20 @@ public:
         const auto title_text =
             option.fontMetrics.elidedText(index.data(Qt::DisplayRole).toString() + play_suffix,
                                           Qt::ElideRight, text_width);
-        painter->drawText(QRect(left, area.top() + 4, text_width, 22),
-                          Qt::AlignLeft | Qt::AlignVCenter, title_text);
-        auto small = option.font;
-        small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
-        painter->setFont(small);
-        painter->setPen(muted);
-        painter->drawText(QRect(left, area.top() + 26, text_width, 20),
-                          Qt::AlignLeft | Qt::AlignVCenter,
-                          QFontMetrics(small).elidedText(description, Qt::ElideRight, text_width));
+        const auto small = detailFont(option.font);
+        const QFontMetrics notes(small);
+        const bool preview = !description.isEmpty() && !(single_series && (option.state & QStyle::State_Open));
+        const int title_height = option.fontMetrics.height();
+        const int block = title_height + (preview ? 2 + notes.height() : 0);
+        const int top = area.top() + (area.height() - block) / 2;
+        painter->drawText(QRect(left, top, text_width, title_height), Qt::AlignLeft | Qt::AlignVCenter, title_text);
+        if (preview) {
+            painter->setFont(small);
+            painter->setPen(muted);
+            painter->drawText(QRect(left, top + title_height + 2, text_width, notes.height()),
+                              Qt::AlignLeft | Qt::AlignVCenter,
+                              notes.elidedText(description, Qt::ElideRight, text_width));
+        }
         painter->restore();
         if (transferring)
             paintTransferRing(painter, option,
@@ -225,7 +235,6 @@ public:
         return false;
     }
 
-private:
     // Missing artwork retains the same cover gutter as a fetched image. This is
     // a neutral podcast symbol, never a substitute show image or content state.
     static QIcon fallbackArtwork() {
@@ -234,11 +243,18 @@ private:
         QPixmap tile(160, 160); tile.setDevicePixelRatio(2); tile.fill(Qt::transparent);
         QPainter painter(&tile); painter.setRenderHint(QPainter::Antialiasing);
         painter.fillRect(QRect(0, 0, 80, 80), QColor(style::surface_raised()));
-        style::symbol_icon(style::Symbol::podcast).paint(&painter, QRect(32, 32, 16, 16));
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawPixmap(QRect(24, 24, 32, 32),
+                           style::symbol_icon(style::Symbol::podcast).pixmap(QSize(16, 16), 2.0));
         painter.end();
         const auto icon = style::cover_icon(tile);
         cache.emplace(style::active_theme, icon);
         return icon;
+    }
+private:
+    static void paintDivider(QPainter* painter, const QRect& row) {
+        // A top rule keeps expanded notes attached to the preceding episode.
+        painter->fillRect(row.left(), row.top(), row.width(), 1, QColor(style::border_subtle()));
     }
     // The wrapped height of a row's notes is asked for by paintCard(), the "mehr" test
     // and sizeHint() alike; wrapping the whole text for each of them is what made a
@@ -384,7 +400,7 @@ private:
     }
 
     int collapsedHeight(const QFontMetrics& title, const QFontMetrics& notes) const {
-        if (latest_list) return std::max(96, 2 * notes.height() + title.height() + 28);
+        if (latest_list) return std::max(72, 2 * notes.height() + title.height() + 20);
         return std::max(84, 2 * card_inset + notes.height() + title.height() + 7 + 2 * notes.lineSpacing());
     }
 
@@ -393,8 +409,8 @@ private:
         const QFontMetrics small(detailFont(option.font));
         const QFontMetrics title(option.font);
         const int center = option.rect.top() + collapsedHeight(title, small) / 2;
-        const auto area = option.rect.adjusted(14, 0, -14, 0);
-        geometry.icon = QRect(area.left(), center - 33, 66, 66);
+        const auto area = option.rect.adjusted(6, 0, -6, 0);
+        geometry.icon = QRect(area.left(), center - 27, 54, 54);
         const int left = geometry.icon.right() + 10;
 
         const int duration_width = std::max(small.horizontalAdvance(QStringLiteral("1 Std. 00 Min.")),
@@ -637,7 +653,7 @@ private:
                 paintTransferRing(painter, option, geometry.play, index.data(ProgressRole).toInt());
             } else if (latest_list && geometry.play == geometry.icon) {
                 if (hovered) {
-                    const auto disc = geometry.icon.adjusted(17, 17, -17, -17);
+                    const auto disc = geometry.icon.adjusted(11, 11, -11, -11);
                     painter->setPen(Qt::NoPen);
                     painter->setBrush(QColor(255, 255, 255, 235));
                     painter->drawEllipse(disc);

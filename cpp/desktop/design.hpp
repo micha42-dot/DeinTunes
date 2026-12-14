@@ -37,13 +37,13 @@ inline constexpr int FONT_LG = 11;
 inline constexpr int FONT_XL = 11;
 inline constexpr int FONT_XXL = 12;
 inline constexpr int FONT_TITLE = 13;
-inline constexpr int FONT_PAGE_TITLE = 17;
+inline constexpr int FONT_PAGE_TITLE = 14;
 inline constexpr int FONT_DISPLAY = 20;
 inline constexpr int FONT_SECTION = 11;
 inline constexpr int FONT_SIDEBAR = 10;
 inline constexpr int FONT_SIDEBAR_SECTION = 9;
 inline constexpr int FONT_BROWSER_TITLE = 12;
-inline constexpr int SIDEBAR_WIDTH = 256;
+inline constexpr int SIDEBAR_WIDTH = 218;
 inline constexpr int SCROLLBAR_W = 8;       // styles.py:420
 inline constexpr int SCROLLBAR_MIN_H = 36;  // styles.py:421
 inline constexpr int BTN_PADDING_V = 8;     // styles.py:423
@@ -51,18 +51,16 @@ inline constexpr int BTN_PADDING_H = 16;    // styles.py:424
 } // namespace metrics
 
 // ── design primitives (styles.py:498-533) ───────────────────────────────────
-// DeinTunes 2026 rhythm: generous air on a 4 px grid. Page 24 for breathing
-// room, sections 20, cards 16, gaps 12/8. One control radius (8), one card
-// radius (12), small chips (6) — each with exactly one job.
+// Compact desktop geometry. Keep the two-line show list wider than the category list.
 namespace design {
 inline constexpr int GRID = 4;                // styles.py:505
-inline constexpr int PAGE_MARGIN = 24;        // styles.py:506 (port: 16 -> 20 -> 24)
-inline constexpr int SECTION_GAP = 20;        // breathing room between sections
+inline constexpr int PAGE_MARGIN = 14;
+inline constexpr int SECTION_GAP = 10;
 inline constexpr int CARD_PADDING = 16;        // inner padding of cards
-inline constexpr int CONTENT_GAP = 12;        // styles.py:507
-inline constexpr int CONTROL_GAP = 8;         // styles.py:508
+inline constexpr int CONTENT_GAP = 8;
+inline constexpr int CONTROL_GAP = 5;
 // One radius for controls, one for cards, one for chips.
-inline constexpr int CONTROL_RADIUS = 8;      // styles.py:510 (port: 6 -> 8)
+inline constexpr int CONTROL_RADIUS = 5;
 inline constexpr int PANEL_RADIUS = 12;       // styles.py:511 (port: 8 -> 12, cards)
 inline constexpr int CHIP_RADIUS = 6;         // small pills, meters, badges
 inline constexpr int CONTROL_HEIGHT_SM = 28;  // styles.py:514
@@ -73,43 +71,34 @@ inline constexpr int FIELD_PADDING_V = 6;     // styles.py:519 (port: 4 -> 6)
 inline constexpr int FIELD_PADDING_H = 12;    // styles.py:520
 inline constexpr int BUTTON_WEIGHT = 500;         // styles.py:524
 inline constexpr int BUTTON_WEIGHT_STRONG = 600;  // styles.py:525
-inline constexpr int SIDEBAR_ROW_HEIGHT = 34;     // styles.py:528 (port: 32 -> 36 -> 34)
-inline constexpr int SIDEBAR_ICON_SIZE = 18;      // styles.py:529
-inline constexpr int SIDEBAR_OUTER_MARGIN = 16;   // styles.py:530 (port: 12 -> 16)
-inline constexpr int SIDEBAR_ROW_RADIUS = 8;      // styles.py:531 (port: 3 -> 8)
-inline constexpr int SIDEBAR_ROW_PADDING = 12;    // styles.py:532
-inline constexpr int SIDEBAR_SECTION_GAP = 12;    // styles.py:533 (port: 8 -> 12)
-// The port's own quieter rhythm on a 4 px grid: a little more air than the
-// reference tokens (page 16 -> 20, rows 32 -> 36), one radius family, text roles
-// that separate titles from body at a glance. The list tokens retire the zebra
-// stripes: the reference's table_css() has no alternate rows either.
-// Buttons and list rows of the port (not reference tokens).
+inline constexpr int SIDEBAR_ROW_HEIGHT = 26;
+inline constexpr int SIDEBAR_ICON_SIZE = 16;
+inline constexpr int SIDEBAR_OUTER_MARGIN = 8;
+inline constexpr int SIDEBAR_ROW_RADIUS = 5;
+inline constexpr int SIDEBAR_ROW_PADDING = 8;
+inline constexpr int SIDEBAR_SECTION_GAP = 8;
 inline constexpr int BUTTON_MIN_HEIGHT = 28;
 inline constexpr int BUTTON_PADDING_V = 4;
 inline constexpr int BUTTON_PADDING_H = 10;
 inline constexpr int BUTTON_FONT_SIZE = 10;   // metrics::FONT_MD
-inline constexpr int LIST_ROW_HEIGHT = 28;
+inline constexpr int LIST_ROW_HEIGHT = 24;
 inline constexpr int LIST_ITEM_PADDING_V = 6;
 inline constexpr int LIST_ITEM_PADDING_H = 12;
-// Shell geometry: calm iTunes bar with air to breathe. Header 60 for
-// playback (artwork + timeline), panes 248/288, artwork as centre.
-inline constexpr int HEADER_HEIGHT = 48;
-inline constexpr int HEADER_MARGIN_H = 20;       // podsyncHeader.py:22 (port: 16 -> 20)
-inline constexpr int HEADER_MARGIN_V = 8;        // podsyncHeader.py:22 (port: 6 -> 8)
-inline constexpr int HEADER_SPACING = 16;        // podsyncHeader.py:23 (port: 12 -> 16)
-inline constexpr int LIBRARY_PANE_WIDTH = 224;
+inline constexpr int HEADER_HEIGHT = 38;
+inline constexpr int HEADER_MARGIN_H = 12;
+inline constexpr int HEADER_MARGIN_V = 4;
+inline constexpr int HEADER_SPACING = 10;
+inline constexpr int LIBRARY_PANE_WIDTH = 188;
+inline constexpr int PODCAST_PANE_WIDTH = 256;
 inline constexpr int CONNECTION_PADDING_V = 5;   // podsyncHeader.py:317
 inline constexpr int CONNECTION_PADDING_H = 10;  // podsyncHeader.py:317
-// Artwork sizes of the lists. Each is a pixel value the reference fixes at its widget or
-// delegate; the port carried them as raw numbers in three files and they drifted apart
-// (§99: a 64 px icon in a 40 px show row, a 32 px cover in a 28 px track row).
-inline constexpr int ART_THUMB_SIZE = 32;       // MBListView.py:635 (track list column)
-inline constexpr int ART_ROW_HEIGHT = 36;       // MBListView.py:2025 (ART_THUMB_SIZE + 4)
-inline constexpr int TEXT_ROW_HEIGHT = 28;      // the list without the artwork column
+inline constexpr int ART_THUMB_SIZE = 24;
+inline constexpr int ART_ROW_HEIGHT = ART_THUMB_SIZE + 4;
+inline constexpr int TEXT_ROW_HEIGHT = 23;
 inline constexpr int PODCAST_TREE_ICON = 32;    // podcastTree.py:81
 inline constexpr int PODCAST_ROW_ICON = 32;     // podcastShowDelegate.py:49 (episode row)
 inline constexpr int PODCAST_FEED_ICON = 36;    // podcastBrowser.py:1837 (show list)
-inline constexpr int PODCAST_FEED_ROW_HEIGHT = 48;  // the port's two-line show row (§89)
+inline constexpr int PODCAST_FEED_ROW_HEIGHT = 44;  // the port's two-line show row (§89)
 } // namespace design
 
 // -- palette: calm, premium, restrained ─────────────────────────────────────

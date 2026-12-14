@@ -540,29 +540,34 @@ public:
         // The cover is painted below at the row's own size; the style must not paint it as
         // well, a few pixels off (podcastShowDelegate.py:34-38, item_delegate.hpp).
         const auto icon = take_item_decoration(background);
-        if (option.state & (QStyle::State_Selected | QStyle::State_MouseOver))
-            paint_item_background(painter, option, index);
-
-        const auto area = option.rect.adjusted(6, 3, -6, -3);
+        const bool selected = option.state & QStyle::State_Selected;
+        if (selected || (option.state & QStyle::State_MouseOver))
+            painter->fillRect(option.rect, QColor(selected ? style::selection() : style::surface_hover()));
+        const auto area = option.rect.adjusted(10, 3, -6, -3);
         const QColor primary(style::text_primary());
         const QColor muted(style::text_secondary());
-
-        int left = area.left();
-        if (!icon.isNull()) {
-            constexpr int kIconSize = style::design::PODCAST_FEED_ICON;
-            const auto icon_rect =
-                QRect(left, area.center().y() - kIconSize / 2, kIconSize, kIconSize);
-            icon.paint(painter, icon_rect, Qt::AlignCenter);
-            left = icon_rect.right() + 8;
+        constexpr int edge = style::design::PODCAST_FEED_ICON;
+        const QRect tile(area.left(), option.rect.top() + (option.rect.height() - edge) / 2, edge, edge);
+        (icon.isNull() ? PodcastRowDelegate::fallbackArtwork() : icon).paint(painter, tile);
+        const int left = tile.right() + 9;
+        if (selected) {
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(style::accent()));
+            painter->drawEllipse(QPoint(option.rect.left() + 5, area.center().y()), 3, 3);
+            painter->restore();
+        } else {
+            painter->fillRect(left, option.rect.bottom(), area.right() - left + 1, 1, QColor(style::border_subtle()));
         }
         auto small = option.font;
         small.setPointSizeF(std::max(7.0, option.font.pointSizeF() - 1.0));
         const int text_width = std::max(0, area.right() - left + 1);
-        constexpr int kTitleHeight = 20;
+        const int kTitleHeight = area.height() / 2;
 
         painter->save();
         auto title_font = option.font;
-        title_font.setWeight(QFont::DemiBold);
+        title_font.setWeight(selected ? QFont::DemiBold : QFont::Normal);
         painter->setFont(title_font);
         painter->setPen(primary);
         painter->drawText(QRect(left, area.top(), text_width, kTitleHeight),
@@ -1306,8 +1311,8 @@ Window::Window(bool english) : english_(english) {
     playback_bar_ = new QWidget(header);
     playback_bar_->setObjectName(QStringLiteral("playbackBar"));
     auto* playback_layout = new QHBoxLayout(playback_bar_);
-    playback_layout->setContentsMargins(20, 8, 20, 8);
-    playback_bar_->setFixedHeight(56);
+    playback_layout->setContentsMargins(12, 4, 12, 4);
+    playback_bar_->setFixedHeight(46);
     playback_layout->setSpacing(8);
     const auto make_transport = [&](const char* name, style::Symbol symbol) {
         auto* button = new QToolButton(playback_bar_);
@@ -1327,7 +1332,7 @@ Window::Window(bool english) : english_(english) {
     playback_layout->addWidget(playback_next_);
     playback_artwork_ = new QLabel(playback_bar_);
     playback_artwork_->setObjectName(QStringLiteral("playbackArtwork"));
-    playback_artwork_->setFixedSize(40, 40);
+    playback_artwork_->setFixedSize(36, 36);
     playback_artwork_->setAlignment(Qt::AlignCenter);
     playback_layout->addWidget(playback_artwork_);
     auto* playback_meta = new QWidget(playback_bar_);
@@ -1429,10 +1434,13 @@ Window::Window(bool english) : english_(english) {
     // (localPodcastBrowser.py keeps the show list beside the episode list).
     library_pane_stack_ = new QStackedWidget(library_pane);
     library_pane_stack_->setObjectName(QStringLiteral("libraryPaneStack"));
+    connect(library_pane_stack_, &QStackedWidget::currentChanged, library_pane, [library_pane](int page) {
+        library_pane->setFixedWidth(page == 1 ? style::design::PODCAST_PANE_WIDTH : style::design::LIBRARY_PANE_WIDTH);
+    });
     auto* categories = new QWidget;
     auto* categories_layout = new QVBoxLayout(categories);
     categories_layout->setContentsMargins(0, 0, 0, 0);
-    categories_layout->setSpacing(2);
+    categories_layout->setSpacing(1);
     auto* local_header = new QLabel; local_header->setObjectName(QStringLiteral("librarySectionLocal"));
     local_header->setTextFormat(Qt::PlainText); categories_layout->addWidget(local_header);
     // "On this PC" lists the seven media categories of the local library
@@ -1442,7 +1450,7 @@ Window::Window(bool english) : english_(english) {
     for (int index = 0; index < kMediaCategoryCount; ++index) {
         auto* row = new SidebarButton;
         row->setObjectName(QStringLiteral("libraryLocal%1").arg(index));
-        row->setFlat(true); row->setCheckable(true); row->setFixedHeight(32);
+        row->setFlat(true); row->setCheckable(true); row->setFixedHeight(style::design::SIDEBAR_ROW_HEIGHT);
         row->setIcon(style::category_icon(index));
         row->setIconSize(QSize(style::design::SIDEBAR_ICON_SIZE, style::design::SIDEBAR_ICON_SIZE));
         row->setCursor(Qt::PointingHandCursor); row->setEnabled(false);
@@ -1473,10 +1481,10 @@ Window::Window(bool english) : english_(english) {
     library_podcast_shows_->setIconSize(QSize(style::design::PODCAST_FEED_ICON, style::design::PODCAST_FEED_ICON));
     library_podcast_shows_->setItemDelegate(new LibraryPodcastDelegate(library_podcast_shows_));
     library_podcast_shows_->setSelectionMode(QAbstractItemView::SingleSelection);
-    // Every row is the same 48 px high (LibraryPodcastDelegate::sizeHint), so the list
+    // All shows have the same row height, so the list
     // can lay them out once instead of asking the delegate per item.
     library_podcast_shows_->setUniformItemSizes(true);
-    // The rows fit the 248 px pane: they follow the viewport width and never scroll
+    // The rows follow the viewport width and never scroll
     // sideways, because the delegate elides title, author and the episode count.
     library_podcast_shows_->setResizeMode(QListView::Adjust);
     library_podcast_shows_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -1946,7 +1954,7 @@ Window::Window(bool english) : english_(english) {
     podcast_layout->setSpacing(style::design::CONTROL_GAP);
     auto* podcast_heading = new QWidget;
     auto* podcast_heading_layout = new QHBoxLayout(podcast_heading);
-    podcast_heading_layout->setContentsMargins(0, 0, 0, 0); podcast_heading_layout->setSpacing(12);
+    podcast_heading_layout->setContentsMargins(0, 0, 0, 0); podcast_heading_layout->setSpacing(8);
     podcast_library_back_ = new QPushButton(podcast_heading);
     podcast_library_back_->setObjectName("podcastLibraryBack");
     podcast_library_back_->setCursor(Qt::PointingHandCursor);
@@ -1957,9 +1965,23 @@ Window::Window(bool english) : english_(english) {
         else podcast_tree_view_->setFocus(Qt::OtherFocusReason);
     });
     podcast_heading_layout->addWidget(podcast_library_back_);
+    auto* series_cover = new QLabel;
+    series_cover->setObjectName("podcastSeriesCover");
+    series_cover->setFixedSize(42, 42);
+    series_cover->hide();
+    podcast_heading_layout->addWidget(series_cover);
+    auto* series_labels = new QVBoxLayout;
+    series_labels->setSpacing(0);
     auto* podcast_title = new PageTitleLabel; podcast_title->setObjectName(QStringLiteral("podcastPageTitle"));
     podcast_title->setTextFormat(Qt::PlainText); podcast_title->setMinimumWidth(40);
-    podcast_heading_layout->addWidget(podcast_title, 1); podcast_layout->addWidget(podcast_heading);
+    series_labels->addWidget(podcast_title);
+    auto* byline = new PageTitleLabel;
+    byline->setObjectName("podcastSeriesByline");
+    byline->setTextFormat(Qt::PlainText);
+    byline->hide();
+    series_labels->addWidget(byline);
+    podcast_heading_layout->addLayout(series_labels, 1);
+    podcast_layout->addWidget(podcast_heading);
     auto* podcast_hint = new QLabel(podcast_page); podcast_hint->setObjectName(QStringLiteral("podcastPageHint"));
     podcast_hint->setTextFormat(Qt::PlainText);
     podcast_hint->setWordWrap(true);
@@ -2034,7 +2056,6 @@ Window::Window(bool english) : english_(english) {
     podcast_latest_range_->hide();
     connect(podcast_latest_range_, &QComboBox::currentIndexChanged, this,
             [this](int) { applyPodcastLatestRange(); });
-    podcast_latest_range_->setFixedHeight(28); // one row with the pills, no extra air
     podcast_heading_layout->addWidget(podcast_latest_range_);
     podcast_filter_ = new SearchField(podcast_heading);
     podcast_filter_->setObjectName("podcastFilter");
@@ -2090,6 +2111,7 @@ Window::Window(bool english) : english_(english) {
     podcast_tree_view_ = new QTreeView;
     podcast_tree_view_->setObjectName(QStringLiteral("podcastPageTree"));
     podcast_tree_view_->setModel(podcast_tree_);
+    podcast_tree_view_->setIndentation(16);
     podcast_tree_view_->setDragDropMode(QAbstractItemView::DragOnly);
     podcast_tree_view_->setSelectionBehavior(QAbstractItemView::SelectRows);
     podcast_tree_view_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -3242,15 +3264,15 @@ void Window::retranslate() {
     }
     page_label("libraryPodcastSection", "PODCAST-REIHEN", "PODCAST SHOWS");
     if (podcast_mode_shows_)
-        podcast_mode_shows_->setText(text("Podcastreihen", "Podcast shows"));
+        podcast_mode_shows_->setText(text("Reihen", "Shows"));
     if (podcast_library_back_) {
         podcast_library_back_->setText(text("Zur Mediathek-Ansicht", "Back to Library"));
         podcast_library_back_->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Left));
     }
     if (podcast_mode_latest_)
-        podcast_mode_latest_->setText(text("Neueste Podcasts", "Latest podcasts"));
+        podcast_mode_latest_->setText(text("Neueste", "Latest"));
     if (podcast_mode_loaded_)
-        podcast_mode_loaded_->setText(text("Geladene Podcasts", "Downloaded podcasts"));
+        podcast_mode_loaded_->setText(text("Geladen", "Downloaded"));
     if (podcast_more_) podcast_more_->setText(text("Mehr laden", "Load more"));
     if (podcast_all_) podcast_all_->setText(text("Alle Folgen laden", "Load all episodes"));
     if (podcast_latest_range_) {
@@ -4771,8 +4793,7 @@ void Window::applyShowArtworkSetting() {
     if (!tracks_) return;
     const bool artwork = settings_store_.showArtworkInTracklist();
     tracks_->setArtwork(artwork);
-    // The thumbnail is 32 px and the reference gives its rows 4 px more
-    // (MBListView.py:2025); a 28 px row cut the cover at its top and bottom edge.
+    // Keep a two-pixel inset above and below each thumbnail.
     const int height = artwork ? style::design::ART_ROW_HEIGHT : style::design::TEXT_ROW_HEIGHT;
     if (table_) table_->verticalHeader()->setDefaultSectionSize(height);
     if (auto* table = findChild<QTableView*>(QStringLiteral("libraryTable")))
@@ -6740,6 +6761,8 @@ void Window::syncPodcastPageMode() {
     const auto mode = podcast_tree_->presentation();
     const bool shows = mode == PodcastPresentation::shows;
     const auto pick = shows && podcast_local_ ? podcast_show_row_ : -1;
+    auto* delegate = static_cast<PodcastRowDelegate*>(podcast_tree_view_->itemDelegate());
+    delegate->single_series = pick >= 0;
     podcast_tree_->showOnly(pick);
     const auto root = podcast_tree_->indexForFeed(pick);
     if (root.isValid() && podcast_tree_->fetchedCount(pick) == 0)
@@ -6753,6 +6776,17 @@ void Window::syncPodcastPageMode() {
                                                        : podcast_page_title(mode, english_);
         title->setText(label);
         title->setToolTip(feed ? label : QString{});
+        auto* cover = findChild<QLabel*>("podcastSeriesCover");
+        auto* byline = findChild<QLabel*>("podcastSeriesByline");
+        cover->setVisible(feed != nullptr);
+        byline->setVisible(feed && !feed->author.empty());
+        if (feed) {
+            auto icon = podcastIcon(*feed);
+            if (icon.isNull()) icon = PodcastRowDelegate::fallbackArtwork();
+            cover->setPixmap(icon.pixmap(cover->size(), cover->devicePixelRatioF()));
+            byline->setText(QString::fromStdString(feed->author));
+            byline->setToolTip(byline->text());
+        }
     }
     updatePodcastEpisodeButtons();
     updatePodcastEmptyState();

@@ -203,7 +203,7 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     const auto make_row_button = [&](const QString& name) {
         auto* button = new SidebarButton;
         button->setObjectName(name);
-        button->setFixedHeight(32);
+        button->setFixedHeight(style::design::SIDEBAR_ROW_HEIGHT);
         button->setCursor(Qt::PointingHandCursor);
         return button;
     };
@@ -216,7 +216,7 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     // Checkable buttons with stable object names instead of list items, so a
     // missing row can never be dereferenced by accident.
     auto* category_rows = new QVBoxLayout;
-    category_rows->setSpacing(2);
+    category_rows->setSpacing(1);
     for (int index = 0; index < kSidebarCategoryCount; ++index) {
         auto* button = make_row_button(QStringLiteral("sidebarCategory%1").arg(index));
         button->setIcon(style::category_icon(index));
@@ -282,7 +282,7 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
 
 void Sidebar::buildDeviceCard(QVBoxLayout* device_layout) {
     auto* identity = new QHBoxLayout;
-    identity->setSpacing(12);
+    identity->setSpacing(8);
     auto* details = new QVBoxLayout;
     details->setSpacing(4);
     details->addStretch();
@@ -297,9 +297,9 @@ void Sidebar::buildDeviceCard(QVBoxLayout* device_layout) {
     details->addWidget(device_detail_label_);
     device_cover_ = new QLabel;
     device_cover_->setObjectName(QStringLiteral("sidebarCover"));
-    device_cover_->setFixedSize(48, 66);
+    device_cover_->setFixedSize(40, 54);
     device_cover_->setAlignment(Qt::AlignCenter);
-    device_cover_->setPixmap(ipodPlaceholder().scaled(48, 66, Qt::KeepAspectRatio,
+    device_cover_->setPixmap(ipodPlaceholder().scaled(device_cover_->size(), Qt::KeepAspectRatio,
                                                       Qt::SmoothTransformation));
     identity->addWidget(device_cover_);
     device_summary_label_ = makeSidebarLabel("sidebarDeviceSummary", false); // :205
@@ -309,7 +309,7 @@ void Sidebar::buildDeviceCard(QVBoxLayout* device_layout) {
     details->addStretch();
     identity->addLayout(details, 1);
     device_layout->addLayout(identity);
-    device_layout->addSpacing(8);
+    device_layout->addSpacing(2);
     buildCapacityBlock(device_layout);
     buildTechnicalDetails(device_layout);
 }
@@ -391,7 +391,7 @@ void Sidebar::buildTechnicalDetails(QVBoxLayout* device_layout) {
     tech_toggle_->setAutoRaise(true);
     tech_toggle_->setCheckable(true);
     tech_toggle_->setEnabled(false);
-    tech_toggle_->setFixedHeight(28);
+    tech_toggle_->setFixedHeight(24);
     tech_toggle_->setCursor(Qt::PointingHandCursor);
     {
         // The reference sets FONT_SM for this control (sidebar.py:334).

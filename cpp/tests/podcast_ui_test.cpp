@@ -48,8 +48,12 @@ void dates() {
 int ink(const QImage& image, const QRect& rect, const QColor& color) {
     int count = 0;
     for (int y = rect.top(); y <= rect.bottom(); ++y)
-        for (int x = rect.left(); x <= rect.right(); ++x)
-            if (image.pixelColor(x, y) == color) ++count;
+        for (int x = rect.left(); x <= rect.right(); ++x) {
+            // Thin antialiased glyphs may have no fully opaque pixels.
+            const auto pixel = image.pixelColor(x, y);
+            if (qAbs(pixel.red() - color.red()) <= 12 && qAbs(pixel.green() - color.green()) <= 12 &&
+                qAbs(pixel.blue() - color.blue()) <= 12 && pixel.alpha() == color.alpha()) ++count;
+        }
     return count;
 }
 
@@ -103,6 +107,11 @@ void paint_and_interaction(bool captures) {
         option.palette.setColor(QPalette::HighlightedText, theme == style::Theme::light ? Qt::white : Qt::black);
         QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied); image.fill(Qt::transparent);
         { QPainter painter(&image); delegate.paint(&painter, option, index); }
+        if (captures) {
+            QDir().mkpath("ui-shots/review");
+            image.save(theme == style::Theme::light ? "ui-shots/review/podcast-selected-light.png" :
+                                                        "ui-shots/review/podcast-selected-dark.png");
+        }
         require(image.pixelColor(8, image.height() - 5) == QColor(style::selection()), "Podcast selection paints stacked native highlights");
         require(image.pixelColor(30, 7) == artwork && image.pixelColor(30, image.height() - 8) == artwork,
                 "Podcast cover does not span the usable row height");
@@ -142,12 +151,6 @@ void paint_and_interaction(bool captures) {
         model.setData(index, QVariant{}, PodcastRowDelegate::DescriptionRole);
         require(delegate.sizeHint(option, index).height() == image.height(),
                 "Artwork and title alignment change on rows without notes");
-        if (captures) {
-            QDir().mkpath("ui-shots/review");
-            image.save(theme == style::Theme::light ? "ui-shots/review/podcast-selected-light.png" :
-                                                        "ui-shots/review/podcast-selected-dark.png");
-        }
-
         // The grouped device view has several selected columns. Only the first
         // column carries an accent; no separators may appear in the wash.
         model.setData(index, QVariant{}, PodcastRowDelegate::ShowTitleRole);
@@ -182,7 +185,8 @@ void latest_row_actions() {
     PodcastRowDelegate delegate;
     delegate.latest_list = true;
     const int height = delegate.sizeHint(option, row).height();
-    require(height >= 96, "Latest crops the artwork or the three-line text block");
+    require(height >= 72 && height < 96 && height >= 3 * option.fontMetrics.height(),
+            "Latest must fit its three lines and compact artwork");
     int actions = 0, menus = 0;
     delegate.play_requested = [&](const QModelIndex&) { ++actions; };
     delegate.menu_requested = [&](const QPoint&) { ++menus; };

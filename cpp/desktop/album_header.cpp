@@ -15,15 +15,15 @@ namespace deintunes::desktop::qt {
 AlbumHeader::AlbumHeader(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("albumHeader"));
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(10, 20, 10, 24);
+    layout->setContentsMargins(6, 8, 6, 10);
     layout->setSpacing(style::design::PAGE_MARGIN);
     artwork_ = new QWidget(this);
     artwork_->setObjectName(QStringLiteral("albumArtwork"));
-    artwork_->setFixedSize(152, 152);
+    artwork_->setFixedSize(112, 112);
     layout->addWidget(artwork_, 0, Qt::AlignVCenter);
 
     auto* text = new QVBoxLayout;
-    text->setSpacing(4);
+    text->setSpacing(2);
     text->addStretch();
     const auto add_label = [&](const char* name) {
         auto* label = new PageTitleLabel(this);
@@ -35,7 +35,7 @@ AlbumHeader::AlbumHeader(QWidget* parent) : QWidget(parent) {
     title_ = add_label("albumHeading");
     artist_ = add_label("albumArtist");
     details_ = add_label("albumDetails");
-    text->addSpacing(8);
+    text->addSpacing(4);
     play_ = new QPushButton(this);
     play_->setObjectName(QStringLiteral("albumPlay"));
     play_->setProperty("primary", true);
@@ -91,7 +91,7 @@ void AlbumHeader::setArtwork(const QIcon& cover) {
 
 void AlbumHeader::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    const int edge = std::clamp(event->size().width() / 32 * 8, 88, 192);
+    const int edge = std::clamp(event->size().width() / 40 * 8, 88, 128);
     artwork_->setFixedSize(edge, edge);
 }
 
