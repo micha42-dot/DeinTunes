@@ -182,7 +182,7 @@ std::filesystem::path cache_feed_artwork(PodcastFeed& feed,
         const auto prepared = prepare_podcast_artwork(bytes);
         if (prepared.empty()) continue;
         std::filesystem::create_directories(file.parent_path(), ignored);
-        QSaveFile writer(QString::fromStdString(file.generic_string()));
+        QSaveFile writer(file);
         if (!writer.open(QIODevice::WriteOnly)) continue;
         writer.write(prepared.data(), static_cast<qint64>(prepared.size()));
         if (!writer.commit()) continue;

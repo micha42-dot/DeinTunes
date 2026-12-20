@@ -2,6 +2,7 @@
 // Reconciles subscriptions with the podcast tracks the device holds. Reference:
 // retained iOpenPod podcasts/podcast_sync.py (PodcastTrackMatcher).
 #include "podcast_sync.hpp"
+#include "playlist_file.hpp"
 #include <QString>
 #include <algorithm>
 #include <array>
@@ -102,7 +103,7 @@ std::vector<std::uint8_t> device_preferences(const std::filesystem::path& device
 bool file_present(const std::string& path) {
     if (path.empty()) return false;
     std::error_code ignored;
-    return std::filesystem::exists(std::filesystem::path(path), ignored);
+    return std::filesystem::exists(path_from_utf8(path), ignored);
 }
 
 } // namespace

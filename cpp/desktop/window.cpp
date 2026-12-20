@@ -585,6 +585,15 @@ public:
     }
 };
 
+// The heading reuses the sidebar's artwork. Its fallback is theme-dependent.
+void refresh_series_cover(QLabel* cover, const QListWidget* shows) {
+    if (!cover || cover->isHidden() || !shows) return;
+    const auto* item = shows->currentItem();
+    auto icon = item ? item->icon() : QIcon{};
+    if (icon.isNull()) icon = PodcastRowDelegate::fallbackArtwork();
+    cover->setPixmap(icon.pixmap(cover->size(), cover->devicePixelRatioF()));
+}
+
 } // namespace
 TrackModel::TrackModel(QObject* parent) : QAbstractTableModel(parent), columns_(template_columns(content_)) {}
 int TrackModel::rowCount(const QModelIndex& parent) const { return !parent.isValid() && rows_ ? static_cast<int>(rows_->size()) : 0; }
@@ -2927,7 +2936,7 @@ Window::Window(bool english) : english_(english) {
                         fs_path(directory),
                         entry.value(QStringLiteral("recurse")).toBool(true), types);
             }
-            openHostIndex(QString::fromStdString(index.generic_string()), std::move(configuration));
+            openHostIndex(path(index), std::move(configuration));
         }
     }
 }
@@ -2973,6 +2982,8 @@ void Window::applyTheme(int index) {
     if (album_back_) album_back_->setIcon(style::symbol_icon(style::Symbol::back));
     if (auto* back = findChild<QPushButton*>("photoBack")) back->setIcon(style::symbol_icon(style::Symbol::back));
     if (podcast_library_back_) podcast_library_back_->setIcon(style::symbol_icon(style::Symbol::back));
+    if (library_podcast_back_) library_podcast_back_->setIcon(style::symbol_icon(style::Symbol::back));
+    refresh_series_cover(findChild<QLabel*>("podcastSeriesCover"), library_podcast_shows_);
     if (playback_next_) playback_next_->setIcon(style::symbol_icon(style::Symbol::next));
     refreshPlaybackBar();
     if (repaint) setUpdatesEnabled(true);
@@ -6397,7 +6408,7 @@ QIcon Window::podcastIcon(const PodcastFeed& feed) {
     const auto directory = podcasts_ ? podcasts_->podcast_directory() : std::filesystem::path{};
     const auto file = resolve_podcast_artwork(feed.artwork_path, directory);
     QIcon icon;
-    const QPixmap pixmap(file ? QString::fromStdString(file->generic_string()) : QString{});
+    const QPixmap pixmap(file ? path(*file) : QString{});
     if (!pixmap.isNull()) {
         const int side = std::min(pixmap.width(), pixmap.height());
         const auto square = pixmap.copy((pixmap.width() - side) / 2, (pixmap.height() - side) / 2,
@@ -6781,9 +6792,7 @@ void Window::syncPodcastPageMode() {
         cover->setVisible(feed != nullptr);
         byline->setVisible(feed && !feed->author.empty());
         if (feed) {
-            auto icon = podcastIcon(*feed);
-            if (icon.isNull()) icon = PodcastRowDelegate::fallbackArtwork();
-            cover->setPixmap(icon.pixmap(cover->size(), cover->devicePixelRatioF()));
+            refresh_series_cover(cover, library_podcast_shows_);
             byline->setText(QString::fromStdString(feed->author));
             byline->setToolTip(byline->text());
         }
@@ -10762,7 +10771,7 @@ namespace {
 bool podcast_episode_has_download(const PodcastEpisode& episode) {
     if (episode.downloaded_path.empty()) return false;
     std::error_code ignored;
-    return std::filesystem::is_regular_file(std::filesystem::path(episode.downloaded_path),
+    return std::filesystem::is_regular_file(path_from_utf8(episode.downloaded_path),
                                             ignored);
 }
 } // namespace
@@ -10899,7 +10908,7 @@ void Window::savePodcastEpisode(const PodcastRow& row) {
                                  5000);
         return;
     }
-    const auto source = std::filesystem::path(episode.downloaded_path);
+    const auto source = path_from_utf8(episode.downloaded_path);
     const auto suggested = path(source.filename());
     const auto target = QFileDialog::getSaveFileName(
         this, text("Folge speichern", "Save episode"), QDir::home().filePath(suggested),
@@ -10956,7 +10965,7 @@ void Window::playPodcastEpisode(const PodcastRow& row) {
     current->title = title.toStdString();
     current->artist = feed->author;
     current->album = feed->title;
-    current->local_path = std::filesystem::path(episode.downloaded_path);
+    current->local_path = path_from_utf8(episode.downloaded_path);
     playback_queue_ = {std::move(current)};
     if (playAtIndex(0, podcastIcon(*feed)))
         setPodcastStatus(text("Wiedergabe: ", "Playing: ") + title);
@@ -11024,7 +11033,7 @@ void Window::fillPodcastDownloadsTable(QTableWidget* table) {
             QString size;
             std::error_code ignored;
             const auto bytes =
-                std::filesystem::file_size(std::filesystem::path(episode.downloaded_path), ignored);
+                std::filesystem::file_size(path_from_utf8(episode.downloaded_path), ignored);
             if (!ignored) size = QStringLiteral("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
             table->setItem(row, 2, new QTableWidgetItem(size));
         }
@@ -11092,8 +11101,7 @@ void Window::openPodcastDownloadFolder() {
     if (!directory) return;
     std::error_code ignored;
     std::filesystem::create_directories(*directory, ignored);
-    QDesktopServices::openUrl(
-        QUrl::fromLocalFile(QString::fromStdString(directory->generic_string())));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path(*directory)));
 }
 
 

@@ -2,6 +2,7 @@
 // Podcast subscriptions of the open device. Every task runs on its own thread
 // and reports through the polled progress, mirroring TransferController.
 #include "podcast_catalog.hpp"
+#include "playlist_file.hpp"
 #include "user_error.hpp"
 #include "podcast_artwork.hpp"
 #include "podcast_download.hpp"
@@ -459,7 +460,7 @@ void PodcastCatalog::change_episodes(std::vector<PodcastEpisodeIndex> rows, Epis
             if (change == EpisodeChange::remove_download) {
                 if (!episode.downloaded_path.empty()) {
                     std::error_code error;
-                    std::filesystem::remove(std::filesystem::path(episode.downloaded_path), error);
+                    std::filesystem::remove(path_from_utf8(episode.downloaded_path), error);
                     if (error) {
                         failure = "Der Podcast-Download konnte nicht entfernt werden: " + error.message();
                         break;

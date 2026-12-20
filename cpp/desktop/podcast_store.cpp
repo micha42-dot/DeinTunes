@@ -2,6 +2,7 @@
 // On-device podcast subscriptions. The JSON document is
 // {"version": 1, "feeds": [...]} with the stored subset of each model.
 #include "podcast_store.hpp"
+#include "playlist_file.hpp"
 #include <QByteArray>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -153,7 +154,7 @@ QJsonObject local_episode_to_json(const PodcastEpisode& episode) {
         std::error_code error;
         const bool present = !episode.downloaded_path.empty() &&
                              std::filesystem::is_regular_file(
-                                 std::filesystem::path(episode.downloaded_path), error) &&
+                                 path_from_utf8(episode.downloaded_path), error) &&
                              !error;
         status = present ? std::string(podcast_status_downloaded)
                          : std::string(podcast_status_not_downloaded);

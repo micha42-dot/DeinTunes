@@ -4,8 +4,11 @@
 // server announced the same representation, so unrelated versions of an
 // episode are never concatenated.
 #include "podcast_download.hpp"
+#include "path_text.hpp"
+#include "playlist_file.hpp"
 #include "user_error.hpp"
 #include <QEventLoop>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -269,7 +272,7 @@ bool write_manifest(const std::filesystem::path& manifest, const std::filesystem
 
 void flush_file(const std::filesystem::path& file) {
 #ifdef _WIN32
-    if (auto* handle = std::fopen(file.string().c_str(), "rb+")) {
+    if (auto* handle = _wfopen(file.c_str(), L"rb+")) {
         std::fflush(handle);
         _commit(_fileno(handle));
         std::fclose(handle);
@@ -380,7 +383,7 @@ std::string representation_validator(const HttpPage& page) {
 
 std::filesystem::path destination_for(const PodcastEpisode& episode, const std::filesystem::path& directory,
                                       const HttpPage& page, std::string_view feed_title) {
-    auto destination = directory / podcast_safe_filename(episode, feed_title);
+    auto destination = directory / path_from_utf8(podcast_safe_filename(episode, feed_title));
     if (auto extension = podcast_extension_for_content_type(page.content_type); !extension.empty()) {
         destination.replace_extension(extension); // Path.with_suffix
     }
@@ -392,18 +395,24 @@ std::filesystem::path destination_for(const PodcastEpisode& episode, const std::
 // transfer of the same episode still reuses its file.
 inline std::filesystem::path unique_destination(const std::filesystem::path& wanted,
                                                 const std::filesystem::path& directory) {
-    std::error_code ignored;
-    if (!std::filesystem::exists(wanted, ignored) || std::filesystem::file_size(wanted, ignored) == 0)
-        return wanted;
-    const auto stem = wanted.stem().string();
-    const auto extension = wanted.extension().string();
+    const auto available = [](const std::filesystem::path& file) {
+        std::error_code error;
+        const auto status = std::filesystem::symlink_status(file, error);
+        if (status.type() == std::filesystem::file_type::not_found) return true;
+        // Only a regular, empty placeholder may be replaced.
+        return std::filesystem::is_regular_file(status) &&
+               std::filesystem::file_size(file, error) == 0 && std::filesystem::remove(file, error);
+    };
+    if (available(wanted)) return wanted;
+    const auto stem = wanted.stem();
+    const auto extension = wanted.extension();
     for (int counter = 2; counter < 1000; ++counter) {
-        const auto candidate = directory / (stem + " (" + std::to_string(counter) + ")" + extension);
-        std::error_code probe;
-        if (!std::filesystem::exists(candidate, probe) || std::filesystem::file_size(candidate, probe) == 0)
-            return candidate;
+        auto candidate = directory / stem;
+        candidate += " (" + std::to_string(counter) + ")";
+        candidate += extension;
+        if (available(candidate)) return candidate;
     }
-    return wanted;
+    throw std::runtime_error("Kein freier Dateiname für die Podcast-Folge gefunden.");
 }
 
 } // namespace
@@ -520,16 +529,15 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
                 reply->abort();
                 return;
             }
-            // Reuse only when the finished file has exactly the announced size:
-            // same show+episode twice with different lengths must not reuse a
-            // same-named foreign file but count up instead.
-            if (total > 0 && std::filesystem::exists(destination, ignored) &&
+            // A matching title and length alone do not identify a download.
+            if (total > 0 && !episode.downloaded_path.empty() &&
+                path_from_utf8(episode.downloaded_path) == destination &&
+                std::filesystem::is_regular_file(destination, ignored) &&
                 std::filesystem::file_size(destination, ignored) == static_cast<std::uintmax_t>(total)) {
                 reuse = true;
                 reply->abort();
                 return;
             }
-            destination = unique_destination(destination, directory);
             // Truncate before publishing the validator, so an interrupted
             // restart cannot pair old bytes with a new ETag.
             output.open(partial, std::ios::binary | (offset > 0 ? std::ios::app : std::ios::trunc));
@@ -610,7 +618,7 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         }
         if (retry) continue;
         if (reuse) {
-            episode.downloaded_path = destination.string();
+            episode.downloaded_path = qt_path(destination).toStdString();
             episode.status = std::string(podcast_status_downloaded);
             return DownloadResult{destination,
                                   static_cast<std::int64_t>(std::filesystem::file_size(destination, ignored)), true};
@@ -623,11 +631,13 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
             throw UserError("download/incomplete",
                              "Der Download ist unvollständig und kann erneut fortgesetzt werden.");
         flush_file(partial);
-        std::filesystem::remove(destination, ignored);
-        std::filesystem::rename(partial, destination, ignored);
-        if (ignored) throw std::runtime_error("Der Download konnte nicht abgeschlossen werden.");
+        // Select the name after the transfer. QFile refuses to overwrite a file
+        // that appeared between the last check and the rename.
+        destination = unique_destination(destination, directory);
+        if (!QFile::rename(qt_path(partial), qt_path(destination)))
+            throw std::runtime_error("Der Download konnte nicht abgeschlossen werden.");
         std::filesystem::remove(manifest, ignored);
-        episode.downloaded_path = destination.string();
+        episode.downloaded_path = qt_path(destination).toStdString();
         episode.status = std::string(podcast_status_downloaded);
         episode.size_bytes = static_cast<std::uint32_t>(std::min<std::int64_t>(done, 0xffffffff));
         return DownloadResult{destination, done, false};

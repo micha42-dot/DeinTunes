@@ -3131,7 +3131,12 @@ void podcast_series_window_workflow() {
             feed.episodes.push_back(std::move(episode));
         }
     }
-    QFile download(profile.filePath("episode.mp3"));
+    const auto artwork = profile.filePath(QStringLiteral("Hörspiel-東京.png"));
+    QImage cover(48, 48, QImage::Format_RGB32);
+    cover.fill(Qt::red);
+    require(cover.save(artwork), "Cannot write Unicode artwork fixture");
+    feeds[1].artwork_path = artwork.toStdString();
+    QFile download(profile.filePath(QStringLiteral("Grüße aus 東京.mp3")));
     require(download.open(QIODevice::WriteOnly) && download.write("test audio") > 0,
             "Cannot create isolated podcast download");
     download.close();
@@ -3174,9 +3179,19 @@ void podcast_series_window_workflow() {
         list->itemDelegate()->paint(&painter, option, index);
         return image;
     };
-    require(list->visualRect(show_index).height() == 44 &&
-                window.findChild<QLabel*>("podcastSeriesCover")->isVisible(),
+    auto* heading = window.findChild<QLabel*>("podcastSeriesCover");
+    auto* overview = window.findChild<QPushButton*>("libraryPodcastBack");
+    require(list->visualRect(show_index).height() == 44 && heading && heading->isVisible(),
             "Series view lost the compact show list or selected cover");
+    for (const auto* theme : {"theme1", "theme2"}) {
+        window.findChild<QAction*>(theme)->trigger();
+        settle(window);
+        const auto expected = PodcastRowDelegate::fallbackArtwork().pixmap(
+            heading->size(), heading->devicePixelRatioF());
+        require(heading->pixmap().toImage() == expected.toImage() &&
+                    overview->icon().cacheKey() == style::symbol_icon(style::Symbol::back).cacheKey(),
+                "The podcast placeholder or overview arrow retained the previous theme");
+    }
     const auto row = render_row(show_index);
     const auto plain = render_row(reference);
     require(!row.isNull() && row != plain &&
@@ -3209,6 +3224,9 @@ void podcast_series_window_workflow() {
     list->setCurrentRow(1);
     settle(window);
     verify(1, 1);
+    const auto selected_cover = heading->pixmap().toImage();
+    require(!selected_cover.isNull() && selected_cover.pixelColor(selected_cover.rect().center()) == Qt::red,
+            "The selected podcast artwork was lost on a Unicode path");
     auto* latest = window.findChild<QPushButton*>("podcastModeLatest");
     auto* back = window.findChild<QPushButton*>("podcastLibraryBack");
     auto* library_pane = window.findChild<QWidget*>("podsyncLibrary");
@@ -3268,6 +3286,8 @@ void podcast_series_window_workflow() {
     window.activateWindow();
     tree->setFocus();
     require(QTest::qWaitForWindowActive(&window), "The podcast window did not regain keyboard focus");
+    require(QTest::qWaitFor([&] { return tree->hasFocus() && !QApplication::activePopupWidget(); }),
+            "The podcast list did not regain focus after closing its context menu");
     QTest::keyClick(tree, Qt::Key_Left, Qt::AltModifier);
     require(QTest::qWaitFor([back] { return !back->isVisible(); }, 1500),
             "Alt+Left did not return to the library");

@@ -242,20 +242,38 @@ void download_checks(const fs::path& base) {
             "The resume manifest survived a finished transfer");
 
     // ── same show+episode twice: never overwrite, count up ─────────────
-    // A foreign same-named file (different size) must not be reused.
+    // A foreign same-named file must not be reused, even with the same length.
     {
         auto collision_dir = fresh_directory(base, "collision");
-        write_file(collision_dir / "Tagesschau_-_Erste_Folge.mp3", "fremd");
+        const auto original = collision_dir / u8"Hörspiel_-_Grüße_aus_東京.mp3";
+        const std::string foreign(payload.size(), 'x');
+        write_file(original, foreign);
         PodcastEpisode duplicate;
         duplicate.guid = "ep-1-again";
-        duplicate.title = "Erste Folge";
+        duplicate.title = "Grüße aus 東京";
         duplicate.audio_url = server.url().toStdString();
-        const auto second = download_local_episode(duplicate, collision_dir, {}, {}, {}, "Tagesschau");
-        require(second.path.filename() == fs::path("Tagesschau_-_Erste_Folge (2).mp3"),
+        const auto second = download_local_episode(duplicate, collision_dir, {}, {}, {}, "Hörspiel");
+        require(second.path.filename() == fs::path(u8"Hörspiel_-_Grüße_aus_東京 (2).mp3"),
                 "A duplicate name must count up instead of overwriting");
+        require(QString::fromStdString(duplicate.downloaded_path) == QString::fromStdU16String(second.path.u16string()),
+                "The persisted UTF-8 download path differs from the actual file");
         require(read_all(second.path) == payload, "The duplicate bytes differ");
-        require(read_all(collision_dir / "Tagesschau_-_Erste_Folge.mp3") == "fremd",
+        require(read_all(original) == foreign,
                 "The foreign file must survive untouched");
+    }
+
+    // A second writer can claim the final name while audio is still arriving.
+    {
+        const auto folder = fresh_directory(base, "late-collision");
+        const auto claimed = folder / "late.mp3";
+        PodcastEpisode late;
+        late.guid = "late";
+        late.audio_url = server.url().toStdString();
+        const auto saved = download_local_episode(late, folder, [&](std::int64_t done, std::int64_t) {
+            if (done == 0) write_file(claimed, "other file");
+        });
+        require(read_all(claimed) == "other file" && saved.path == folder / "late (2).mp3" &&
+                    read_all(saved.path) == payload, "A new file was overwritten during download");
     }
 
     // ── a 302 redirect is followed ───────────────────────────────────────

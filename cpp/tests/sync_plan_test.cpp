@@ -3,6 +3,7 @@
 // byte accounting and the space check. Reference: gui/syncReview.py and
 // gui/syncSummary.py on top of plan_podcast_slots.
 #include "sync_plan.hpp"
+#include "path_text.hpp"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -80,13 +81,13 @@ PodcastFeed feed(std::string title, std::vector<PodcastEpisode> episodes, std::u
 }
 
 std::string download(const std::filesystem::path& directory, const std::string& name, std::size_t bytes) {
-    const auto file = directory / name;
+    const auto file = directory / fs_path(QString::fromStdString(name));
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     require(bool(out), "Cannot create the downloaded episode");
     const std::string payload(bytes, 'x');
     out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
     out.close();
-    return file.string();
+    return qt_path(file).toStdString();
 }
 
 
@@ -114,8 +115,11 @@ void checks() {
     std::vector<PodcastFeed> feeds;
     auto first = episode("ep-1", kNow - 7200);
     first.status = std::string(podcast_status_downloaded);
-    first.downloaded_path = download(temp.path, "ep-1.mp3", 1000);
+    first.downloaded_path = download(temp.path, "Grüße aus 東京.mp3", 1000);
     feeds.push_back(feed("Sendung A", {first}, 1));
+    reconcile_feed(feeds.front(), std::vector<DevicePodcastTrack>{});
+    require(feeds.front().episodes.front().downloaded_path == first.downloaded_path,
+            "Reconciliation dropped a downloaded episode on a Unicode path");
     auto missing = episode("ep-2", kNow - 3600);
     feeds.push_back(feed("Sendung B", {missing}, 1));
     {

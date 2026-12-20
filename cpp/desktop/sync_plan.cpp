@@ -4,6 +4,7 @@
 // The full sync setup lives here too: SyncSettingsDialog (QDialog) with the
 // music mode, the podcast mode, the folder list and the mode explanation.
 #include "sync_plan.hpp"
+#include "playlist_file.hpp"
 #include "design.hpp"
 #include "podcast_plan.hpp"
 #include <QComboBox>
@@ -51,7 +52,7 @@ std::uint64_t downloaded_size(const PodcastEpisode& episode, bool& present) {
     present = false;
     if (episode.downloaded_path.empty()) return 0;
     std::error_code error;
-    const std::filesystem::path file(episode.downloaded_path);
+    const auto file = path_from_utf8(episode.downloaded_path);
     if (!std::filesystem::is_regular_file(file, error) || error) return 0;
     present = true;
     const auto size = std::filesystem::file_size(file, error);
