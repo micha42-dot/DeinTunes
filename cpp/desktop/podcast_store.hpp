@@ -37,6 +37,7 @@ PodcastFeed merge_fetched_feed(const PodcastFeed& existing, const PodcastFeed& f
 std::filesystem::path local_podcast_directory(const std::filesystem::path& library_directory);
 std::filesystem::path local_podcast_subscriptions_path(const std::filesystem::path& library_directory);
 std::vector<PodcastFeed> load_local_subscriptions(const std::filesystem::path& library_directory);
+bool podcast_episode_has_download(const PodcastEpisode& episode);
 
 // Writes the host document: every episode instead of only the ones with local
 // state, `ipod_db_track_id` zeroed and a transient status resolved against the

@@ -3242,6 +3242,9 @@ void podcast_series_window_workflow() {
     auto* tree = window.findChild<QTreeView*>("podcastPageTree");
     auto* list = window.findChild<QListWidget*>("libraryPodcastShows");
     auto* subscribe = window.findChild<QPushButton*>("podcastPageSubscribe");
+    require(window.findChild<QLabel*>("libraryPodcastSection")->text() == QStringLiteral("PODCASTS") &&
+                window.findChild<QPushButton*>("podcastModeShows")->text() == QStringLiteral("Podcasts"),
+            "The podcast list and grouped view should both use the same label");
     require(subscribe && subscribe->isVisible() && subscribe->text() == QStringLiteral("Neues Podcast-Abo…") &&
                 subscribe->parentWidget() == list->parentWidget() &&
                 subscribe->geometry().bottom() < list->geometry().top(),
@@ -3406,33 +3409,51 @@ void podcast_series_window_workflow() {
     verify(1, 1);
     auto* feed_table = window.findChild<QTableView*>("podcastFeeds");
     feed_table->setCurrentIndex(feed_table->model()->index(0, 0));
-    QTimer::singleShot(0, &window, [] {
-        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
-            box->button(QMessageBox::Yes)->click();
+    bool offered_retention = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (!box) return;
+        for (auto* button : box->buttons()) {
+            if (button->text() == QStringLiteral("Downloads behalten")) offered_retention = true;
+        }
+        for (auto* button : box->buttons()) {
+            if (button->text() == QStringLiteral("Downloads löschen")) {
+                button->click();
+                return;
+            }
+        }
+        box->reject();
     });
     window.findChild<QAction*>("podcastRemoveAction")->trigger();
-    require(QTest::qWaitFor([&] { return list->count() == 2; }, 5000), "The earlier subscription was not removed");
+    require(offered_retention && QTest::qWaitFor([&] { return list->count() == 2; }, 5000),
+            "The earlier subscription did not offer to keep its episodes or remove the entry");
     verify(0, 1);
     require(list->currentItem()->text() == "Show 2", "Removing another subscription changed the selected show");
     require(QFile::exists(other_path) && QFile::exists(imported_path),
             "Unsubscribing removed a shared download or imported episode");
 
-    const auto unsubscribe = [&](QMessageBox::StandardButton answer) {
+    const auto podcast_menu_action = [&](const QString& name, const QString& answer) {
         bool entry_found = false, confirmation_found = false;
         QTimer::singleShot(0, &window, [&] {
             auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
             if (!menu) return;
             for (auto* action : menu->actions()) {
-                if (action->text() != QStringLiteral("Abo beenden und Downloads löschen…") || !action->isEnabled())
-                    continue;
+                if (action->text() != name || !action->isEnabled()) continue;
                 entry_found = true;
                 QTimer::singleShot(0, &window, [&] {
-                    if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
-                        confirmation_found = box->text().contains("Show 2") &&
-                            box->informativeText().contains("Download-Ordner") &&
-                            box->defaultButton() == box->button(QMessageBox::No);
-                        box->button(answer)->click();
+                    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                    if (!box) return;
+                    auto* cancel = box->button(QMessageBox::Cancel);
+                    auto* chosen = cancel;
+                    if (!answer.isEmpty()) {
+                        chosen = nullptr;
+                        for (auto* button : box->buttons())
+                            if (button->text() == answer) chosen = button;
                     }
+                    confirmation_found = box->text().contains("Show 2") &&
+                        box->defaultButton() == cancel && chosen;
+                    if (chosen) chosen->click();
+                    else box->reject();
                 });
                 menu->close();
                 action->trigger();
@@ -3441,13 +3462,33 @@ void podcast_series_window_workflow() {
             menu->close();
         });
         list->customContextMenuRequested(list->visualItemRect(list->item(1)).center());
-        require(entry_found && confirmation_found, "The series context menu lacks a confirmed unsubscribe");
+        require(entry_found && confirmation_found, "The podcast command did not offer the expected confirmation");
     };
-    unsubscribe(QMessageBox::No);
+    const auto unsubscribe = QStringLiteral("Abo beenden…");
+    podcast_menu_action(unsubscribe, {});
     require(list->count() == 2 && QFile::exists(other_path), "Cancelling unsubscribe removed a feed or file");
-    unsubscribe(QMessageBox::Yes);
+    podcast_menu_action(unsubscribe, QStringLiteral("Downloads behalten"));
+    require(QTest::qWaitFor([&] {
+                return list->item(1) && list->item(1)->toolTip().contains(QStringLiteral("Abo beendet"));
+            }, 5000), "The retained podcast does not show its ended subscription");
+    const auto retained = load_local_subscriptions(fs_path(library));
+    require(retained.size() == 2 && !retained[1].subscribed && retained[1].episodes.size() == 1 &&
+                retained[1].episodes.front().downloaded_path == other_path.toStdString() &&
+                QFile::exists(other_path),
+            "Keeping downloads lost the file or failed to persist the unsubscribed podcast");
+    list->setCurrentRow(1);
+    verify(1, 1);
+    window.findChild<QPushButton*>("podcastModeLoaded")->click();
+    settle(window);
+    require(model->rowCount() == 1 && model->index(0, 0).data(PodcastTreeModel::PlayableRole).toBool() &&
+                !model->index(0, 0).data(PodcastTreeModel::DownloadableRole).toBool(),
+            "A retained download cannot be played in the Downloaded Podcasts view");
+    window.findChild<QPushButton*>("podcastModeShows")->click();
+    settle(window);
+    const auto remove = QStringLiteral("Aus Mediathek entfernen");
+    podcast_menu_action(remove + QChar(0x2026), remove);
     require(QTest::qWaitFor([&] { return list->count() == 1 && !QFile::exists(other_path); }, 5000),
-            "Unsubscribing did not remove the download and the series");
+            "Removing the retained podcast did not remove the download and the entry");
     const auto remaining = load_local_subscriptions(fs_path(library));
     require(remaining.size() == 1 && remaining.front().feed_url == feeds[1].feed_url &&
                 QFile::exists(artwork) && device_db.open(QIODevice::ReadOnly),

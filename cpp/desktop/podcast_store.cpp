@@ -18,7 +18,7 @@ namespace {
 [[noreturn]] void fail(const std::string& what) { throw std::runtime_error(what); }
 
 bool has_local_state(const PodcastEpisode& episode) {
-    return episode.status == podcast_status_downloaded || episode.status == podcast_status_downloading ||
+    return !episode.downloaded_path.empty() || episode.status == podcast_status_downloaded || episode.status == podcast_status_downloading ||
            episode.status == podcast_status_on_ipod || episode.play_count > 0 || episode.last_played > 0 ||
            episode.listened_override.has_value() || episode.disliked || episode.archived;
 }
@@ -130,6 +130,7 @@ PodcastFeed feed_from_json(const QJsonObject& row) {
     const auto method = text_of(row, "clear_method");
     if (!method.empty()) feed.clear_method = method;
     feed.favorite = row.value(QLatin1String("favorite")).toBool(false);
+    feed.subscribed = row.value(QLatin1String("subscribed")).toBool(true);
     for (const auto& value : row.value(QLatin1String("episodes")).toArray())
         if (value.isObject()) feed.episodes.push_back(episode_from_json(value.toObject()));
     return feed;
@@ -151,12 +152,7 @@ QJsonObject local_episode_to_json(const PodcastEpisode& episode) {
     row.insert("ipod_db_track_id", 0);
     auto status = episode.status;
     if (status == podcast_status_on_ipod || status == podcast_status_downloading) {
-        std::error_code error;
-        const bool present = !episode.downloaded_path.empty() &&
-                             std::filesystem::is_regular_file(
-                                 path_from_utf8(episode.downloaded_path), error) &&
-                             !error;
-        status = present ? std::string(podcast_status_downloaded)
+        status = podcast_episode_has_download(episode) ? std::string(podcast_status_downloaded)
                          : std::string(podcast_status_not_downloaded);
     }
     row.insert("status", QString::fromStdString(status));
@@ -168,6 +164,7 @@ QJsonObject local_feed_to_json(const PodcastFeed& feed) {
     // description the host store keeps at the feed level (local_store.py:226-227).
     auto row = feed_to_json(feed);
     row.insert("description", QString::fromStdString(feed.description));
+    if (!feed.subscribed) row.insert("subscribed", false);
     QJsonArray episodes;
     for (const auto& episode : feed.episodes) episodes.append(local_episode_to_json(episode));
     row.insert("episodes", episodes);
@@ -265,6 +262,12 @@ std::vector<PodcastFeed> load_local_subscriptions(const std::filesystem::path& l
     std::error_code error;
     if (!std::filesystem::is_regular_file(file, error) || error) return {};
     return feeds_of(read_document(file));
+}
+
+bool podcast_episode_has_download(const PodcastEpisode& episode) {
+    std::error_code error;
+    return !episode.downloaded_path.empty() &&
+           std::filesystem::is_regular_file(path_from_utf8(episode.downloaded_path), error);
 }
 
 void save_local_subscriptions(const std::filesystem::path& library_directory,

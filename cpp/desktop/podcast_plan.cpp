@@ -223,6 +223,7 @@ PodcastSlotPlan plan_podcast_slots(const std::vector<PodcastFeed>& feeds,
     PodcastSlotPlan plan;
     for (std::size_t feed_at = 0; feed_at < feeds.size(); ++feed_at) {
         const auto& feed = feeds[feed_at];
+        if (!feed.subscribed) continue;
         // Only episodes linked to a real device track take part.
         OnDevice on_device;
         for (std::size_t at = 0; at < feed.episodes.size(); ++at) {

@@ -66,7 +66,7 @@ std::string remove_feed_downloads(const std::filesystem::path& directory,
             shared.contains(download_key(file))) continue;
         QFile download(file);
         if (!download.remove() && QFileInfo::exists(file))
-            return (QStringLiteral("Der Download „%1“ konnte nicht gelöscht werden. Das Abo bleibt bestehen.")
+            return (QStringLiteral("Der Download „%1“ konnte nicht gelöscht werden. Der Podcast bleibt in der Mediathek.")
                 .arg(info.fileName())).toStdString();
         clear_download(episode);
     }
@@ -324,6 +324,7 @@ void PodcastCatalog::subscribe(const std::string& url, const std::string& artwor
         // Subscribing and refreshing share one path: an entry with the same URL
         // is merged, so local state survives a re-subscribe.
         auto fetched = existing ? fetch_feed(url, existing) : fetch_feed(url);
+        fetched.subscribed = true;
         // The show's picture is cached next to the subscriptions, exactly like the
         // reference after a fetch (podcastBrowser.py:2618 store.cache_feed_artwork). A
         // failed download leaves the show without a picture instead of failing the task.
@@ -349,10 +350,7 @@ void PodcastCatalog::subscribe(const std::string& url, const std::string& artwor
 
 void PodcastCatalog::refresh(int index) {
     const auto existing = feed(index);
-    if (!existing) return;
-    // A show the device merely carries has no address to fetch; it is not a
-    // subscription (PodcastFeed::device_only).
-    if (existing->feed_url.empty()) return;
+    if (!existing || !existing->has_subscription()) return;
     launch(PodcastTask::fetching, index, -1, [this, index, url = existing->feed_url,
                                               wanted = *existing](std::stop_token) {
         auto fetched = fetch_feed(url, wanted);
@@ -382,12 +380,11 @@ void PodcastCatalog::refresh_all() {
     // that is what made the window crawl.
     if (feed_count() == 0) return;
     launch(PodcastTask::fetching, -1, -1, [this](std::stop_token stop) {
-        const auto feeds = snapshot_feeds();
+        auto feeds = snapshot_feeds();
+        std::erase_if(feeds, [](const PodcastFeed& feed) { return !feed.has_subscription(); });
         int refreshed = 0;
         for (const auto& wanted : feeds) {
             if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
-            // Shows the device carries have no feed address (device_only).
-            if (wanted.feed_url.empty()) continue;
             try {
                 auto fetched = fetch_feed(wanted.feed_url, wanted);
                 // Same as a single refresh (:2618): the picture is cached per feed, and
@@ -417,25 +414,34 @@ void PodcastCatalog::refresh_all() {
 }
 
 
-void PodcastCatalog::remove(int index, bool remove_downloads) {
+void PodcastCatalog::remove(int index, PodcastRemoval removal) {
     const auto existing = feed(index);
     if (!existing) return;
     launch(PodcastTask::saving, index, -1,
-           [this, index, url = existing->feed_url, remove_downloads](std::stop_token stop) {
+           [this, index, url = existing->feed_url, removal](std::stop_token stop) {
         auto updated = snapshot_feeds();
         if (index < 0 || index >= static_cast<int>(updated.size()) || updated[index].feed_url != url)
             throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
         std::string failure;
-        if (remove_downloads) {
+        if (removal != PodcastRemoval::subscription) {
             std::filesystem::path directory;
             {
                 std::lock_guard lock(mutex_);
                 if (!local_) throw std::invalid_argument("Local downloads require the PC podcast catalogue.");
                 directory = root_ / "downloads";
             }
-            failure = remove_feed_downloads(directory, updated, index, stop);
+            if (removal == PodcastRemoval::delete_downloads)
+                failure = remove_feed_downloads(directory, updated, index, stop);
         }
-        if (failure.empty()) remove_feed(updated, url);
+        auto& feed = updated[index];
+        if (removal == PodcastRemoval::keep_downloads) {
+            std::erase_if(feed.episodes, [](const PodcastEpisode& episode) {
+                return !podcast_episode_has_download(episode);
+            });
+            feed.subscribed = false;
+        }
+        if (failure.empty() && (removal != PodcastRemoval::keep_downloads || feed.episodes.empty()))
+            remove_feed(updated, url);
         store(updated);
         {
             std::lock_guard lock(mutex_);
@@ -488,6 +494,7 @@ void PodcastCatalog::download_many(std::vector<PodcastEpisodeIndex> rows,
                     waiting_.pop_front();
                     const auto& feed = feeds_.at(row.feed);
                     const int id = progress_.current++;
+                    if (!feed.subscribed) continue;
                     // A shared partial file must never have two writers, even
                     // for callers outside the window. Keep submission ids stable.
                     if (!seen.insert(podcast_download_identity(feed.episodes.at(row.episode))).second) continue;
@@ -589,6 +596,14 @@ void PodcastCatalog::change_episodes(std::vector<PodcastEpisodeIndex> rows, Epis
         }
         // Persist completed removals even when a later file is locked or the user cancels.
         if (completed) {
+            if (change == EpisodeChange::remove_download) {
+                for (auto& feed : updated) {
+                    if (!feed.subscribed)
+                        std::erase_if(feed.episodes, [](const PodcastEpisode& episode) {
+                            return episode.downloaded_path.empty();
+                        });
+                }
+            }
             store(updated);
             std::lock_guard lock(mutex_);
             feeds_.swap(updated);

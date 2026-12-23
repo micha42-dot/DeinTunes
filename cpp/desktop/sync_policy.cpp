@@ -500,7 +500,7 @@ QString sync_dialog_session_mode(bool english) {
 
 QString sync_dialog_rules_mode(bool english) {
     return english ? QStringLiteral("Apply podcast show rules")
-                   : QStringLiteral("Podcast-Reihenregeln anwenden");
+                   : QStringLiteral("Podcast-Regeln anwenden");
 }
 
 QStringList sync_dialog_music_modes(bool english) {
@@ -553,7 +553,7 @@ QString sync_dialog_explanation(bool english) {
                                     "Diese Sitzung: nur seit dem Programmstart neu hinzugekommene Dateien erg\u00e4nzen; "
                                     "nichts ersetzen oder l\u00f6schen. Neu gew\u00e4hlte Ordner werden ab dem Speichern beobachtet.\n"
                                     "\n"
-                                    "Podcast-Reihenregeln: Episodenanzahl, Reihenfolge und optionale Regeln wie "
+                                    "Podcast-Regeln: Episodenanzahl, Reihenfolge und optionale Regeln wie "
                                     "\u201egeh\u00f6rt \u2192 entfernen\u201c aus den Reiheneinstellungen anwenden. "
                                     "Diese Regeln gelten ausschlie\u00dflich in diesem Modus.");
 }

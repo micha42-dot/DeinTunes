@@ -296,6 +296,36 @@ void checks(const fs::path& base) {
                 read_all(downloaded_file) == audio,
             "Redownloading must restore the file and preserve the device status");
 
+    // Kept PC episodes survive opening the catalogue again and merge on re-subscribe.
+    const auto library = base / "library";
+    auto kept_feed = catalog.feeds().front();
+    kept_feed.artwork_path.clear();
+    save_local_subscriptions(library, std::vector<PodcastFeed>{kept_feed});
+    PodcastCatalog local;
+    require(local.open_local(library, error) && local.feeds().front().has_subscription(),
+            "An old-format subscription must remain active");
+    local.remove(0, PodcastRemoval::keep_downloads);
+    const auto kept = wait_for(local);
+    require(kept && kept->task == PodcastTask::done && local.open_local(library, error),
+            "Keeping and reopening downloaded episodes failed");
+    const auto archive = local.feeds();
+    require(archive.size() == 1 && !archive.front().has_subscription() &&
+                archive.front().episodes.size() == 1 && read_all(downloaded_file) == audio,
+            "The library copy included episodes without downloads or lost the downloaded file");
+    local.refresh_all();
+    const auto refreshed_archive = wait_for(local);
+    require(refreshed_archive && refreshed_archive->message == "0/0" &&
+                local.feeds().front().episodes.size() == 1,
+            "Refreshing all subscriptions fetched a podcast with an ended subscription");
+    local.subscribe(kept_feed.feed_url);
+    const auto resubscribed = wait_for(local);
+    require(resubscribed && resubscribed->task == PodcastTask::done, "Re-subscribing failed");
+    const auto rejoined = local.feeds();
+    require(rejoined.size() == 1 && rejoined.front().has_subscription() &&
+                rejoined.front().episodes.size() == 2 &&
+                rejoined.front().episodes.front().downloaded_path == archive.front().episodes.front().downloaded_path,
+            "Re-subscribing duplicated the podcast or lost its kept download");
+
     // ── remove ───────────────────────────────────────────────────────────
     catalog.remove(0);
     const auto removed = wait_for(catalog);

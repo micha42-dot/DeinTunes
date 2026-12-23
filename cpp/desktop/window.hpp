@@ -402,8 +402,8 @@ private:
     void refreshAllPodcasts();
     void downloadPodcast();
     void removePodcast();
-    void addPodcastUnsubscribeAction(QMenu* menu, int feed_row);
-    void unsubscribePodcast(const std::string& feed_url);
+    void addPodcastMembershipAction(QMenu* menu, int feed_row);
+    void changeLocalPodcastMembership(const std::string& feed_url);
     // Edits the storage rules of the selected subscription (slots, fill mode,
     // clearing) and saves them on the device.
     void editPodcastSettings();

@@ -518,7 +518,7 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
             return duration_minutes_label(episode->duration_seconds, english_);
         if (role == ExpandedRole) return cardExpanded(place.feed, place.episode);
         if (role == PlayableRole) return !episode->downloaded_path.empty();
-        if (role == DownloadableRole) return podcast_episode_can_download(*episode);
+        if (role == DownloadableRole) return feed.subscribed && podcast_episode_can_download(*episode);
     }
     if (role != Qt::DisplayRole && role != ShowSummaryRole && role != PlayCountRole)
         return {};

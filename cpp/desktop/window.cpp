@@ -1524,11 +1524,11 @@ Window::Window(bool english) : english_(english) {
                 const auto episodes = podcastRowsOfFeed(show.row());
                 rows.insert(rows.end(), episodes.begin(), episodes.end());
             }
-            auto* send = menu.addAction(text("Geladene Folgen aus %L1 Reihen auf den iPod…",
+            auto* send = menu.addAction(text("Geladene Folgen aus %L1 Podcasts auf den iPod…",
                                               "Send downloads from %L1 shows to the iPod…").arg(shows.size()));
             send->setEnabled(!rows.empty() && deviceRootOf(device_snapshot_).has_value() &&
                              !busy_ && !transfer_->progress().active() && podcasts_ && !podcasts_->progress().active());
-            addPodcastUnsubscribeAction(&menu, index.row());
+            addPodcastMembershipAction(&menu, index.row());
             if (menu.exec(library_podcast_shows_->viewport()->mapToGlobal(point)) == send)
                 transferPodcastRows(std::move(rows), true);
             return;
@@ -2165,7 +2165,7 @@ Window::Window(bool english) : english_(english) {
         const PodcastRow row{place.feed, place.episode};
         if (!episode.downloaded_path.empty())
             playPodcastEpisode(row);
-        else if (podcast_episode_can_download(episode))
+        else if (feed->subscribed && podcast_episode_can_download(episode))
             downloadPodcastRows(std::vector<PodcastRow>{row});
     };
     podcast_delegate->toggle_notes = [this, podcast_delegate](const QModelIndex& index) {
@@ -3041,7 +3041,7 @@ void Window::retranslate() {
     playlist_menu_->setTitle(text("Playlist", "Playlist"));
     playlist_rules_->setText(text("Regeln bearbeiten…", "Edit rules…"));
     playlist_delete_->setText(text("Playlist löschen…", "Delete playlist…"));
-    podcast_row_settings_->setText(text("Podcast-Reiheneinstellungen", "Podcast show settings"));
+    podcast_row_settings_->setText(text("Podcast-Einstellungen", "Podcast settings"));
     marked_menu_->setTitle(text("Lokale Titel für intelligente Playlists", "Local tracks for smart playlists"));
     marked_check_->setText(text("Auswahl markieren", "Check selection"));
     marked_uncheck_->setText(text("Markierung der Auswahl aufheben", "Uncheck selection"));
@@ -3055,11 +3055,11 @@ void Window::retranslate() {
         if (view_device_actions_[index]) view_device_actions_[index]->setText(name);
     }
     podcast_view_menu_->setTitle(text("Podcastdarstellung", "Podcast view"));
-    podcast_series_->setText(text("Podcastreihen", "Podcast shows"));
+    podcast_series_->setText(text("Podcasts", "Podcasts"));
     podcast_latest_->setText(text("Neueste Podcasts", "Latest podcasts"));
     podcast_loaded_->setText(text("Geladene Podcasts", "Downloaded podcasts"));
     podcast_unplayed_->setText(text("Nur ungespielte Folgen", "Only unplayed episodes"));
-    if (podcast_badge_menu_) podcast_badge_menu_->setTitle(text("Zähler bei Podcastreihen", "Podcast show badges"));
+    if (podcast_badge_menu_) podcast_badge_menu_->setTitle(text("Zähler bei Podcasts", "Podcast badges"));
     if (podcast_badge_unplayed_) podcast_badge_unplayed_->setText(text("Ungehört", "Unplayed"));
     if (podcast_badge_not_transferred_)
         podcast_badge_not_transferred_->setText(text("Noch nicht auf diesem iPod", "Not on this iPod"));
@@ -3285,9 +3285,9 @@ void Window::retranslate() {
         library_podcast_back_->setIcon(style::symbol_icon(style::Symbol::back));
         library_podcast_back_->setToolTip(text("Bibliotheksübersicht", "Library overview"));
     }
-    page_label("libraryPodcastSection", "PODCAST-REIHEN", "PODCAST SHOWS");
+    page_label("libraryPodcastSection", "PODCASTS", "PODCASTS");
     if (podcast_mode_shows_)
-        podcast_mode_shows_->setText(text("Reihen", "Shows"));
+        podcast_mode_shows_->setText(text("Podcasts", "Podcasts"));
     if (podcast_library_back_) {
         podcast_library_back_->setText(text("Zur Mediathek-Ansicht", "Back to Library"));
         podcast_library_back_->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Left));
@@ -6811,17 +6811,21 @@ void Window::updatePodcastActions() {
     const auto row = podcast_feed_table_ ? podcast_feed_table_->currentIndex().row() : -1;
     const bool opened = podcasts_ && podcasts_->opened();
     const bool active = podcasts_ && podcasts_->progress().active();
-    const bool has_feed = row >= 0;
+    const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row) : nullptr;
+    const bool has_feed = feed != nullptr;
     const bool has_episode = podcast_episode_table_ && podcast_episode_table_->currentIndex().row() >= 0;
     podcast_subscribe_->setEnabled(opened && !active);
     podcast_subscribe_button_->setEnabled(opened && !active);
     if (auto* page_button = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
         page_button->setEnabled(opened && !active);
     if (podcast_pane_refresh_) podcast_pane_refresh_->setEnabled(opened && !active);
-    podcast_refresh_->setEnabled(opened && has_feed && !active);
-    podcast_refresh_button_->setEnabled(opened && has_feed && !active);
+    const bool can_refresh = opened && !active && feed && feed->has_subscription();
+    podcast_refresh_->setEnabled(opened && !active);
+    podcast_refresh_button_->setEnabled(can_refresh);
     const bool can_remove = opened && has_feed && !active && !podcast_poll_.isActive() &&
                             (!podcast_local_ || !transfer_->progress().active());
+    podcast_remove_->setText(feed && !feed->subscribed ? text("Aus Mediathek entfernen…", "Remove from Library…")
+                                                       : text("Podcast-Abo beenden…", "Unsubscribe from podcast…"));
     podcast_remove_->setEnabled(can_remove);
     podcast_remove_button_->setEnabled(can_remove);
     podcast_settings_button_->setEnabled(opened && has_feed && !active);
@@ -6829,7 +6833,7 @@ void Window::updatePodcastActions() {
                            snapshot_ && snapshot_->database && !snapshot_->host_index;
     podcast_apply_->setEnabled(can_apply);
     podcast_apply_button_->setEnabled(can_apply);
-    const bool can_download = opened && has_feed && has_episode && !download_cancelling_ &&
+    const bool can_download = opened && feed && feed->subscribed && has_episode && !download_cancelling_ &&
                               (!active || podcast_download_running_);
     podcast_download_->setEnabled(can_download);
     podcast_download_button_->setEnabled(can_download);
@@ -6957,10 +6961,11 @@ void Window::syncPodcastPageMode() {
         auto* cover = findChild<QLabel*>("podcastSeriesCover");
         auto* byline = findChild<QLabel*>("podcastSeriesByline");
         cover->setVisible(feed != nullptr);
-        byline->setVisible(feed && !feed->author.empty());
+        byline->setVisible(feed && (!feed->author.empty() || !feed->subscribed));
         if (feed) {
             refresh_series_cover(cover, library_podcast_shows_);
-            byline->setText(QString::fromStdString(feed->author));
+            byline->setText(feed->subscribed ? QString::fromStdString(feed->author)
+                                              : text("Abo beendet", "Unsubscribed"));
             byline->setToolTip(byline->text());
         }
     }
@@ -7057,13 +7062,14 @@ void Window::refreshPodcastShowList() {
             const auto icon = podcastIcon(feed);
             if (!icon.isNull()) item->setIcon(icon);
             const auto author = QString::fromStdString(feed.author);
+            const auto detail = feed.subscribed ? author : text("Abo beendet", "Unsubscribed");
             const auto count_text = feed.episodes.size() == 1
                 ? text("1 Folge", "1 episode")
                 : text("%1 Folgen", "%1 episodes").arg(feed.episodes.size());
             item->setData(LibraryPodcastDelegate::MetadataRole,
-                          author.isEmpty() ? count_text : count_text + QStringLiteral(" · ") + author);
+                          detail.isEmpty() ? count_text : count_text + QStringLiteral(" · ") + detail);
             // The row elides long texts, so the tooltip carries the full title, author and count.
-            item->setToolTip(title + QLatin1Char('\n') + author + QLatin1Char('\n') + count_text);
+            item->setToolTip(title + QLatin1Char('\n') + detail + QLatin1Char('\n') + count_text);
         }
         const auto count = library_podcast_shows_->count();
         const auto pick = previous >= 0 && previous < count ? previous : (count > 0 ? 0 : -1);
@@ -7186,7 +7192,8 @@ void Window::refreshPodcastViews(bool library_files_changed) {
         podcast_change_running_ = false;
     } else {
         std::erase_if(failed_downloads_, [&](const auto& entry) {
-            return !new_rows.contains({false, entry.first});
+            const auto row = new_rows.find({false, entry.first});
+            return row == new_rows.end() || !feeds[row->second].subscribed;
         });
     }
     retry_downloads_->setVisible(!failed_downloads_.empty());
@@ -7604,8 +7611,10 @@ void Window::importPodcastSubscriptions() {
     }
     // Already subscribed addresses stay out of the import (:73-80).
     std::set<QString> known;
-    for (const auto& feed : podcasts_->feeds())
+    for (const auto& feed : podcasts_->feeds()) {
+        if (!feed.has_subscription()) continue;
         if (const auto key = feed_key(QString::fromStdString(feed.feed_url))) known.insert(*key);
+    }
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("podcastImportDialog"));
     dialog.setWindowTitle(text("Podcast-Abos importieren", "Import podcast subscriptions"));
@@ -7719,10 +7728,9 @@ void Window::refreshPodcast() {
         podcast_feed_table_->setCurrentIndex(podcast_feeds_->index(0, 0));
     const auto row = podcast_feed_table_->currentIndex().row();
     if (row < 0) return;
-    if (const auto wanted = podcasts_->feed(row); wanted && wanted->feed_url.empty()) {
+    if (const auto* wanted = podcast_feeds_->feed(row); !wanted || !wanted->has_subscription()) {
         // A show the device carries without a subscription: there is nothing to fetch.
-        setPodcastStatus(text("Diese Sendung liegt nur auf dem iPod — sie hat keine Feed-Adresse.",
-                              "This show only lives on the iPod - it has no feed address."));
+        setPodcastStatus(text("Für diesen Podcast gibt es kein aktives Abo.", "This podcast has no active subscription."));
         return;
     }
     podcasts_->refresh(row);
@@ -7740,11 +7748,10 @@ void Window::refreshAllPodcasts() {
     // rebuilds the lists once afterwards (:2651 _refresh_feed_list). The port's per-feed
     // chain stored the complete subscription document and rebuilt the episode tree after
     // every single feed, which is what made the window crawl.
-    // Only real subscriptions can be refreshed: a show the device merely carries has
-    // no feed address (PodcastFeed::device_only).
+    // Archived podcasts and shows carried only on the iPod have no active subscription.
     int count = 0;
     for (int row = 0; row < podcast_feeds_->rowCount(); ++row)
-        if (!podcast_feeds_->feed(row)->feed_url.empty()) ++count;
+        if (podcast_feeds_->feed(row)->has_subscription()) ++count;
     if (count == 0) {
         setPodcastStatus(text("Keine Abos zum Aktualisieren", "No subscriptions to refresh"));
         return;
@@ -7783,7 +7790,7 @@ void Window::removePodcast() {
     const auto feed = podcast_feeds_->feed(row);
     if (!feed) return;
     if (podcast_local_) {
-        unsubscribePodcast(feed->feed_url);
+        changeLocalPodcastMembership(feed->feed_url);
         return;
     }
     if (feed->device_only || feed->feed_url.empty()) {
@@ -7816,17 +7823,18 @@ void Window::removePodcast() {
     podcast_poll_.start();
 }
 
-void Window::addPodcastUnsubscribeAction(QMenu* menu, int feed_row) {
+void Window::addPodcastMembershipAction(QMenu* menu, int feed_row) {
     const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(feed_row) : nullptr;
     if (!feed || feed->device_only || feed->feed_url.empty()) return;
     menu->addSeparator();
-    auto* action = menu->addAction(text("Abo beenden und Downloads löschen…", "Unsubscribe and delete downloads…"));
+    auto* action = menu->addAction(feed->subscribed ? text("Abo beenden…", "Unsubscribe…")
+                                                   : text("Aus Mediathek entfernen…", "Remove from Library…"));
     action->setEnabled(podcasts_ && podcasts_->opened() && !podcast_poll_.isActive() &&
                        !podcasts_->progress().active() && !transfer_->progress().active());
-    connect(action, &QAction::triggered, this, [this, url = feed->feed_url] { unsubscribePodcast(url); });
+    connect(action, &QAction::triggered, this, [this, url = feed->feed_url] { changeLocalPodcastMembership(url); });
 }
 
-void Window::unsubscribePodcast(const std::string& feed_url) {
+void Window::changeLocalPodcastMembership(const std::string& feed_url) {
     const auto ready = [this] {
         return podcast_local_ && podcasts_ && podcasts_->opened() && !podcast_poll_.isActive() &&
                !podcasts_->progress().active() && !transfer_->progress().active();
@@ -7844,23 +7852,47 @@ void Window::unsubscribePodcast(const std::string& feed_url) {
     const auto* feed = podcast_feeds_->feed(row);
     if (!feed) return;
 
-    QMessageBox confirm(QMessageBox::Warning, text("Podcast-Abo beenden", "Unsubscribe from podcast"),
-        text("Abo für „%1“ beenden?", "Unsubscribe from “%1”?")
-            .arg(QString::fromStdString(feed->title.empty() ? feed_url : feed->title)),
-        QMessageBox::Yes | QMessageBox::No, this);
+    const bool subscribed = feed->subscribed;
+    const bool has_downloads = std::ranges::any_of(feed->episodes, podcast_episode_has_download);
+    const auto title = QString::fromStdString(feed->title.empty() ? feed_url : feed->title);
+    QMessageBox confirm(QMessageBox::Question,
+        subscribed ? text("Podcast-Abo beenden", "Unsubscribe from podcast")
+                   : text("Aus Mediathek entfernen", "Remove from Library"),
+        (subscribed ? text("Abo für „%1“ beenden?", "Unsubscribe from “%1”?")
+                    : text("„%1“ aus der Mediathek entfernen?", "Remove “%1” from the library?")).arg(title),
+        QMessageBox::Cancel, this);
     confirm.setTextFormat(Qt::PlainText);
-    confirm.setInformativeText(text(
-        "DeinTunes löscht die geladenen Folgen dieser Reihe aus seinem Download-Ordner. "
-        "Importierte Dateien und Kopien auf dem iPod bleiben erhalten.",
-        "DeinTunes deletes this show's episodes from its download folder. "
-        "Imported files and copies on the iPod are kept."));
-    confirm.setDefaultButton(QMessageBox::No);
-    if (confirm.exec() != QMessageBox::Yes || !ready() || podcasts_->root() != catalog_root) return;
+    QPushButton* keep = nullptr;
+    QPushButton* remove = nullptr;
+    const auto deletion_info = text("Beim Löschen werden die Dateien aus dem Download-Ordner von DeinTunes entfernt. "
+                                    "Importierte Originale, gemeinsam genutzte Dateien und iPod-Kopien bleiben erhalten.",
+                                    "Deleting removes the files from the DeinTunes download folder. "
+                                    "Imported originals, shared files and iPod copies are kept.");
+    if (subscribed && has_downloads) {
+        confirm.setInformativeText(text("Möchtest du die geladenen Folgen in deiner Mediathek behalten?",
+                                        "Keep the downloaded episodes in your library?") +
+                                   QLatin1Char('\n') + deletion_info);
+        keep = confirm.addButton(text("Downloads behalten", "Keep Downloads"), QMessageBox::AcceptRole);
+        remove = confirm.addButton(text("Downloads löschen", "Delete Downloads"), QMessageBox::DestructiveRole);
+    } else {
+        if (has_downloads) confirm.setInformativeText(deletion_info);
+        remove = confirm.addButton(subscribed ? text("Abo beenden", "Unsubscribe")
+                                              : text("Aus Mediathek entfernen", "Remove from Library"),
+                                   QMessageBox::DestructiveRole);
+    }
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    confirm.exec();
+    const auto* choice = confirm.clickedButton();
+    if (!choice || (choice != keep && choice != remove) || !ready() || podcasts_->root() != catalog_root) return;
     row = find_row();
-    if (row < 0) return;
+    feed = podcast_feeds_->feed(row);
+    if (!feed || feed->subscribed != subscribed) return;
 
-    podcasts_->remove(row, true);
-    podcast_change_message_ = text("Podcast-Abo beendet.", "Unsubscribed from podcast.");
+    const auto removal = choice == keep ? PodcastRemoval::keep_downloads
+                       : has_downloads ? PodcastRemoval::delete_downloads : PodcastRemoval::subscription;
+    podcasts_->remove(row, removal);
+    podcast_change_message_ = subscribed ? text("Podcast-Abo beendet.", "Unsubscribed from podcast.")
+                                         : text("Podcast aus der Mediathek entfernt.", "Podcast removed from the library.");
     podcast_change_running_ = true;
     podcast_progress_->setRange(0, 0);
     podcast_progress_->show();
@@ -11023,7 +11055,7 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
         const auto* feed = podcast_feeds_->feed(row.feed);
         if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size())) continue;
         const auto& episode = feed->episodes[row.episode];
-        if (!podcast_episode_can_download(episode) ||
+        if (!feed->subscribed || !podcast_episode_can_download(episode) ||
             !download_keys_.insert(podcast_download_identity(episode)).second) continue;
         const auto title = QString::fromStdString(episode.title.empty() ? feed->title : episode.title);
         auto* item = new QListWidgetItem(title, list);
@@ -11058,17 +11090,6 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
     updatePodcastQueue(podcasts_->progress());
 }
 
-namespace {
-// A row counts as downloaded when the catalogue holds a readable file for it - the same
-// test the transfer uses (podcastTree.py:212 `_has_download`).
-bool podcast_episode_has_download(const PodcastEpisode& episode) {
-    if (episode.downloaded_path.empty()) return false;
-    std::error_code ignored;
-    return std::filesystem::is_regular_file(path_from_utf8(episode.downloaded_path),
-                                            ignored);
-}
-} // namespace
-
 void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>& rows,
                                       int feed_row, bool whole_show) {
     // podcastTree.py:207-215 / localPodcastBrowser.py:313-320 plus the episode menu of
@@ -11089,7 +11110,7 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
             row.episode >= static_cast<int>(entry->episodes.size()))
             continue;
         const auto& episode = entry->episodes[static_cast<std::size_t>(row.episode)];
-        if (podcast_episode_can_download(episode)) downloadable = true;
+        if (entry->subscribed && podcast_episode_can_download(episode)) downloadable = true;
         if (podcast_episode_has_download(episode)) has_download = true;
     }
     const PodcastEpisode* single_episode = nullptr;
@@ -11166,7 +11187,7 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
     copy_url->setEnabled(feed != nullptr);
     connect(copy_url, &QAction::triggered, this,
             [this, feed_row] { copyPodcastFeedUrl(feed_row); });
-    if (whole_show) addPodcastUnsubscribeAction(menu, feed_row);
+    if (whole_show) addPodcastMembershipAction(menu, feed_row);
 }
 void Window::showPodcastInformation(int feed_row) {
     const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(feed_row) : nullptr;

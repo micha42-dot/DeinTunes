@@ -742,13 +742,13 @@ void check_dialog_copy() {
             "the music modes differ from the reference");
     require(sync_dialog_music_modes(true).size() == 3, "the English music modes are wrong");
     const auto podcasts = sync_dialog_podcast_modes(false);
-    require(podcasts.size() == 4 && podcasts[3].contains(QStringLiteral("Reihenregeln")),
+    require(podcasts.size() == 4 && podcasts[3].contains(QStringLiteral("Podcast-Regeln")),
             "the podcast modes miss the show rules");
     require(sync_dialog_podcast_modes(true).size() == 4, "the English podcast modes are wrong");
     const auto explanation = sync_dialog_explanation(false);
     require(explanation.contains(QStringLiteral("Manuell")) && explanation.contains(QStringLiteral("Spiegeln")) &&
                 explanation.contains(QStringLiteral("Sitzung")) &&
-                explanation.contains(QStringLiteral("Reihenregeln")),
+                explanation.contains(QStringLiteral("Podcast-Regeln")),
             "the German explanation does not name every mode");
     const auto english_explanation = sync_dialog_explanation(true);
     require(english_explanation.contains(QStringLiteral("Manual")) &&

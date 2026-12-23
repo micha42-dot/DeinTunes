@@ -26,10 +26,15 @@ Für eine Sammelübertragung markierst du mit **Strg** einzelne Titel oder mit
 **Umschalt** einen Bereich. Wähle per Rechtsklick **Auf den iPod übertragen…**
 oder ziehe die Auswahl rechts auf die passende iPod-Kategorie. In einer
 gemischten Playlist übernimmt der Rechtsklick die Medienart jedes Eintrags.
-Auch unter **Neueste** und **Geladen** kannst du Folgen verschiedener Reihen
-zusammenstellen. Für ganze Reihen markiere links mehrere Abos und wähle per
-Rechtsklick **Geladene Folgen aus … Reihen auf den iPod…**. Übertragen werden
-nur lokale Downloads. Vor der Bestätigung kannst du die Titelliste prüfen.
+Auch unter **Neueste** und **Geladen** kannst du Folgen verschiedener Podcasts
+zusammenstellen. Für ganze Podcasts markiere links mehrere Einträge und wähle
+per Rechtsklick **Geladene Folgen aus … Podcasts auf den iPod…**. Übertragen
+werden lokale Downloads. Vor der Bestätigung kannst du die Titelliste prüfen.
+
+Beim Beenden eines Podcast-Abos kannst du vorhandene Downloads behalten oder
+löschen. Behaltene Folgen bleiben unter **Podcasts** mit dem Hinweis **Abo
+beendet** abspielbar. Per Rechtsklick auf diesen Eintrag kannst du ihn später
+samt Downloads **aus der Mediathek entfernen**.
 
 Erkennt DeinTunes einen Titel oder eine Folge bereits auf dem iPod, kannst du
 „Überschreiben“ oder „Überspringen“ wählen. „Überschreiben“ ersetzt die Audiodatei.

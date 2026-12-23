@@ -28,6 +28,7 @@ struct PodcastEpisodeIndex {
     int episode = -1;
 };
 enum class EpisodeChange { remove_download, played, unplayed };
+enum class PodcastRemoval { subscription, keep_downloads, delete_downloads };
 inline constexpr int max_parallel_downloads = 20;
 struct EpisodeTransfer {
     std::int64_t received = 0, total = 0;
@@ -92,9 +93,9 @@ public:
     // after each of the feeds rewrote the whole document again and again.
     void suspend_store(bool suspended);
     void flush_store();
-    // Local removal can also delete this feed's files from the PC download cache.
-    // Device catalogue removal keeps downloaded episodes.
-    void remove(int index, bool remove_downloads = false);
+    // The PC library can keep downloaded episodes after unsubscribing.
+    // Device catalogue removal only removes the subscription.
+    void remove(int index, PodcastRemoval removal = PodcastRemoval::subscription);
     // Downloads one episode of a feed into `directory` and stores the new state.
     void download(int feed_index, int episode_index, const std::filesystem::path& directory);
     void download_many(std::vector<PodcastEpisodeIndex> rows, const std::filesystem::path& directory);

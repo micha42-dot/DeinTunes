@@ -52,6 +52,10 @@ struct PodcastFeed {
     // database on every reconciliation — so it is never written to the
     // subscription file (podcastTree.py shows such shows under their group name).
     bool device_only = false;
+    // PC library entry retained after unsubscribing.
+    bool subscribed = true;
+
+    bool has_subscription() const { return subscribed && !device_only && !feed_url.empty(); }
 };
 
 // "3600", "60:00" or "1:00:00" -> seconds; anything else is 0.
