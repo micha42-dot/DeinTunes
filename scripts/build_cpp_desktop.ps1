@@ -7,7 +7,8 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 function Resolve-Tool([string]$Name) {
     $private = Join-Path $projectRoot ".venv\Scripts\$Name.exe"
     if (Test-Path -LiteralPath $private) { return $private }
-    $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue
+    # Hosted runners can have several Python installations. Follow PATH order.
+    $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($command) { return $command.Source }
     throw "$Name is missing (neither .venv nor PATH provides it)"
 }
