@@ -34,6 +34,12 @@ jobs:
         run: ctest --test-dir cpp/build-qt-ci --output-on-failure
       - name: Compare every desktop service with the Python reference
         shell: pwsh
+        # Windows TEMP can use an 8.3 profile alias. Use one long path for the
+        # byte-for-byte playlist fixtures written by Python and the Qt probes.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: |
           $sdk = Join-Path $env:GITHUB_WORKSPACE 'cpp/.cache/qt-sdk/sdk'
           $compiler = Join-Path $sdk 'Tools/mingw1310_64/bin'
