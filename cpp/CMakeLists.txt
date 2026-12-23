@@ -312,6 +312,10 @@ if(BUILD_TESTING)
     target_compile_definitions(media-transfer-tests PRIVATE
         DEINTUNES_VIDEO_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/h264-baseline-aac.mp4")
     target_link_libraries(media-transfer-tests PRIVATE deintunes_ipod_core)
+    if(MINGW)
+        # Exercise staging with the same 1 MiB stack reserve as the MSVC build.
+        target_link_options(media-transfer-tests PRIVATE "-Wl,--stack,1048576")
+    endif()
     add_test(NAME media-probe-space-and-staging COMMAND media-transfer-tests)
     add_executable(media-tags-tests tests/media_tags_test.cpp)
     target_link_libraries(media-tags-tests PRIVATE deintunes_ipod_core)

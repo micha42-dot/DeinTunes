@@ -4,12 +4,12 @@
 #include "deintunes/ipod/media_transfer.hpp"
 #include "deintunes/ipod/unicode_text.hpp"
 #include <algorithm>
-#include <array>
 #include <cstring>
 #include <fstream>
 #include <limits>
 #include <set>
 #include <system_error>
+#include <vector>
 
 namespace deintunes::ipod {
 namespace {
@@ -669,7 +669,8 @@ void copy_verified(const std::filesystem::path& source, const std::filesystem::p
     if (!input) throw std::runtime_error("Cannot open source media file: " + source.string());
     std::ofstream output(target, std::ios::binary | std::ios::trunc);
     if (!output) throw std::runtime_error("Cannot create staged media file: " + target.string());
-    std::array<char, 1U << 20> buffer{};
+    // A 1 MiB buffer alone would exhaust the default Windows thread stack.
+    std::vector<char> buffer(1U << 20);
     std::uintmax_t written = 0;
     while (input) {
         check(stop);
