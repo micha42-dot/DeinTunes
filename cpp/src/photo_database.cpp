@@ -121,22 +121,22 @@ PhotoDatabaseSummary read_photo_database(const std::filesystem::path& device_roo
                     entry.image_id = le32(bytes, at + 16);
                     entry.original_size = le32(bytes, at + 48);
                     // Thumbnails: mhod(2) -> mhni -> mhod(3) shard name.
-                    for (std::size_t child = at + le32(bytes, at + 4);
-                         child + 12 <= at + item_total;) {
-                        const auto child_total = le32(bytes, child + 8);
-                        if (child_total < 12 || child + child_total > at + item_total) break;
-                        const auto block = child + le32(bytes, child + 4);
-                        if (magic(bytes, child, "mhod") && block + 76 <= bytes.size() &&
+                    for (std::size_t mhod_at = at + le32(bytes, at + 4);
+                         mhod_at + 12 <= at + item_total;) {
+                        const auto child_total = le32(bytes, mhod_at + 8);
+                        if (child_total < 12 || mhod_at + child_total > at + item_total) break;
+                        const auto block = mhod_at + le32(bytes, mhod_at + 4);
+                        if (magic(bytes, mhod_at, "mhod") && block + 76 <= bytes.size() &&
                             magic(bytes, block, "mhni")) {
-                            const auto mhod_type = le16(bytes, child + 12);
+                            const auto mhod_type = le16(bytes, mhod_at + 12);
                             const auto format_id = static_cast<std::int32_t>(le32(bytes, block + 16));
                             if (mhod_type == 5 && format_id == 1) {
                                 // The full-resolution block names the picture file.
                                 entry.full_res_size = le32(bytes, block + 24);
                                 for (std::size_t path = block + le32(bytes, block + 4);
-                                     path + 12 <= child + child_total;) {
+                                     path + 12 <= mhod_at + child_total;) {
                                     const auto path_total = le32(bytes, path + 8);
-                                    if (path_total < 12 || path + path_total > child + child_total) break;
+                                    if (path_total < 12 || path + path_total > mhod_at + child_total) break;
                                     if (magic(bytes, path, "mhod") && le16(bytes, path + 12) == 3) {
                                         auto stored = mhod_text(bytes, path, le32(bytes, path + 4), path_total);
                                         if (!stored.empty() && stored.front() == ':') stored.erase(stored.begin());
@@ -159,7 +159,7 @@ PhotoDatabaseSummary read_photo_database(const std::filesystem::path& device_roo
                                 if (thumb.format_id > 1) entry.thumbs.push_back(std::move(thumb));
                             }
                         }
-                        child += child_total;
+                        mhod_at += child_total;
                     }
                     PhotoRecord record;
                     record.image_id = entry.image_id;

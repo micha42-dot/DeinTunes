@@ -21,6 +21,7 @@
 #include <windows.h>
 #include <fcntl.h>
 #include <io.h>
+#include <share.h>
 #include <sys/stat.h>
 #endif
 
@@ -163,9 +164,10 @@ void copy_exclusive(const std::filesystem::path& source, const std::filesystem::
     std::ifstream input(source, std::ios::binary);
     if (!input) throw std::runtime_error("Cannot read staged file: " + source.string());
 #ifdef _WIN32
-    const auto fd = _wopen(target.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY,
-                          _S_IREAD | _S_IWRITE);
-    if (fd < 0) throw std::runtime_error("Cannot create a new device file: " + target.string());
+    int fd = -1;
+    if (_wsopen_s(&fd, target.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY,
+                  _SH_DENYNO, _S_IREAD | _S_IWRITE) != 0)
+        throw std::runtime_error("Cannot create a new device file: " + target.string());
     auto* file = _fdopen(fd, "wb");
     if (!file) _close(fd);
 #else
