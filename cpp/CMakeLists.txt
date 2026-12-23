@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(DeinTunesCore VERSION 0.1.0 LANGUAGES C CXX)
+project(DeinTunesCore VERSION 0.2.0 LANGUAGES C CXX)
 # No C++ module units are used; the portable Clang toolchain has no separate
 # clang-scan-deps binary. Ordinary header dependency tracking remains enabled.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)

@@ -4,6 +4,7 @@
 #include "device_models.hpp"
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 
 namespace deintunes::ipod {
@@ -83,11 +84,14 @@ struct TransferPlan {
     std::vector<TransferEntry> entries; // exactly input order
     std::uintmax_t required_bytes = 0, available_bytes = 0, reserve_bytes = 0;
 };
+// Called once at the start of each file, in input order (zero-based index).
+using TransferFileStarted = std::function<void(std::size_t)>;
 // Verifies every real file, assigns a collision-free device path and checks the
 // free-space budget of the target volume. Nothing is copied and no device file
 // is created or modified.
 TransferPlan plan_transfer(const DatabaseContent& database, const std::filesystem::path& device_root,
-    std::span<const TransferSource> sources, TransferLimits limits = {}, std::stop_token stop = {});
+    std::span<const TransferSource> sources, TransferLimits limits = {}, std::stop_token stop = {},
+    const TransferFileStarted& file_started = {});
 
 struct StagedTransfer {
     std::vector<std::filesystem::path> files; // parallel to plan.entries
@@ -97,5 +101,5 @@ struct StagedTransfer {
 // size. Any failure or cancellation removes every partial copy again. The
 // staged files are payload only; committing them belongs to the device writer.
 StagedTransfer stage_transfer(const TransferPlan& plan, const std::filesystem::path& staging_root,
-    std::stop_token stop = {});
+    std::stop_token stop = {}, const TransferFileStarted& file_started = {});
 } // namespace deintunes::ipod

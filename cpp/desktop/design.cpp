@@ -105,7 +105,9 @@ QWidget:disabled { color: {text_disabled}; }
 #podsyncLibrary, #sidebar { background: {background_alt}; }
 #podsyncLibrary { border-right: 1px solid {border_subtle}; }
 #sidebar { border-left: 1px solid {border_subtle}; }
-#librarySectionLocal, #sidebarSectionDevice, #sidebarSectionMaintenance, #libraryPodcastSection {
+#sidebarDownloads { background: transparent; }
+#sidebarDownloadCounts { color: {text_secondary}; font-size: 9pt; padding: 0 8px; }
+#librarySectionLocal, #sidebarSectionDevice, #sidebarSectionMaintenance, #sidebarSectionDownloads, #libraryPodcastSection {
  color: {text_secondary}; font-size: {font_sidebar_section}pt; font-weight: 600; padding: 4px 8px 2px; }
 QScrollArea#podsyncDevicePane { background: {background_alt}; border: none; }
 QScrollArea { border: none; }

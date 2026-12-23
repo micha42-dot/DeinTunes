@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "transfer.hpp"
+#include "transfer_duplicates.hpp"
+#include "deintunes/ipod/media_replacement.hpp"
 #include "user_error.hpp"
+#include "path_text.hpp"
+#include <QFileInfo>
 #include "cover_art.hpp"
 #include "library_sync_exec.hpp"
 #include "podcast_sync.hpp"
@@ -33,9 +37,20 @@ std::vector<std::uint8_t> load_database(const DeviceInfo& device) {
     if (!device.compressed) return bytes;
     return ipod::decode_itunes_database(bytes).bytes;
 }
+QString item_label(const NewMediaTrack& track, const std::filesystem::path& file) {
+    auto title = QString::fromStdString(track.title).simplified();
+    if (title.isEmpty()) title = qt_path(file.stem());
+    const auto& show = track.show_name.empty() ? track.album : track.show_name;
+    const auto context = QString::fromStdString(
+        track.kind == MediaKind::podcast && !show.empty() ? show : track.artist).simplified();
+    if (!context.isEmpty() && context != title) title += QStringLiteral(" · ") + context;
+    return title;
+}
+
 std::string stage_text(TransferStage stage) {
     switch (stage) {
     case TransferStage::inspecting: return "Gerät wird geprüft…";
+    case TransferStage::duplicate: return "Bereits auf dem iPod";
     case TransferStage::probing: return "Dateien werden geprüft…";
     case TransferStage::staging: return "Dateien werden vorbereitet…";
     case TransferStage::authoring: return "Datenbank wird erzeugt…";
@@ -53,15 +68,29 @@ struct TransferController::Job {
     QStringList reviewed_files;
     std::vector<std::uint32_t> removals;
     std::shared_ptr<const ipod::DatabaseContent> reviewed;
+    QStringList display_names = {};
+    QString label(std::size_t index) const {
+        if (index < static_cast<std::size_t>(display_names.size()) && !display_names[index].isEmpty())
+            return display_names[index];
+        if (index < sources.size()) return item_label(sources[index].metadata, sources[index].file);
+        return QFileInfo(reviewed_files.at(index)).completeBaseName();
+    }
 };
 
-TransferController::TransferController() = default;
+TransferController::TransferController(bool interactive) : interactive_(interactive) {}
+void TransferController::resolve_duplicate(bool replace) {
+    std::lock_guard lock(mutex_);
+    if (progress_.stage != TransferStage::duplicate) return;
+    replace_ = replace;
+    progress_.stage = TransferStage::probing;
+    duplicate_ready_.notify_one();
+}
 TransferController::~TransferController() {
     stop_->request_stop();
     if (worker_.joinable()) worker_.join();
 }
 void TransferController::start(std::filesystem::path device_root, std::vector<std::filesystem::path> files,
-    MediaKind kind, std::shared_ptr<const ipod::DatabaseContent> reviewed) {
+    MediaKind kind, std::shared_ptr<const ipod::DatabaseContent> reviewed, QStringList display_names) {
     std::vector<TransferSource> sources;
     sources.reserve(files.size());
     for (auto& file : files) {
@@ -73,7 +102,7 @@ void TransferController::start(std::filesystem::path device_root, std::vector<st
         // plan_transfer falls back to the filename only for the title.
         sources.push_back(std::move(source));
     }
-    start_job(std::move(device_root), Job{std::move(sources), {}, {}, std::move(reviewed)});
+    start_job(std::move(device_root), Job{std::move(sources), {}, {}, std::move(reviewed), std::move(display_names)});
 }
 void TransferController::start(std::filesystem::path device_root, std::vector<TransferSource> sources) {
     start_job(std::move(device_root), Job{std::move(sources), {}, {}, {}});
@@ -96,6 +125,10 @@ void TransferController::start_job(std::filesystem::path device_root, Job job) {
     progress_ = {};
     progress_.stage = TransferStage::inspecting;
     progress_.files = job.sources.size() + static_cast<std::size_t>(job.reviewed_files.size());
+    if (progress_.files) {
+        progress_.item_number = 1;
+        progress_.item_label = job.label(0);
+    }
     progress_.message = stage_text(TransferStage::inspecting);
     try {
         worker_ = std::thread([this, root = std::move(device_root), job = std::move(job)]() mutable {
@@ -147,20 +180,89 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
         }
         ipod::TransferPlan plan;
         ipod::StagedTransfer staged;
+        std::vector<std::uint32_t> targets; // zero adds a new record, otherwise replace its audio
+        std::map<std::uint32_t, NewMediaTrack> replacements;
         if (!job.sources.empty()) {
             ipod::TransferLimits limits;
             if (device.model) limits.video = ipod::device_video_profile(*device.model);
-            plan = ipod::plan_transfer(*database, device_root, job.sources, limits, stop);
+            plan = ipod::plan_transfer(*database, device_root, job.sources, limits, stop,
+                [&](std::size_t index) {
+                    std::lock_guard lock(mutex_);
+                    progress_.item_number = index + 1;
+                    progress_.item_label = job.label(index);
+                });
+            // The plan now has real embedded tags. Prefer a PC library's display
+            // name if provided, without changing any metadata written to the iPod.
+            job.display_names.resize(plan.entries.size());
+            for (std::size_t i = 0; i < plan.entries.size(); ++i)
+                if (job.display_names[i].isEmpty())
+                    job.display_names[i] = item_label(plan.entries[i].track, plan.entries[i].source);
+            // Resolve every conflict before staging or acquiring the device
+            // lock. Keep entries, labels and approved ids in identical order.
+            const TransferDuplicates existing(*database, stop);
+            std::set<std::uint32_t> decided;
+            std::set<std::filesystem::path> selected;
+            std::size_t skipped = 0;
+            plan.required_bytes = 0;
+            for (std::size_t i = 0; i < plan.entries.size(); ++i) {
+                if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
+                auto& entry = plan.entries[i];
+                if (!selected.insert(entry.source).second) { ++skipped; continue; }
+                const auto match = existing.find(entry.track);
+                if (match.id) {
+                    // A skipped or replaced entry must not also be removed by
+                    // a previously reviewed sync plan.
+                    std::erase(job.removals, match.id);
+                    if (!interactive_ || !decided.insert(match.id).second) { ++skipped; continue; }
+                    std::unique_lock lock(mutex_);
+                    replace_.reset();
+                    progress_.stage = TransferStage::duplicate;
+                    progress_.message = stage_text(progress_.stage);
+                    progress_.item_number = i + 1;
+                    progress_.item_label = job.display_names[i];
+                    progress_.existing_label = match.label;
+                    if (!duplicate_ready_.wait(lock, stop, [&] { return replace_.has_value(); }))
+                        throw std::runtime_error("Abgebrochen");
+                    progress_.existing_label.clear();
+                    if (!*replace_) { ++skipped; continue; }
+                    entry.cover_art.clear(); // keep the existing artwork link
+                }
+                plan.required_bytes += entry.facts.size_bytes;
+                const auto next = targets.size();
+                if (next != i) {
+                    plan.entries[next] = std::move(entry);
+                    job.display_names[next] = std::move(job.display_names[i]);
+                }
+                targets.push_back(match.id);
+            }
+            plan.entries.resize(targets.size());
+            job.display_names.resize(targets.size());
             {
                 std::lock_guard lock(mutex_);
+                progress_.skipped = skipped;
                 progress_.bytes = plan.required_bytes;
                 progress_.files = plan.entries.size();
+                if (plan.entries.empty()) {
+                    progress_.item_label.clear();
+                    progress_.item_number = 0;
+                    if (job.removals.empty()) {
+                        progress_.stage = TransferStage::done;
+                        progress_.message = "Übertragung übersprungen";
+                        return;
+                    }
+                }
             }
+        }
+        if (!plan.entries.empty()) {
             staging = std::make_unique<QTemporaryDir>(QDir::temp().filePath(QStringLiteral("deintunes-staging-XXXXXX")));
             if (!staging->isValid()) throw std::runtime_error("Cannot create the transfer staging directory");
             const auto directory = std::filesystem::path(staging->path().toStdU16String());
             publish(TransferStage::staging);
-            staged = ipod::stage_transfer(plan, directory, stop);
+            staged = ipod::stage_transfer(plan, directory, stop, [&](std::size_t index) {
+                std::lock_guard lock(mutex_);
+                progress_.item_number = index + 1;
+                progress_.item_label = job.display_names[index];
+            });
         }
         // Cover art: only when the device model is known and a file carries a
         // picture. Decoding problems never block the media transfer; the tracks
@@ -192,9 +294,16 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
         publish(TransferStage::authoring);
         std::vector<NewMediaTrack> tracks;
         tracks.reserve(plan.entries.size());
-        for (const auto& entry : plan.entries) {
-            auto track = entry.track;
+        std::size_t cover_index = 0;
+        for (std::size_t i = 0; i < plan.entries.size(); ++i) {
+            auto& entry = plan.entries[i];
+            if (targets[i]) {
+                replacements.emplace(targets[i], std::move(entry.track));
+                continue;
+            }
+            auto track = std::move(entry.track);
             if (artwork_id && &entry == &*with_cover) {
+                cover_index = tracks.size();
                 track.artwork_id = artwork_id;
                 track.artwork_size = artwork_size;
             }
@@ -211,6 +320,12 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
         request.staged_files = std::move(staged.files);
         for (const auto& entry : plan.entries) request.device_locations.push_back(entry.device_location);
         auto final_database = draft.database;
+        if (!replacements.empty()) {
+            auto replaced = ipod::prepare_media_replacements(
+                final_database ? *final_database : *database, replacements, options);
+            final_database = std::move(replaced.database);
+            request.remove_locations = std::move(replaced.previous_locations);
+        }
         if (!job.removals.empty()) {
             ipod::MediaRemovalOptions removal_options(now);
             removal_options.device_time = options.device_time;
@@ -233,8 +348,7 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
             // The database already links this ID, so a failure here must abort
             // the commit instead of leaving a dangling artwork reference.
             if (draft.tracks.empty()) throw UserError("transfer/artwork-unassigned", "Artwork ohne zugeordneten Titel");
-            const auto at = static_cast<std::size_t>(with_cover - plan.entries.begin());
-            auto cover = ipod::prepare_cover_art(device, draft.tracks.at(at).track_persistent_id,
+            auto cover = ipod::prepare_cover_art(device, draft.tracks.at(cover_index).track_persistent_id,
                                                  cover_targets, 64ULL * 1024 * 1024, stop);
             if (cover.image_id != artwork_id)
                 throw UserError("transfer/artwork-changed",
@@ -242,16 +356,31 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
             for (auto& file : cover.files) request.artwork.push_back(std::move(file));
             cover_note = " (mit Cover)";
         }
-        publish(TransferStage::committing);
+        {
+            std::lock_guard lock(mutex_);
+            progress_.stage = TransferStage::committing;
+            progress_.message = stage_text(progress_.stage);
+            if (!job.display_names.isEmpty()) {
+                progress_.item_number = 1;
+                progress_.item_label = job.display_names.front();
+            }
+        }
         const auto result = ipod::commit_transfer(device, request, stop,
-            [this](std::size_t files, std::uintmax_t bytes) {
+            [this, &job](std::size_t files, std::uintmax_t bytes) {
                 std::lock_guard lock(mutex_);
+                // During copy, files counts fully committed payloads. Keep the
+                // last title visible while the database itself is published.
+                if (files != progress_.files_done && files < progress_.files) {
+                    progress_.item_number = files + 1;
+                    progress_.item_label = job.display_names[files];
+                }
                 progress_.files_done = files;
                 progress_.bytes_done = bytes;
             });
         staging.reset();
         std::lock_guard lock(mutex_);
-        progress_.files_removed = result.files_removed;
+        progress_.replaced = replacements.size();
+        progress_.files_removed = std::min(result.files_removed, job.removals.size());
         progress_.cleanup_failures = result.cleanup_errors.size();
         progress_.message = stage_text(TransferStage::done) + cover_note;
         progress_.stage = TransferStage::done;

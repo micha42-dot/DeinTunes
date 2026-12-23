@@ -16,8 +16,28 @@ Unter **Datei → iTunes-Mediathek importieren…** lässt sich eine binäre
 `iTunes Library.itl` direkt öffnen. DeinTunes übernimmt die gespeicherten
 Dateipfade, Playlist-Reihenfolgen sowie Podcast-Abos und archivierte Folgen.
 Intelligente iTunes-Playlists werden mit ihrer gespeicherten Titelauswahl übernommen.
-Angeschlossene iPods erscheinen rechts. Medien lassen sich manuell übertragen oder
-nach Vorschau und Bestätigung synchronisieren. Die lokale Wiedergabe läuft im Player.
+Wenn du einen iPod auswählst, erscheint er rechts und die aktuelle Ansicht bleibt
+geöffnet. Klicke rechts auf eine Kategorie, um die Inhalte des iPods zu sehen.
+Medien lassen sich manuell übertragen oder nach Vorschau und Bestätigung
+synchronisieren. Während der Übertragung siehst du den aktuellen Titel und, soweit
+bekannt, den Interpreten oder die Podcastreihe.
+
+Für eine Sammelübertragung markierst du mit **Strg** einzelne Titel oder mit
+**Umschalt** einen Bereich. Wähle per Rechtsklick **Auf den iPod übertragen…**
+oder ziehe die Auswahl rechts auf die passende iPod-Kategorie. In einer
+gemischten Playlist übernimmt der Rechtsklick die Medienart jedes Eintrags.
+Auch unter **Neueste** und **Geladen** kannst du Folgen verschiedener Reihen
+zusammenstellen. Für ganze Reihen markiere links mehrere Abos und wähle per
+Rechtsklick **Geladene Folgen aus … Reihen auf den iPod…**. Übertragen werden
+nur lokale Downloads. Vor der Bestätigung kannst du die Titelliste prüfen.
+
+Erkennt DeinTunes einen Titel oder eine Folge bereits auf dem iPod, kannst du
+„Überschreiben“ oder „Überspringen“ wählen. „Überschreiben“ ersetzt die Audiodatei.
+Der vorhandene Eintrag behält seine Playlists, Bewertungen und Hörstände.
+„Überspringen“ lässt den Eintrag unverändert und setzt die Übertragung mit der
+nächsten Datei fort. Auch Esc im Dialog überspringt den Treffer.
+
+Die lokale Wiedergabe läuft im Player.
 Für die Warteschlange einen oder mehrere Titel in der PC-Mediathek markieren und
 per Rechtsklick „Als Nächstes spielen“ oder „Später spielen“ wählen. Während der
 Wiedergabe kannst du die Ansicht wechseln und weitere Titel einreihen.
@@ -29,8 +49,12 @@ dem Neustart setzt du die Wiedergabe mit Play fort. „Stoppen“ beendet die Wa
 Fehlende Dateien überspringt DeinTunes beim Vor- und Zurückspringen.
 
 Im Podcast-Bereich kannst du mehrere Folgen gemeinsam als gespielt oder ungehört
-markieren, laden oder die Downloads entfernen. Scheitert ein Download, laufen die
-übrigen weiter. „Fehlgeschlagene erneut versuchen“ lädt gezielt die fehlenden Folgen.
+markieren, laden oder die Downloads entfernen. Bis zu 20 Folgen laden parallel.
+Weitere Folgen kannst du jederzeit einreihen. Sie starten in der Reihenfolge
+deiner Auswahl, sobald ein Platz frei wird. Rechts unter „Verwaltung“ siehst du
+den Fortschritt und die wartenden Folgen. Esc bricht den gesamten Downloadlauf ab.
+Die Warteschlange gilt für die laufende Sitzung. Scheitert ein Download, laufen
+die übrigen weiter. „Fehlgeschlagene erneut versuchen“ lädt gezielt die fehlenden Folgen.
 
 Der private Qt-/MinGW-SDK liegt unter `cpp/.cache/qt-sdk` (ignoriert).
 

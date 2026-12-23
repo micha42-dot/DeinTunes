@@ -35,6 +35,7 @@
 #include "playlist_file.hpp"
 #include "photo_image.hpp"
 #include "podcast_plan.hpp"
+#include "podcast_download.hpp"
 #include "podcast_row_delegate.hpp"
 #include "podcast_artwork.hpp"
 #include "podcast_search.hpp"
@@ -112,6 +113,7 @@
 #include <QPlainTextEdit>
 #include <QSaveFile>
 #include <QScopeGuard>
+#include <QKeyEvent>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSortFilterProxyModel>
@@ -1489,7 +1491,7 @@ Window::Window(bool english) : english_(english) {
     library_podcast_shows_->setObjectName(QStringLiteral("libraryPodcastShows"));
     library_podcast_shows_->setIconSize(QSize(style::design::PODCAST_FEED_ICON, style::design::PODCAST_FEED_ICON));
     library_podcast_shows_->setItemDelegate(new LibraryPodcastDelegate(library_podcast_shows_));
-    library_podcast_shows_->setSelectionMode(QAbstractItemView::SingleSelection);
+    library_podcast_shows_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     // All shows have the same row height, so the list
     // can lay them out once instead of asking the delegate per item.
     library_podcast_shows_->setUniformItemSizes(true);
@@ -1506,8 +1508,24 @@ Window::Window(bool english) : english_(english) {
     connect(library_podcast_shows_, &QWidget::customContextMenuRequested, this, [this](const QPoint& point) {
         const auto index = library_podcast_shows_->indexAt(point);
         if (!index.isValid() || !podcast_local_) return;
-        library_podcast_shows_->setCurrentRow(index.row());
+        if (!library_podcast_shows_->selectionModel()->isSelected(index))
+            library_podcast_shows_->setCurrentRow(index.row());
+        const auto shows = library_podcast_shows_->selectionModel()->selectedRows();
         QMenu menu(this);
+        if (shows.size() > 1) {
+            std::vector<PodcastRow> rows;
+            for (const auto& show : shows) {
+                const auto episodes = podcastRowsOfFeed(show.row());
+                rows.insert(rows.end(), episodes.begin(), episodes.end());
+            }
+            auto* send = menu.addAction(text("Geladene Folgen aus %L1 Reihen auf den iPod…",
+                                              "Send downloads from %L1 shows to the iPod…").arg(shows.size()));
+            send->setEnabled(!rows.empty() && deviceRootOf(device_snapshot_).has_value() &&
+                             !busy_ && !transfer_->progress().active() && podcasts_ && !podcasts_->progress().active());
+            if (menu.exec(library_podcast_shows_->viewport()->mapToGlobal(point)) == send)
+                transferPodcastRows(std::move(rows), true);
+            return;
+        }
         addPodcastEpisodeActions(&menu, podcastRowsOfFeed(index.row()), index.row(), true);
         menu.exec(library_podcast_shows_->viewport()->mapToGlobal(point));
     });
@@ -2681,7 +2699,7 @@ Window::Window(bool english) : english_(english) {
     setCentralWidget(body);
 
     progress_ = new QProgressBar; progress_->setRange(0, 0); progress_->setMaximumWidth(110); progress_->setMaximumHeight(12); progress_->setTextVisible(false); statusBar()->addPermanentWidget(progress_); progress_->hide();
-    transfer_ = std::make_unique<TransferController>();
+    transfer_ = std::make_unique<TransferController>(true);
     // ── podcast pane: subscriptions of the device, their episodes, transfers ──
     // The podcast page presents both catalogues. Keep their command and selection
     // widgets private so Qt cannot offer a second browser in the dock menu.
@@ -2814,7 +2832,9 @@ Window::Window(bool english) : english_(english) {
         if (transfer_->progress().active()) { transfer_->cancel(); return; }
         if (podcasts_ && podcasts_->progress().active()) {
             podcast_refresh_running_ = false;
+            if (podcast_download_running_) download_cancelling_ = true;
             podcasts_->cancel();
+            updatePodcastActions();
             return;
         }
         if (import_running_) { if (import_stop_) import_stop_->request_stop(); return; }
@@ -2825,6 +2845,7 @@ Window::Window(bool english) : english_(english) {
     // Dropping files onto the device list adds them (podsyncHeader.py:45/docstring):
     // the track table is the visible surface, so it is the drop target.
     table_->viewport()->setAcceptDrops(true);
+    podcast_tree_view_->installEventFilter(this);
     table_->viewport()->installEventFilter(this);
     // The sidebar is the drop target of the reference (window_layout.py:72-81,
     // podcastDrag.py:11-18): the pane accepts the drop, the row under the cursor
@@ -3389,23 +3410,11 @@ void Window::retranslate() {
     // The device page's playlist list carries section headers and playlist titles, so it
     // follows the language like every other list of the window.
     updateDevicePlaylists();
+    updateDeviceLabel();
     if (!snapshot_) setWindowTitle(QStringLiteral("DeinTunes"));
     else {
-        // The model comes from SysInfo only, so this never re-reads a database.
         QString suffix;
-        if (const auto root = deviceRoot()) {
-            if (*root != device_label_root_) {
-                device_label_root_ = *root;
-                device_label_.clear();
-                if (const auto model = ipod::read_device_model(*root / "iPod_Control"))
-                    device_label_ = QString::fromStdString(model->family) + QStringLiteral(" · ") +
-                                    QString::fromStdString(model->generation);
-            }
-            if (!device_label_.isEmpty()) suffix = QStringLiteral(" · ") + device_label_;
-        } else {
-            device_label_root_.clear();
-            device_label_.clear();
-        }
+        if (deviceRoot() && !device_label_.isEmpty()) suffix = QStringLiteral(" · ") + device_label_;
         setWindowTitle((snapshot_->host_index ? text("PC-Mediathekindex", "PC Library Index")
                                               : QFileInfo(path(snapshot_->source_path)).fileName()) +
                        QStringLiteral(" — DeinTunes") + suffix);
@@ -3417,10 +3426,7 @@ void Window::retranslate() {
         setWindowTitle(windowTitle() + QStringLiteral("  [") + version + QStringLiteral("]"));
     // The device card is only re-counted when another library was published;
     // a language change rebuilds its texts from the stored state.
-    if (snapshot_.get() != sidebar_snapshot_) {
-        sidebar_snapshot_ = snapshot_.get();
-        updateSidebarInfo();
-    }
+    if (device_snapshot_.get() != sidebar_snapshot_) updateSidebarInfo();
     // Keep the current page (clamped) and the selected category (app.py:1216).
     applyPageState();
     refreshSyncPlan();
@@ -4331,6 +4337,65 @@ void Window::openDatabase(const QString& file) {
     debounce_.stop(); last_error_.clear(); opening_ = true; candidate_.reset();
     ticket_ = reader_.open(path(file)); setBusy(true); statusBar()->showMessage(text("Datenbank einlesen…", "Reading database…")); poll_.start();
 }
+void Window::selectDeviceDatabase(const QString& file) {
+    if (file.isEmpty() || file.endsWith(".itl", Qt::CaseInsensitive)) return;
+    openDatabase(file);
+    // A later explicit navigation supersedes this request on the same reader.
+    device_selection_ticket_ = ticket_;
+}
+
+void Window::publishBackgroundDevice(std::shared_ptr<const LibrarySnapshot> device) {
+    // The PC view owns tracks_, its proxy filters, selection and scroll position.
+    // Only publish the device tree, so a later sidebar click can activate it.
+    device_snapshot_ = std::move(device);
+    podcast_device_seen_ = deviceRootOf(device_snapshot_);
+    artwork_catalog_.reset();
+    artwork_catalog_key_.clear();
+    artwork_cache_.clear();
+    device_filter_ = {};
+    {
+        const QSignalBlocker block(tree_->selectionModel());
+        sources_->replace(device_snapshot_);
+        tree_->expand(sources_->index(0, 0));
+    }
+    opening_ = false;
+    poll_.stop();
+    setBusy(false);
+    updateDeviceLabel();
+    updateSidebarInfo();
+    if (!podcast_local_ && podcasts_ && podcasts_->opened()) {
+        openPodcasts(device_snapshot_ != nullptr);
+    } else if (device_snapshot_ && podcast_local_ && reconcilePodcasts()) {
+        // Reconciliation changes local episode states, never the subscription
+        // order. Keep the current row, paging and expansion when updating badges.
+        const auto mode = podcast_tree_->presentation();
+        if (mode == PodcastPresentation::loaded || mode == PodcastPresentation::unplayed ||
+            podcast_tree_->unplayedOnly()) {
+            refreshPodcastViews(); // membership of the filtered list may have changed
+        } else {
+            for (int i = 0; i < podcast_feeds_->rowCount(); ++i) {
+                const auto* previous = podcast_feeds_->feed(i);
+                const auto current = podcasts_->feed(i);
+                if (!current || previous->episodes.size() != current->episodes.size()) {
+                    refreshPodcastViews();
+                    break;
+                }
+                for (int j = 0; j < static_cast<int>(current->episodes.size()); ++j) {
+                    const auto& episode = current->episodes[j];
+                    if (previous->episodes[j] == episode) continue;
+                    podcast_feeds_->updateEpisode(i, j, episode);
+                    podcast_tree_->setTransferProgress(i, j, -1, &episode);
+                }
+            }
+        }
+    }
+    updatePodcastActions();
+    if (device_snapshot_) {
+        statusBar()->showMessage(text("iPod verbunden", "iPod connected"), 4000);
+        checkBackupReminder(device_snapshot_);
+    }
+}
+
 void Window::chooseHostIndex() {
     QString directory;
     if (host_snapshot_) directory = QFileInfo(path(host_snapshot_->source_path)).absolutePath();
@@ -4413,7 +4478,8 @@ void Window::updateDeviceActions() {
     if (track_edit_ && table_ && table_->selectionModel())
         track_edit_->setEnabled(device && snapshot_ && snapshot_->database &&
                                 !snapshot_->host_index && table_->selectionModel()->hasSelection());
-    if (eject_) eject_->setEnabled(device);
+    const bool device_present = deviceRootOf(device_snapshot_).has_value() && !busy_;
+    if (eject_) eject_->setEnabled(device_present && !transferring);
     if (integrity_) integrity_->setEnabled(device && !integrity_running_);
     if (protect_itunes_) protect_itunes_->setEnabled(device);
     if (device_info_) device_info_->setEnabled(device);
@@ -4423,16 +4489,15 @@ void Window::updateDeviceActions() {
     if (commit_counts_) commit_counts_->setEnabled(device);
     if (photos_) photos_->setEnabled(device);          // podsyncHeader.py:271 supports_photo
     // The iPod menu follows the open device (podsyncHeader.py:97-104).
-    if (rescan_device_) rescan_device_->setEnabled(device);
+    if (rescan_device_) rescan_device_->setEnabled(device_present && !transferring);
     // Device settings refer to the retained iPod, independently of the current
     // PC page. Selection-dependent operations above still use the active source.
-    const bool device_present = deviceRootOf(device_snapshot_).has_value() && !busy_;
     if (backups_) backups_->setEnabled(device_present && !transferring);
     if (sidebar_) {
-        sidebar_->setRescanAvailable(device);
+        sidebar_->setRescanAvailable(device_present && !transferring);
         sidebar_->setSyncSettingsAvailable(device_present);
     }
-    if (manual_transfer_) manual_transfer_->setEnabled(device);
+    if (manual_transfer_) manual_transfer_->setEnabled(device_present && !transferring);
     // "Auswahl löschen…" follows the open view (podsyncHeader.py:296-311).
     // "Kopieren" follows the selection of the view in front, not only the device list.
     if (copy_) copy_->setEnabled(!selectedModelRows().empty());
@@ -4496,8 +4561,13 @@ void Window::updateDeviceActions() {
     if (library_playlists_new_) library_playlists_new_->setEnabled(pc_library);
     if (library_edit_tags_) library_edit_tags_->setEnabled(pc_library && selected_count == 1);
     if (library_remove_) library_remove_->setEnabled(pc_library && selected_count > 0 && !snapshot_->host_playlist_projection);
-    if (transfer_to_ipod_)
-        transfer_to_ipod_->setEnabled(device_present && pc_library && selected_count > 0);
+    if (transfer_to_ipod_) {
+        transfer_to_ipod_->setText(selected_count > 1
+            ? text("%L1 Titel auf den iPod übertragen…", "Send %L1 tracks to the iPod…").arg(selected_count)
+            : text("Auf den iPod übertragen…", "Transfer to the iPod…"));
+        transfer_to_ipod_->setEnabled(device_present && pc_library && selected_count > 0 &&
+                                     !transfer_->progress().active());
+    }
     updateConnectionLabel();
 }
 
@@ -5156,7 +5226,7 @@ void Window::chooseDevice() {
     if (!accepted) return;
     const auto index = labels.indexOf(chosen);
     if (index < 0) return;
-    openDatabase(path(devices[static_cast<std::size_t>(index)].database));
+    selectDeviceDatabase(path(devices[static_cast<std::size_t>(index)].database));
 }
 
 void Window::showStorageManagement() {
@@ -5764,8 +5834,6 @@ void Window::chooseMusicFolders() {
 void Window::poll() {
     const auto notice = reader_.take_notice(); if (!notice || notice->ticket != ticket_) return;
     if (notice->stage == LibraryLoadStage::failed || notice->stage == LibraryLoadStage::cancelled) {
-
-
         last_error_ = notice->stage == LibraryLoadStage::failed ? string(notice->error) : QString{};
         opening_ = false; candidate_.reset(); requested_ = committed_; setBusy(false); poll_.stop();
         if (!debounce_.isActive()) { QSignalBlocker block(search_); search_->setText(string(committed_.search)); }
@@ -5773,6 +5841,7 @@ void Window::poll() {
           tree_->setCurrentIndex(snapshot_ && !snapshot_->host_index ? sources_->indexForFilter(committed_) : QModelIndex{});
           pc_tree_->setCurrentIndex(snapshot_ && snapshot_->host_index ? pc_sources_->indexForFilter(committed_) : QModelIndex{}); }
         statusBar()->showMessage(last_error_.isEmpty() ? text("Abgebrochen", "Cancelled") : last_error_);
+        if (device_selection_ticket_ == notice->ticket) return;
         // A remembered collection can vanish when the index was rebuilt for another
         // folder set. Forget the key and read again without one instead of leaving the
         // remembered music folder empty.
@@ -5795,11 +5864,35 @@ void Window::poll() {
         return;
     }
     if (notice->stage != LibraryLoadStage::ready) return;
+    const bool picked_device = device_selection_ticket_ == notice->ticket;
     if (!notice->selection) {
+        const bool pc_view = snapshot_ ? snapshot_->host_index :
+            currentPage() == kPageLibrary || (currentPage() == kPagePodcasts && podcast_local_);
+        if (picked_device && pc_view) {
+            publishBackgroundDevice(notice->snapshot);
+            return;
+        }
         candidate_ = notice->snapshot; requested_ = {}; requested_.sort = TrackSort::title;
         if (candidate_->host_index) requested_.category = MediaCategory::music;
-        ticket_ = reader_.select(candidate_, requested_); return;
+        if (picked_device && snapshot_ && !snapshot_->host_index) {
+            requested_ = committed_;
+            if (requested_.playlist_id) {
+                const auto& lists = candidate_->playlists;
+                const auto match = std::find_if(lists.begin(), lists.end(), [&](const auto& entry) {
+                    return !entry.master && entry.id == *requested_.playlist_id;
+                });
+                if (match == lists.end()) {
+                    requested_.playlist_id.reset();
+                    for (const auto& entry : lists)
+                        if (!entry.master) { requested_.playlist_id = entry.id; break; }
+                }
+            }
+        }
+        ticket_ = reader_.select(candidate_, requested_);
+        if (picked_device) device_selection_ticket_ = ticket_;
+        return;
     }
+    if (picked_device && podcast_local_) podcast_device_seen_ = deviceRootOf(notice->snapshot);
     const bool new_source = snapshot_ != notice->snapshot;
     if (new_source && !notice->snapshot->host_index && notice->snapshot != device_snapshot_) {
         artwork_catalog_.reset();
@@ -5942,7 +6035,19 @@ void Window::applyPageState() {
     }
     updateNavigationSelection();
 }
+void Window::updateDeviceLabel() {
+    const auto root = deviceRootOf(device_snapshot_);
+    if (root && *root == device_label_root_) return;
+    device_label_root_ = root.value_or(std::filesystem::path{});
+    device_label_.clear();
+    if (root) {
+        if (const auto model = ipod::read_device_model(*root / "iPod_Control"))
+            device_label_ = QString::fromStdString(model->family) + QStringLiteral(" · ") +
+                            QString::fromStdString(model->generation);
+    }
+}
 void Window::updateSidebarInfo() {
+    sidebar_snapshot_ = device_snapshot_.get();
     if (!sidebar_) return;
     if (!device_snapshot_) {
         // A saved PC index is not a device: the card stays empty (app.py:1346).
@@ -6091,6 +6196,17 @@ bool Window::eventFilter(QObject* watched, QEvent* event) {
     // A half-built window must not see an event: the filter is installed at the end of
     // the constructor, but Qt may deliver events earlier on some platforms.
     if (!table_ || !sidebar_) return QMainWindow::eventFilter(watched, event);
+    // The tree can consume Left after closing a context menu. Route Alt+Left
+    // directly to the visible back button before the view handles navigation.
+    if (watched == podcast_tree_view_ && podcast_library_back_->isVisible() &&
+        (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
+        const auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Left && key->modifiers() == Qt::AltModifier) {
+            event->accept();
+            if (event->type() == QEvent::KeyPress) podcast_library_back_->click();
+            return true;
+        }
+    }
     // A media drop onto the sidebar transfers into the category row under the cursor
     // Each drop targets the media category under the cursor.
     if (sidebar_ && watched == sidebar_ &&
@@ -6131,19 +6247,22 @@ bool Window::eventFilter(QObject* watched, QEvent* event) {
             drop->ignore();
             return true;
         }
-        if (const auto* episode = dynamic_cast<const PodcastEpisodeDrag*>(drop->mimeData())) {
-            if (podcast_local_ && category == kSidebarPodcastCategory && podcast_feeds_) {
-                const auto* feed = podcast_feeds_->feed(episode->location.feed);
-                const auto at = static_cast<std::size_t>(episode->location.episode);
-                if (feed && feed->feed_url == episode->feed_url && at < feed->episodes.size() &&
-                    feed->episodes[at].guid == episode->guid &&
-                    feed->episodes[at].downloaded_path == episode->downloaded_path) {
-                    transferPodcastRows({{episode->location.feed, episode->location.episode}});
-                    drop->acceptProposedAction();
-                    return true;
-                }
-            }
+        if (const auto* drag = dynamic_cast<const PodcastEpisodeDrag*>(drop->mimeData())) {
             drop->ignore();
+            if (!podcast_local_ || category != kSidebarPodcastCategory || !podcast_feeds_ ||
+                drag->episodes.empty()) return true;
+            std::vector<PodcastRow> rows;
+            for (const auto& item : drag->episodes) {
+                const auto* feed = podcast_feeds_->feed(item.location.feed);
+                const auto at = static_cast<std::size_t>(item.location.episode);
+                // Reject the entire drag if a feed refresh invalidated any row.
+                if (!feed || feed->feed_url != item.feed_url || at >= feed->episodes.size() ||
+                    feed->episodes[at].guid != item.guid ||
+                    feed->episodes[at].downloaded_path != item.downloaded_path) return true;
+                rows.push_back({item.location.feed, item.location.episode});
+            }
+            transferPodcastRows(std::move(rows));
+            drop->acceptProposedAction();
             return true;
         }
         const auto files = transfer_files(drop->mimeData(), *kind);
@@ -6252,14 +6371,38 @@ void Window::startTransfer(const QStringList& files, ipod::MediaKind kind, bool 
     std::vector<std::filesystem::path> paths;
     paths.reserve(static_cast<std::size_t>(files.size()));
     for (const auto& file : files) paths.push_back(fs_path(file));
-    // Re-open the device database after the transfer, not the PC index in front.
+    // A PC title can differ from both its filename and embedded tags. Match
+    // names by path because a drag can have a different order than the table.
+    QStringList names;
+    if (snapshot_ && snapshot_->host_index) {
+        QHash<QString, QString> selected;
+        for (const int row : selectedModelRows()) {
+            const auto* track = tracks_->track(row);
+            if (!track || !track->local_path || !track->title) continue;
+            auto title = string(*track->title).simplified();
+            if (title.isEmpty()) continue;
+            const auto& context = kind == ipod::MediaKind::podcast && track->album ? track->album : track->artist;
+            if (context && !context->empty() && *context != *track->title)
+                title += QStringLiteral(" · ") + string(*context).simplified();
+            selected.insert(QDir::fromNativeSeparators(path(*track->local_path)), title);
+        }
+        for (const auto& file : files) names << selected.value(QDir::fromNativeSeparators(file));
+    }
     try {
-        transfer_->start(*root, std::move(paths), kind, device->database);
+        transfer_->start(*root, std::move(paths), kind, device->database, std::move(names));
     } catch (const std::exception& error) {
         statusBar()->showMessage(user_error_text(error, english_));
         return;
     }
     beginTransferProgress(path(device->source_path), static_cast<int>(files.size()));
+}
+
+QString Window::transferDetail(const TransferProgress& progress) const {
+    if (!progress.files) return {};
+    if (progress.files == 1) return progress.item_label;
+    const auto position = text("%L1 von %L2", "%L1 of %L2")
+        .arg(static_cast<qulonglong>(progress.item_number)).arg(static_cast<qulonglong>(progress.files));
+    return position + QStringLiteral(" · ") + progress.item_label;
 }
 
 void Window::beginTransferProgress(const QString& database, int files) {
@@ -6268,12 +6411,13 @@ void Window::beginTransferProgress(const QString& database, int files) {
     progress_->setValue(0);
     progress_->show();
     transfer_poll_.start();
+    updatePodcastActions();
     updateDeviceActions();
     updatePlaylistActions();
     statusBar()->showMessage(text("Übertragung läuft…", "Transferring…"));
     // The strip appears right away, so the run is visible before the first poll tick.
     showTransferPanel(text("iPod-Übertragung — Vorbereitung", "iPod transfer — preparing"),
-                      files > 0 ? text("0 von %1 Dateien", "0 of %1 files").arg(files) : QString{},
+                      transferDetail(transfer_->progress()),
                       0, files);
 }
 void Window::pollTransfer() {
@@ -6291,14 +6435,21 @@ void Window::pollTransfer() {
                               detail, 0, 0);
         } else {
             QStringList changes;
-            if (finished->files_done)
+            if (finished->files_done == 1) changes << finished->item_label;
+            else if (finished->files_done > 1)
                 changes << text("%L1 Dateien übertragen", "%L1 files transferred").arg(finished->files_done);
+            if (finished->replaced)
+                changes << text("%L1 ersetzt", "%L1 replaced").arg(finished->replaced);
+            if (finished->skipped)
+                changes << text("%L1 übersprungen", "%L1 skipped").arg(finished->skipped);
             if (finished->files_removed)
                 changes << text("%L1 Dateien entfernt", "%L1 files removed").arg(finished->files_removed);
             if (finished->cleanup_failures)
                 changes << text("%L1 Dateien blieben auf dem iPod", "%L1 files remain on the iPod").arg(finished->cleanup_failures);
             detail = changes.join(QStringLiteral(" · "));
-            showTransferPanel(text("Übertragung abgeschlossen", "Transfer finished"), detail, 1, 1);
+            const bool unchanged = !finished->files_done && !finished->files_removed && finished->skipped;
+            showTransferPanel(unchanged ? text("Übertragung übersprungen", "Transfer skipped")
+                                        : text("Übertragung abgeschlossen", "Transfer finished"), detail, 1, 1);
         }
         if (transfer_cancel_) transfer_cancel_->setEnabled(false);
         // The finished strip names the outcome for a moment, then the pages take the
@@ -6308,17 +6459,39 @@ void Window::pollTransfer() {
         });
         statusBar()->showMessage(detail);
         if (finished->stage == TransferStage::done) {
-            if (!transfer_database_path_.isEmpty()) openDatabase(transfer_database_path_);
+            if ((finished->files_done || finished->files_removed || finished->cleanup_failures) &&
+                !transfer_database_path_.isEmpty()) selectDeviceDatabase(transfer_database_path_);
         } else if (finished->stage == TransferStage::failed) {
             QMessageBox::critical(this, text("Übertragung fehlgeschlagen", "Transfer failed"),
                                   string(finished->error));
         }
         updateDeviceActions();
         updatePlaylistActions();
+        updatePodcastActions();
         return;
     }
     const auto progress = transfer_->progress();
     if (!progress.active()) return;
+    if (progress.stage == TransferStage::duplicate) {
+        transfer_poll_.stop();
+        showTransferPanel(text("Bereits auf dem iPod", "Already on the iPod"), transferDetail(progress), 0, 0);
+        QMessageBox prompt(QMessageBox::Question, text("Bereits auf dem iPod", "Already on the iPod"),
+            text("„%1“ ist bereits auf dem iPod.", "“%1” is already on the iPod.").arg(progress.existing_label),
+            QMessageBox::NoButton, this);
+        prompt.setObjectName("transferDuplicate");
+        prompt.setTextFormat(Qt::PlainText);
+        prompt.setInformativeText(text("Die Datei durch „%1“ ersetzen? Playlists, Bewertungen und Hörstände bleiben erhalten.",
+                                       "Replace the file with “%1”? Playlists, ratings and listening history are retained.")
+                                      .arg(progress.item_label));
+        auto* overwrite = prompt.addButton(text("Überschreiben", "Overwrite"), QMessageBox::DestructiveRole);
+        auto* skip = prompt.addButton(text("Überspringen", "Skip"), QMessageBox::RejectRole);
+        prompt.setDefaultButton(skip);
+        prompt.setEscapeButton(skip);
+        prompt.exec();
+        transfer_->resolve_duplicate(prompt.clickedButton() == overwrite);
+        transfer_poll_.start();
+        return;
+    }
     progress_->show();
     progress_->setRange(0, static_cast<int>(progress.files));
     progress_->setValue(static_cast<int>(progress.files_done));
@@ -6336,11 +6509,7 @@ void Window::pollTransfer() {
                          : progress.files_done < progress.files
                              ? text("Dateien werden auf den iPod kopiert…", "Copying files to the iPod…")
                              : text("iPod-Datenbank wird aktualisiert…", "Updating the iPod database…");
-    QString detail;
-    if (progress.files > 0)
-        detail = text("%1 von %2 Dateien", "%1 of %2 files")
-                      .arg(static_cast<qulonglong>(progress.files_done))
-                      .arg(static_cast<qulonglong>(progress.files));
+    const auto detail = transferDetail(progress);
     const bool copying = progress.stage == TransferStage::committing && progress.bytes > 0;
     const int value = copying ? static_cast<int>(1000.0 * progress.bytes_done / progress.bytes) : 0;
     showTransferPanel(heading, detail, value, copying ? 1000 : 0);
@@ -6350,9 +6519,13 @@ void Window::showTransferPanel(const QString& heading, const QString& detail, in
                                int maximum) {
     if (!transfer_panel_) return;
     if (transfer_heading_) transfer_heading_->setText(heading);
-    if (transfer_cancel_) transfer_cancel_->setEnabled(transfer_->progress().active());
+    const bool active = transfer_->progress().active();
+    if (transfer_cancel_) transfer_cancel_->setEnabled(active);
     if (transfer_detail_) {
-        transfer_detail_->setText(detail);
+        const int width = transfer_panel_->parentWidget()->width() - 2 * style::design::PAGE_MARGIN;
+        transfer_detail_->setText(maximum == 0 && !active ? detail :
+            transfer_detail_->fontMetrics().elidedText(detail, Qt::ElideRight, std::max(100, width)));
+        transfer_detail_->setAccessibleName(detail);
         transfer_detail_->setToolTip(detail);
         transfer_detail_->setVisible(!detail.isEmpty());
     }
@@ -6664,8 +6837,10 @@ void Window::updatePodcastActions() {
                            snapshot_ && snapshot_->database && !snapshot_->host_index;
     podcast_apply_->setEnabled(can_apply);
     podcast_apply_button_->setEnabled(can_apply);
-    podcast_download_->setEnabled(opened && has_feed && has_episode && !active);
-    podcast_download_button_->setEnabled(opened && has_feed && has_episode && !active);
+    const bool can_download = opened && has_feed && has_episode && !download_cancelling_ &&
+                              (!active || podcast_download_running_);
+    podcast_download_->setEnabled(can_download);
+    podcast_download_button_->setEnabled(can_download);
     // The downloads list and its folder only need an open catalogue (podsyncHeader.py:196-197).
     if (podcast_downloads_) podcast_downloads_->setEnabled(opened && !active);
     if (podcast_folder_) podcast_folder_->setEnabled(opened && !active);
@@ -7017,7 +7192,7 @@ void Window::refreshPodcastViews(bool library_files_changed) {
     for (int old : expanded) if (const auto next = remap(old); next >= 0) expanded_now.insert(next);
     if (displayed_podcast_root_ != root) {
         failed_downloads_.clear();
-        podcast_download_running_ = false;
+        clearPodcastQueue();
         podcast_change_running_ = false;
         retry_downloads_->hide();
     }
@@ -7108,16 +7283,31 @@ void Window::pollPodcasts() {
             return;
         }
         if (podcast_download_running_) {
-            podcast_download_running_ = false;
+            download_completed_ += finished->completed;
             for (const auto& row : finished->failures) {
                 const auto* feed = podcast_feeds_->feed(row.feed);
                 if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size())) continue;
                 const auto& ep = feed->episodes[row.episode];
                 failed_downloads_.emplace(feed->feed_url, ep.guid.empty() ? ep.audio_url : ep.guid);
             }
-            refreshPodcastViews(true);
+            // A click can arrive after the worker sealed its queue but before
+            // this timer collected the result. Keep those rows in the same run.
+            if (!download_cancelling_ && !finished->cancelled &&
+                download_submitted_ < static_cast<int>(download_rows_.size())) {
+                if (const auto directory = podcastDirectory()) {
+                    download_offset_ = download_submitted_;
+                    download_submitted_ = static_cast<int>(download_rows_.size());
+                    podcasts_->download_many({download_rows_.begin() + download_offset_, download_rows_.end()}, *directory);
+                    podcast_progress_->show();
+                    podcast_poll_.start();
+                    updatePodcastQueue(podcasts_->progress());
+                    return;
+                }
+            }
             auto summary = text("%1 von %2 Folgen geladen.", "Downloaded %1 of %2 episodes.")
-                               .arg(finished->completed).arg(download_total_);
+                               .arg(download_completed_).arg(download_rows_.size());
+            clearPodcastQueue();
+            refreshPodcastViews(true);
             if (finished->task == PodcastTask::failed) summary += " " + message;
             setPodcastStatus(summary);
             statusBar()->showMessage(summary, 8000);
@@ -7136,37 +7326,10 @@ void Window::pollPodcasts() {
         return;
     }
     const auto progress = podcasts_->progress();
-    if (!progress.active()) {
-        // Nothing runs: a finished download repaints its row without the ring.
-        if (podcast_tree_) podcast_tree_->setTransferProgress(-1, -1, -1);
-        return;
-    }
-    if (podcast_tree_) {
-        // The running episode shows a filling ring in its row (PodcastRowDelegate);
-        // -2 means the server announced no size.
-        const bool downloading = progress.task == PodcastTask::downloading;
-        podcast_tree_->setTransferProgress(
-            downloading ? progress.feed : -1, downloading ? progress.episode : -1,
-            downloading ? (progress.total > 0
-                               ? static_cast<int>(progress.received * 1000 / progress.total)
-                               : -2)
-                        : -1);
-    }
+    if (!progress.active()) return;
     podcast_progress_->show();
-    if (progress.task == PodcastTask::downloading) {
-        if (progress.total > 0) {
-            podcast_progress_->setRange(0, 100);
-            podcast_progress_->setValue(static_cast<int>(progress.received * 100 / progress.total));
-        } else {
-            podcast_progress_->setRange(0, 0);
-        }
-        const auto percent = progress.total > 0 ? QString::number(progress.received * 100 / progress.total) + " %"
-                                                : QString::number(progress.received / 1024) + " KB";
-        if (podcast_download_running_ && download_total_ > 1)
-            setPodcastStatus(text("Folge %1 von %2 · %3", "Episode %1 of %2 · %3")
-                                 .arg(std::max(progress.current, 1)).arg(download_total_).arg(percent));
-        else
-            setPodcastStatus(text("Folge wird geladen: ", "Downloading the episode: ") + percent);
+    if (podcast_download_running_) {
+        updatePodcastQueue(progress);
     } else if (progress.task == PodcastTask::saving) {
         podcast_progress_->setRange(0, 0);
         setPodcastStatus(text("Podcasts werden gespeichert…", "Saving podcasts…"));
@@ -7578,7 +7741,7 @@ void Window::refreshAllPodcasts() {
 }
 
 void Window::downloadPodcast() {
-    if (!podcasts_ || podcasts_->progress().active()) return;
+    if (!podcasts_ || (podcasts_->progress().active() && !podcast_download_running_)) return;
     if (currentPage() == kPagePodcasts && podcast_local_) {
         auto selection = selectedPodcastEpisodes();
         if (!selection.empty()) { downloadPodcastRows(std::move(selection)); return; }
@@ -7755,40 +7918,34 @@ void Window::editLocalFileTags() {
 void Window::rescanDevice() {
     // podsyncHeader.py:98 window.resyncDevice(): the open library is read again
     // from its source file; nothing on the device is written.
-    if (!snapshot_ || snapshot_->source_path.empty()) return;
-    const auto source = path(snapshot_->source_path);
-    if (snapshot_->host_index) openHostIndex(source, snapshot_->configuration);
-    else openDatabase(source);
+    if (deviceRootOf(device_snapshot_)) selectDeviceDatabase(path(device_snapshot_->source_path));
 }
 
 void Window::transferSelectedToDevice() {
-    // The reference transfers by dragging onto the iPod (app.py:3241-3327); the same
-    // files can be sent from the selection. podcastDrag.py:21-28 derives the kind from
-    // the track, so a podcast row goes to the podcast list, an audiobook to the books.
-    if (!deviceRootOf(device_snapshot_).has_value()) {
-        statusBar()->showMessage(text("Kein Gerät geöffnet.", "No device is open."));
-        return;
-    }
-    QStringList files;
-    std::optional<ipod::MediaKind> kind;
-    for (const auto row : selectedModelRows()) {
+    if (busy_ || transfer_->progress().active() || !snapshot_ || !snapshot_->host_index) return;
+    const auto rows = selectedModelRows();
+    std::vector<ipod::TransferSource> sources;
+    std::set<std::filesystem::path> seen;
+    std::size_t missing = 0;
+    for (const auto row : rows) {
         const auto* track = tracks_->track(row);
-        if (!track || !track->local_path) continue;
-        const auto current_kind = transfer_kind(track->category);
-        if (!current_kind || (kind && kind != current_kind)) {
-            statusBar()->showMessage(text("Bitte Titel derselben Medienart auswählen.",
-                                          "Select items of the same media kind."), 5000);
-            return;
-        }
-        kind = current_kind;
-        files << path(*track->local_path);
+        const auto kind = track ? transfer_kind(track->category) : std::nullopt;
+        if (!kind || !track->local_path) { ++missing; continue; }
+        if (!seen.insert(*track->local_path).second) continue;
+        ipod::TransferSource source{*track->local_path, *kind, {}};
+        source.metadata.kind = *kind;
+        source.metadata.title = track->title.value_or("");
+        source.metadata.artist = track->artist.value_or("");
+        source.metadata.album = track->album.value_or("");
+        if (*kind == ipod::MediaKind::podcast) source.metadata.show_name = source.metadata.album;
+        sources.push_back(std::move(source));
     }
-    if (files.isEmpty()) {
+    if (sources.empty()) {
         statusBar()->showMessage(text("Die Auswahl enthält keine lokalen Dateien.",
                                       "The selection has no local files."), 5000);
         return;
     }
-    if (kind) startTransfer(files, *kind, true);
+    transferSelection(std::move(sources), false, missing, rows.size() > 1);
 }
 
 void Window::chooseManualTransfer() {
@@ -8230,16 +8387,14 @@ void Window::ejectDevice() {
                                       "Wait for the iPod transfer to finish."), 5000);
         return;
     }
-    const auto root = deviceRoot();
+    const auto root = deviceRootOf(device_snapshot_);
     if (!root) {
         statusBar()->showMessage(text("Kein Gerät geöffnet", "No device open"), 5000);
         return;
     }
     const auto label = device_label_.isEmpty() ? QString::fromStdString(root->string()) : device_label_;
-    const auto question = QString(text("%1 wird ausgeworfen.\n\nDie Ansicht wird geschlossen; danach kann das "
-                                       "Gerät entfernt werden.",
-                                       "%1 will be ejected.\n\nThe view is closed afterwards and the device can be "
-                                       "unplugged.")).arg(label);
+    const auto question = text("%1 auswerfen? Danach kannst du das Gerät entfernen.",
+                               "Eject %1? You can unplug the device afterwards.").arg(label);
     if (QMessageBox::question(this, text("iPod auswerfen", "Eject iPod"), question) != QMessageBox::Yes)
         return;
     setBusy(true);
@@ -8253,8 +8408,9 @@ void Window::ejectDevice() {
             QMessageBox::warning(this, text("iPod auswerfen", "Eject iPod"), QString::fromStdString(result.message));
             return;
         }
-        // The source path is gone: close the view the way the old Close action did.
-        closeDatabases();
+        // A PC collection stays open when just the transfer destination goes away.
+        if (snapshot_ && !snapshot_->host_index) closeDatabases();
+        else publishBackgroundDevice({});
         statusBar()->showMessage(QString::fromStdString(result.message), 8000);
     } catch (const std::exception& error) {
         setBusy(false);
@@ -10724,45 +10880,105 @@ std::vector<Window::PodcastRow> Window::selectedPodcastEpisodes() const {
     return rows;
 }
 
+void Window::clearPodcastQueue() {
+    download_rows_.clear();
+    download_keys_.clear();
+    download_submitted_ = download_offset_ = download_completed_ = 0;
+    podcast_download_running_ = download_cancelling_ = false;
+    sidebar_->setDownloadCounts(0, 0);
+    podcast_tree_->setTransferProgress(-1, -1, -1);
+}
+
+void Window::updatePodcastQueue(const PodcastProgress& progress) {
+    auto* list = sidebar_->downloadList();
+    // Only the active prefix needs work on each tick, even for thousands of
+    // pending episodes. Submission numbers survive filtering and navigation.
+    for (int i = 0; i < list->count();) {
+        auto* item = list->item(i);
+        const int id = item->data(Qt::UserRole).toInt();
+        const int local = id - download_offset_;
+        if (local >= progress.current) break;
+        const auto row = download_rows_.at(id);
+        const auto it = progress.transfers.find(local);
+        if (it == progress.transfers.end()) {
+            const auto result = podcasts_->episode(row);
+            if (result) podcast_feeds_->updateEpisode(row.feed, row.episode, *result);
+            podcast_tree_->setTransferProgress(row.feed, row.episode, -1, result ? &*result : nullptr);
+            delete list->takeItem(i);
+            continue;
+        }
+        const auto [received, total] = it->second;
+        const int value = total > 0 ? static_cast<int>(1000.0 * received / total) : -2;
+        item->setData(Qt::UserRole + 1, total > 0 ? QStringLiteral("%1 %").arg(value / 10)
+            : received ? QStringLiteral("%1 KB").arg(received / 1024) : text("Lädt…", "Loading…"));
+        item->setData(Qt::UserRole + 2, value);
+        podcast_tree_->setTransferProgress(row.feed, row.episode, value);
+        ++i;
+    }
+    const int active = static_cast<int>(progress.transfers.size());
+    const int waiting = list->count() - active;
+    const int total = static_cast<int>(download_rows_.size());
+    sidebar_->setDownloadCounts(active, waiting);
+    podcast_progress_->setRange(0, total);
+    podcast_progress_->setValue(total - list->count());
+    if (download_cancelling_)
+        setPodcastStatus(text("Downloads werden abgebrochen…", "Cancelling downloads…"));
+    else if (!list->count())
+        setPodcastStatus(text("Podcasts werden gespeichert…", "Saving podcasts…"));
+    else
+        setPodcastStatus(text("%1 von %2 geladen · %3 aktiv · %4 warten",
+                              "%1 of %2 downloaded · %3 active · %4 queued")
+                             .arg(download_completed_ + progress.completed).arg(total).arg(active).arg(waiting));
+}
+
 void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
-    if (!podcasts_ || podcast_poll_.isActive() || podcasts_->progress().active()) {
-        // A silently ignored click reads as "the download does not work"; say why.
-        if (podcasts_ && podcasts_->progress().active())
-            setPodcastStatus(text("Ein Vorgang läuft noch. Bitte gleich erneut versuchen.",
-                                  "A task is still running. Please try again shortly."));
-        return;
-    }
-    // "Folgen laden" starts one download per row and skips the rows that cannot be
-    // loaded any more (podcastTree.py:210 _can_download, localPodcastBrowser.py:287-292).
-    failed_downloads_.clear();
-    retry_downloads_->hide();
-    last_error_.clear();
-    std::vector<PodcastRow> downloads;
-    std::set<std::pair<int, int>> queued;
-    for (const auto& row : rows) {
-        const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
-        if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
-            continue;
-        if (!podcast_episode_can_download(feed->episodes[static_cast<std::size_t>(row.episode)]))
-            continue;
-        const std::pair<int, int> entry{row.feed, row.episode};
-        if (queued.insert(entry).second)
-            downloads.push_back(row);
-    }
-    if (downloads.empty()) {
-        setPodcastStatus(text("Keine der ausgewählten Folgen steht zum Download bereit.",
-                              "None of the selected episodes are available to download."));
+    if (!podcasts_ || !podcasts_->opened() || download_cancelling_) return;
+    if (!podcast_download_running_ && (podcast_poll_.isActive() || podcasts_->progress().active())) {
+        setPodcastStatus(text("Ein Vorgang läuft noch. Bitte gleich erneut versuchen.",
+                              "A task is still running. Please try again shortly."));
         return;
     }
     const auto directory = podcastDirectory();
     if (!directory) return;
-    download_total_ = static_cast<int>(downloads.size());
-    podcasts_->download_many(std::move(downloads), *directory);
-    podcast_download_running_ = true;
-    setPodcastStatus(text("Folgen werden geladen…", "Loading episodes…"));
-    podcast_progress_->setRange(0, 0);
-    podcast_progress_->show();
-    podcast_poll_.start();
+    auto* list = sidebar_->downloadList();
+    std::vector<PodcastRow> downloads;
+    for (const auto& row : rows) {
+        const auto* feed = podcast_feeds_->feed(row.feed);
+        if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size())) continue;
+        const auto& episode = feed->episodes[row.episode];
+        if (!podcast_episode_can_download(episode) ||
+            !download_keys_.insert(podcast_download_identity(episode)).second) continue;
+        const auto title = QString::fromStdString(episode.title.empty() ? feed->title : episode.title);
+        auto* item = new QListWidgetItem(title, list);
+        item->setToolTip(QString::fromStdString(feed->title) + QLatin1Char('\n') + title);
+        item->setData(Qt::UserRole, static_cast<int>(download_rows_.size()));
+        item->setData(Qt::UserRole + 1, text("Wartet", "Queued"));
+        item->setData(Qt::UserRole + 2, -3);
+        podcast_tree_->setTransferProgress(row.feed, row.episode, -3);
+        downloads.push_back(row);
+        download_rows_.push_back(row);
+    }
+    if (downloads.empty()) {
+        if (!podcast_download_running_)
+            setPodcastStatus(text("Keine der ausgewählten Folgen steht zum Download bereit.",
+                                  "None of the selected episodes are available to download."));
+        return;
+    }
+    if (!podcast_download_running_) {
+        failed_downloads_.clear();
+        retry_downloads_->hide();
+        last_error_.clear();
+        podcasts_->download_many(std::move(downloads), *directory);
+        podcast_download_running_ = true;
+        download_submitted_ = static_cast<int>(download_rows_.size());
+        podcast_progress_->show();
+        podcast_poll_.start();
+        updatePodcastActions();
+    } else if (podcasts_->append_downloads(downloads)) {
+        download_submitted_ += static_cast<int>(downloads.size());
+    }
+    podcast_tree_view_->viewport()->update();
+    updatePodcastQueue(podcasts_->progress());
 }
 
 namespace {
@@ -10812,10 +11028,13 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
     }
     auto* download = menu->addAction(
         single ? text("Folge laden", "Load episode") : text("Folgen laden", "Load episodes"));
-    download->setEnabled(!active && downloadable);
+    download->setEnabled(downloadable && !download_cancelling_ && (!active || podcast_download_running_));
     connect(download, &QAction::triggered, this, [this, rows] { downloadPodcastRows(rows); });
-    auto* send = menu->addAction(text("Auf den iPod", "To the iPod"));
-    send->setEnabled(!rows.empty() && deviceRootOf(device_snapshot_).has_value());
+    auto* send = menu->addAction(whole_show ? text("Geladene Folgen auf den iPod…", "Send downloads to the iPod…")
+        : rows.size() > 1 ? text("%L1 Folgen auf den iPod…", "Send %L1 episodes to the iPod…").arg(rows.size())
+                          : text("Auf den iPod", "To the iPod"));
+    send->setEnabled(!rows.empty() && deviceRootOf(device_snapshot_).has_value() &&
+                     !active && !busy_ && !transfer_->progress().active());
     connect(send, &QAction::triggered, this, [this, rows, whole_show] { transferPodcastRows(rows, whole_show); });
     auto* remove_download = menu->addAction(text("Download entfernen…", "Remove download…"));
     remove_download->setEnabled(!active && has_download);
@@ -11109,8 +11328,13 @@ void Window::openPodcastDownloadFolder() {
 
 
 void Window::sendPodcastToDevice() {
-    // The dock's buttons and the Podcast menu work on its selection; the two row menus
-    // pass the row under the cursor instead (transferPodcastRows).
+    if (currentPage() == kPagePodcasts && podcast_local_) {
+        auto selection = selectedPodcastEpisodes();
+        if (!selection.empty()) {
+            transferPodcastRows(std::move(selection));
+            return;
+        }
+    }
     if (!podcasts_ || !podcast_feeds_ || !podcast_episodes_ || !podcast_episode_filter_) return;
     const int feed_row = podcast_feed_table_->currentIndex().row() >= 0
                              ? podcast_feed_table_->currentIndex().row()
@@ -11122,21 +11346,9 @@ void Window::sendPodcastToDevice() {
 
 void Window::transferPodcastRows(std::vector<PodcastRow> rows, bool whole_show) {
     if (busy_ || !podcasts_ || podcasts_->progress().active() || transfer_->progress().active()) return;
-    // "Auf den iPod" asks for an open iPod only (podcastTree.py:211 _ipod_path,
-    // localPodcastBrowser.py:315). The shown snapshot may be the PC library, so root and
-    // database come from the mounted device - the same source startTransfer() uses since
-    // that bug was fixed there.
-    const auto device = device_snapshot_;
-    const auto root = deviceRootOf(device);
-    if (!root || !device->database) {
-        const auto message = text("Kein iPod verbunden.", "No iPod connected.");
-        setPodcastStatus(message);
-        statusBar()->showMessage(message);
-        return;
-    }
-
     std::vector<ipod::TransferSource> sources;
-    QStringList titles;
+    std::set<std::filesystem::path> seen;
+    std::size_t missing = 0;
     for (const auto& row : rows) {
         const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(row.feed) : nullptr;
         if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size()))
@@ -11144,8 +11356,11 @@ void Window::transferPodcastRows(std::vector<PodcastRow> rows, bool whole_show) 
         const auto& episode = feed->episodes[static_cast<std::size_t>(row.episode)];
         std::error_code ignored;
         const auto file = fs_path(QString::fromStdString(episode.downloaded_path));
-        if (episode.downloaded_path.empty() || !std::filesystem::is_regular_file(file, ignored))
+        if (episode.downloaded_path.empty() || !std::filesystem::is_regular_file(file, ignored)) {
+            ++missing;
             continue;
+        }
+        if (!seen.insert(file).second) continue;
         // Everything the feed knows about the episode travels with the file, so the
         // device track carries the show, the enclosure URL and the episode GUID.
         // The file's own tags still fill whatever is left empty here.
@@ -11166,7 +11381,6 @@ void Window::transferPodcastRows(std::vector<PodcastRow> rows, bool whole_show) 
         metadata.genre = feed->category;
         metadata.podcast_enclosure_url = episode.audio_url;
         metadata.podcast_rss_url = feed->feed_url;
-        titles << QString::fromStdString(metadata.title);
         sources.push_back(std::move(source));
     }
     if (sources.empty()) {
@@ -11180,11 +11394,39 @@ void Window::transferPodcastRows(std::vector<PodcastRow> rows, bool whole_show) 
         return;
     }
 
-    if (whole_show || rows.size() != 1) {
+    transferSelection(std::move(sources), true, missing, whole_show || rows.size() > 1);
+}
+
+void Window::transferSelection(std::vector<ipod::TransferSource> sources, bool episodes,
+                               std::size_t missing, bool ask) {
+    const auto device = device_snapshot_;
+    const auto root = deviceRootOf(device);
+    if (!root || !device->database) {
+        const auto message = text("Kein iPod verbunden.", "No iPod connected.");
+        if (episodes) setPodcastStatus(message);
+        statusBar()->showMessage(message);
+        return;
+    }
+    if (ask) {
+        QStringList titles;
+        for (const auto& source : sources) {
+            auto title = QString::fromStdString(source.metadata.title).simplified();
+            if (title.isEmpty()) title = path(source.file.stem());
+            const auto context = QString::fromStdString(source.kind == ipod::MediaKind::podcast
+                ? source.metadata.show_name : source.metadata.artist).simplified();
+            if (!context.isEmpty() && context != title) title += QStringLiteral(" · ") + context;
+            titles << title;
+        }
+        const auto question = episodes
+            ? (sources.size() == 1 ? text("Eine Folge auf den iPod übertragen?", "Transfer one episode to the iPod?")
+                                   : text("%L1 Folgen auf den iPod übertragen?", "Transfer %L1 episodes to the iPod?").arg(sources.size()))
+            : text("%L1 Titel auf den iPod übertragen?", "Transfer %L1 tracks to the iPod?").arg(sources.size());
         QMessageBox confirm(QMessageBox::Question, text("Übertragung bestätigen", "Confirm transfer"),
-            text("%L1 Folgen auf den iPod übertragen?", "Transfer %L1 episodes to the iPod?").arg(sources.size()),
-            QMessageBox::Yes | QMessageBox::No, this);
+                            question, QMessageBox::Yes | QMessageBox::No, this);
         confirm.setTextFormat(Qt::PlainText);
+        if (missing)
+            confirm.setInformativeText(text("Nicht lokal verfügbar oder nicht unterstützt: %L1. Diese werden übersprungen.",
+                                            "Unavailable or unsupported items skipped: %L1.").arg(missing));
         confirm.setDetailedText(titles.join(QLatin1Char('\n')));
         confirm.setDefaultButton(QMessageBox::No);
         if (confirm.exec() != QMessageBox::Yes || device != device_snapshot_) return;
@@ -11198,7 +11440,6 @@ void Window::transferPodcastRows(std::vector<PodcastRow> rows, bool whole_show) 
         return;
     }
     beginTransferProgress(path(device->source_path), files);
-    refreshPodcastViews();
 }
 
 } // namespace deintunes::desktop::qt

@@ -49,6 +49,7 @@ public:
     void badgeMode(PodcastBadge mode);
     PodcastBadge badgeMode() const { return badge_; }
     const PodcastFeed* feed(int row) const;
+    void updateEpisode(int feed, int row, const PodcastEpisode& episode);
     // The show's artwork for the first column (podcastBrowser.py paints the feed icon
     // left of the title; podcastTree.py:176 gives the episodes the show's icon).
     std::function<QIcon(const PodcastFeed&)> artwork_for;

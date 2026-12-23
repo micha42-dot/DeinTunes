@@ -145,6 +145,15 @@ TransferProgress wait_for_transfer(TransferController& controller) {
     }
     return progress;
 }
+TransferProgress wait_for_duplicate(TransferController& controller) {
+    for (int attempt = 0; attempt < 400; ++attempt) {
+        const auto status = controller.progress();
+        if (status.stage == TransferStage::duplicate) return status;
+        if (!status.active()) throw std::runtime_error("Expected a duplicate choice: " + status.message);
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    throw std::runtime_error("Duplicate choice timed out");
+}
 struct Temporary {
     std::filesystem::path path;
     Temporary() {
@@ -182,6 +191,8 @@ int main() {
         require(progress.stage == TransferStage::done,
             progress.message.empty() ? "Transfer did not finish" : progress.message.c_str());
         require(progress.files == 1 && progress.files_done == 1, "Transfer did not report its file");
+        require(progress.item_number == 1 && progress.item_label == "Episode 1",
+                "A file without tags did not use its original name");
         const auto committed = read_bytes(database_path);
         require(deintunes::ipod::verify_hash58(committed, firewire), "Committed database is not signed");
         require(std::filesystem::is_regular_file(root / "iPod_Control" / "Music" / "F00" / "0000.mp3"),
@@ -219,9 +230,17 @@ int main() {
                     "A vanished addition damaged the reviewed database or existing payload");
             const auto replacement = temp.path / "Replacement.mp3";
             write_mp3(replacement);
-            controller.start_reviewed(root, {{replacement, MediaKind::podcast, {}}}, {id}, reviewed);
+            TransferSource episode{replacement, MediaKind::podcast, {}};
+            episode.metadata.kind = MediaKind::podcast;
+            episode.metadata.title = "Frühstück in Köln";
+            episode.metadata.show_name = "Stadtgespräch";
+            episode.metadata.podcast_enclosure_url = "https://example.invalid/ep.mp3";
+            episode.metadata.episode_id = "episode-1";
+            controller.start_reviewed(root, {episode}, {id}, reviewed);
             const auto replaced = wait_for_transfer(controller);
             require(replaced.stage == TransferStage::done, replaced.message.c_str());
+            require(replaced.item_label == QStringLiteral("Frühstück in Köln · Stadtgespräch"),
+                    "The transfer lost the episode or series title");
             require(!std::filesystem::exists(existing), "The replaced payload is still present");
             const auto updated = read_bytes(database_path);
             require(updated != committed && verify_hash58(updated, firewire) &&
@@ -231,6 +250,132 @@ int main() {
             controller.start_reviewed(root, {}, {id}, reviewed);
             require(wait_for_transfer(controller).stage == TransferStage::failed && read_bytes(database_path) == updated,
                     "A stale review replaced the newer device database");
+
+            TransferController interactive(true);
+            episode.metadata.title = "Renamed";
+            interactive.start(root, {episode});
+            const auto conflict = wait_for_duplicate(interactive);
+            require(conflict.existing_label.contains("Frühstück") && conflict.item_label.contains("Renamed"),
+                    "The matching enclosure did not identify both episodes");
+            interactive.resolve_duplicate(false);
+            auto skipped = wait_for_transfer(interactive);
+            require(skipped.stage == TransferStage::done && skipped.skipped == 1 && !skipped.files_done &&
+                    read_bytes(database_path) == updated, "Skip rewrote the database");
+            episode.metadata.podcast_enclosure_url += "?new";
+            interactive.start(root, {episode});
+            wait_for_duplicate(interactive);
+            interactive.cancel();
+            require(wait_for_transfer(interactive).stage == TransferStage::cancelled &&
+                    read_bytes(database_path) == updated, "Cancellation during duplicate review wrote to the device");
+            // If the source disappears while the question is open, the old
+            // database and payload must still be usable.
+            const auto missing = temp.path / "vanishing-episode.mp3";
+            write_mp3(missing);
+            auto vanishing = episode;
+            vanishing.file = missing;
+            interactive.start(root, {vanishing});
+            wait_for_duplicate(interactive);
+            std::filesystem::remove(missing);
+            interactive.resolve_duplicate(true);
+            require(wait_for_transfer(interactive).stage == TransferStage::failed &&
+                    read_bytes(database_path) == updated &&
+                    read_bytes(root / "iPod_Control" / "Music" / "F01" / "0001.mp3") == read_bytes(replacement),
+                    "A failed replacement damaged the existing episode");
+            const auto before = read_database(updated);
+            const auto identity = [](const DatabaseContent& db, const char* field) {
+                return std::get<std::uint64_t>(*db.field(db.tracks.front().chunk, field));
+            };
+            auto new_audio = read_bytes(replacement);
+            new_audio.back() ^= 1;
+            write_bytes(replacement, new_audio);
+            interactive.start(root, {episode});
+            wait_for_duplicate(interactive);
+            interactive.resolve_duplicate(true);
+            const auto overwritten = wait_for_transfer(interactive);
+            require(overwritten.stage == TransferStage::done, overwritten.message.c_str());
+            const auto after = read_database(read_bytes(database_path));
+            require(overwritten.replaced == 1 && overwritten.files_done == 1 && after.tracks.size() == 1 &&
+                    read_bytes(root / "iPod_Control" / "Music" / "F00" / "0000.mp3") == new_audio &&
+                    identity(before, "db_track_id") == identity(after, "db_track_id") &&
+                    identity(before, "track_id") == identity(after, "track_id") &&
+                    read_bytes(database_path.parent_path() / "iTunesDB.deintunes-backup") == updated,
+                    "Overwriting the podcast duplicated the track or changed its identity");
+        }
+        {
+            using namespace deintunes::ipod;
+            const auto music_root = temp.path / "music-ipod";
+            write_device(music_root, database, "MB029");
+            TransferController music;
+            const auto label = QStringLiteral("Gegenlicht · Anna Müller");
+            music.start(music_root, {mp3}, MediaKind::music, {}, {label});
+            require(music.progress().item_label == label, "The initial music title was missing");
+            const auto done = wait_for_transfer(music);
+            require(done.stage == TransferStage::done && done.item_label == label,
+                    "The PC title and artist were replaced by the file stem");
+            TransferController retry(true);
+            const auto music_db = music_root / "iPod_Control" / "iTunes" / "iTunesDB";
+            const auto saved = read_bytes(music_db);
+            const auto first_payload = music_root / "iPod_Control" / "Music" / "F00" / "0000.mp3";
+            retry.start(music_root, {mp3}, MediaKind::music);
+            wait_for_duplicate(retry);
+            require(std::filesystem::exists(first_payload) && read_bytes(music_db) == saved,
+                    "The duplicate was modified before the decision");
+            retry.resolve_duplicate(true);
+            const auto overwritten = wait_for_transfer(retry);
+            require(overwritten.stage == TransferStage::done, overwritten.message.c_str());
+            require(overwritten.replaced == 1 && !std::filesystem::exists(first_payload) &&
+                    read_database(read_bytes(music_db)).tracks.size() == 1, "The old music payload was not retired");
+            const auto other = temp.path / "Other.mp3";
+            write_mp3(other);
+            retry.start(music_root, {mp3, other}, MediaKind::music);
+            wait_for_duplicate(retry);
+            retry.resolve_duplicate(false);
+            const auto mixed = wait_for_transfer(retry);
+            require(mixed.stage == TransferStage::done && mixed.files_done == 1 && mixed.skipped == 1 &&
+                    mixed.item_label == "Other" && read_database(read_bytes(music_db)).tracks.size() == 2,
+                    "Skipping the first song removed the wrong file from the batch");
+            TransferSource song{other, MediaKind::music, {}};
+            song.metadata.title = "Gegenlicht";
+            song.metadata.artist = "Anna Müller";
+            retry.start(music_root, {song});
+            require(wait_for_transfer(retry).files_done == 1, "Named track not added");
+            song.metadata.artist = "Other artist";
+            retry.start(music_root, {song});
+            require(wait_for_transfer(retry).files_done == 1, "A different artist was treated as a duplicate");
+            song.metadata.artist = "ANNA MÜLLER";
+            retry.start(music_root, {song});
+            require(wait_for_duplicate(retry).existing_label.contains("Anna Müller"),
+                    "A duplicate matched the wrong artist");
+            retry.resolve_duplicate(false);
+            require(wait_for_transfer(retry).skipped == 1, "Duplicate song was not skipped");
+        }
+        {
+            using namespace deintunes::ipod;
+            const auto batch_root = temp.path / "batch-ipod";
+            write_device(batch_root, database, "MB029");
+            std::vector<TransferSource> selection;
+            for (int i = 0; i < 4; ++i) {
+                const auto file = temp.path / ("selection-" + std::to_string(i) + ".mp3");
+                write_mp3(file);
+                TransferSource item{file, i < 2 ? MediaKind::music : MediaKind::podcast, {}};
+                item.metadata.kind = item.kind;
+                item.metadata.title = "Selection " + std::to_string(i);
+                if (i >= 2) {
+                    item.metadata.show_name = "Batch show";
+                    item.metadata.episode_id = "episode-" + std::to_string(i);
+                }
+                selection.push_back(std::move(item));
+            }
+            TransferController batch(true);
+            batch.start_reviewed(batch_root, std::move(selection), {},
+                                 std::make_shared<const DatabaseContent>(read_database(database)));
+            const auto done = wait_for_transfer(batch);
+            require(done.stage == TransferStage::done, done.message.c_str());
+            const auto db = batch_root / "iPod_Control" / "iTunes" / "iTunesDB";
+            require(done.files_done == 4 && done.item_label == "Selection 3 · Batch show" &&
+                    read_database(read_bytes(db)).tracks.size() == 4 &&
+                    read_bytes(db.parent_path() / "iTunesDB.deintunes-backup") == database,
+                    "The mixed selection did not reach the device in a single transaction");
         }
         // A second device receives the same episode with its embedded cover.
         {
@@ -245,6 +390,8 @@ int main() {
             const auto finish = wait_for_transfer(second);
             require(finish.stage == TransferStage::done,
                 finish.message.empty() ? "Cover transfer did not finish" : finish.message.c_str());
+            require(finish.item_number == 2 && finish.item_label.startsWith("Episode 2"),
+                    "The last transfer item does not match the second file");
             require(finish.message.find("mit Cover") != std::string::npos, "Cover was not reported");
             const auto artwork_dir = cover_root / "iPod_Control" / "Artwork";
             require(std::filesystem::is_regular_file(artwork_dir / "ArtworkDB"), "ArtworkDB is missing");

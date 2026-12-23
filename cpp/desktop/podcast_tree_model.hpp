@@ -15,6 +15,7 @@
 #include <QString>
 #include <QStringList>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <utility>
@@ -122,10 +123,9 @@ public:
     // Episodes of a show the current filter allows and the number already materialised.
     int visibleCount(int feed_row) const;
     int fetchedCount(int feed_row) const;
-    // The episode that is downloading right now (catalogue indices, -1 = none) and its
-    // share in per mille (-2 = unknown size). A change repaints only the two affected
-    // rows, never the whole list.
-    void setTransferProgress(int feed_row, int episode_row, int per_mille);
+    // Per catalogue row: -3 queued, -2 unknown length, -1 clear, 0..1000 progress.
+    void setTransferProgress(int feed_row, int episode_row, int per_mille,
+                             const PodcastEpisode* result = nullptr);
     // "mehr"/"weniger" of one card row; the view relayouts the affected row.
     bool cardExpanded(int feed_row, int episode_row) const;
     void toggleCardExpanded(const QModelIndex& index);
@@ -181,10 +181,7 @@ private:
     PodcastPresentation presentation_ = PodcastPresentation::shows;
     bool unplayed_only_ = false;
     bool english_ = false;
-    // The episode the catalogue is downloading right now (see setTransferProgress).
-    int progress_feed_ = -1;
-    int progress_episode_ = -1;
-    int progress_value_ = -1;
+    std::map<std::pair<int, int>, int> transfers_;
     // Single show of the tree (-1 = every subscription), page size and "Neueste
     // Podcasts" range (see the accessors above).
     int show_only_ = -1;
@@ -194,8 +191,11 @@ private:
 
 class PodcastEpisodeDrag final : public QMimeData {
 public:
-    PodcastTreeModel::Location location;
-    std::string feed_url, guid, downloaded_path;
+    struct Item {
+        PodcastTreeModel::Location location;
+        std::string feed_url, guid, downloaded_path;
+    };
+    std::vector<Item> episodes;
 };
 
 } // namespace deintunes::desktop::qt

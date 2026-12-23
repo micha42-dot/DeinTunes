@@ -208,7 +208,6 @@ RecordDocument rebuild_master_library_indices(const RecordDocument& master, std:
     std::vector<std::size_t> dropped;
     std::array<std::array<bool, 2>, 9> present{};
     bool existing = false;
-    std::size_t permutations = 0, jumps = 0;
     for (std::size_t at = 0; at < master.metadata.size(); ++at) {
         const auto& object = master.metadata[at];
         check_cancelled(stop);
@@ -231,19 +230,16 @@ RecordDocument rebuild_master_library_indices(const RecordDocument& master, std:
         auto& slot = present[sort_slot(info.sort)][type - 52];
         if (slot) throw std::invalid_argument("Duplicate library index category");
         slot = true; templates.push_back(info); existing = true;
-        if (type == 52) ++permutations; else ++jumps;
     }
-    // Older firmware carries the permutations (MHOD 52) and no letter-jump table
-    // at all — an iPod mini has no 53 anywhere. Only that whole shape is allowed
-    // to have halves; a master that mixes halves of one category is inconsistent.
-    if (!(permutations > 0 && jumps == 0))
-        for (const auto& pair : present)
-            if (pair[0] != pair[1]) throw std::invalid_argument("Incomplete library index pair");
+    // Letter jumps are optional per sort. A validated jump table without a
+    // permutation needs a new one built from the same ordering as its jumps.
     const auto prepared = prepare(tracks, stop);
     std::array<std::array<std::vector<std::uint8_t>, 2>, 9> generated;
     if (existing) {
-        for (std::size_t i = 0; i < present.size(); ++i) if (present[i][0]) {
-            const auto index = build(prepared, sorts[i], stop); generated[i] = {encode52(index), encode53(index)};
+        for (std::size_t i = 0; i < present.size(); ++i) if (present[i][0] || present[i][1]) {
+            const auto index = build(prepared, sorts[i], stop);
+            generated[i][0] = encode52(index);
+            if (present[i][1]) generated[i][1] = encode53(index);
         }
     }
     std::vector<std::vector<std::uint8_t>> metadata;
@@ -252,8 +248,10 @@ RecordDocument rebuild_master_library_indices(const RecordDocument& master, std:
         if (std::find(dropped.begin(), dropped.end(), i) != dropped.end()) continue;
         if (templates[i]) {
             const auto& info = *templates[i];
-            metadata.push_back(preserve_template(master.metadata[i], info,
-                generated[sort_slot(info.sort)][info.type - 52]));
+            const auto slot = sort_slot(info.sort);
+            if (info.type == 53 && !present[slot][0])
+                metadata.push_back(std::move(generated[slot][0]));
+            metadata.push_back(preserve_template(master.metadata[i], info, generated[slot][info.type - 52]));
         } else {
             metadata.push_back(master.metadata[i]);
         }

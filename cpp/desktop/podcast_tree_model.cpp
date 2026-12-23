@@ -155,8 +155,7 @@ void PodcastTreeModel::replace(std::vector<PodcastFeed> feeds) {
     clearCardExpansion();
     // A different catalogue has different rows: the running download belongs to none of
     // them any more.
-    progress_feed_ = progress_episode_ = -1;
-    progress_value_ = -1;
+    transfers_.clear();
     // One row of note slots per feed; the text is converted on first use, so a
     // catalogue reload does not pay for descriptions nobody looks at.
     plain_.clear();
@@ -408,20 +407,23 @@ Qt::ItemFlags PodcastTreeModel::flags(const QModelIndex& index) const {
 
 QStringList PodcastTreeModel::mimeTypes() const { return {QStringLiteral("text/uri-list")}; }
 QMimeData* PodcastTreeModel::mimeData(const QModelIndexList& indexes) const {
+    std::vector<PodcastEpisodeDrag::Item> episodes;
+    std::set<std::pair<int, int>> seen;
+    QList<QUrl> urls;
     for (const auto& index : indexes) {
         if (!(flags(index) & Qt::ItemIsDragEnabled)) continue;
         const auto place = location(index);
+        if (!seen.emplace(place.feed, place.episode).second) continue;
         const auto& show = *feed(place.feed);
         const auto& episode = show.episodes[static_cast<std::size_t>(place.episode)];
-        auto* mime = new PodcastEpisodeDrag;
-        mime->location = place;
-        mime->feed_url = show.feed_url;
-        mime->guid = episode.guid;
-        mime->downloaded_path = episode.downloaded_path;
-        mime->setUrls({QUrl::fromLocalFile(QString::fromStdString(episode.downloaded_path))});
-        return mime;
+        episodes.push_back({place, show.feed_url, episode.guid, episode.downloaded_path});
+        urls.append(QUrl::fromLocalFile(QString::fromStdString(episode.downloaded_path)));
     }
-    return nullptr;
+    if (episodes.empty()) return nullptr;
+    auto* mime = new PodcastEpisodeDrag;
+    mime->episodes = std::move(episodes);
+    mime->setUrls(urls);
+    return mime;
 }
 
 PodcastTreeModel::Location PodcastTreeModel::location(const QModelIndex& index) const {
@@ -498,11 +500,8 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
 
     if (role == ListenedRole) return !show && podcast_episode_is_listened(*episode);
     if (!show && role == ProgressRole) {
-        // Only the row the catalogue is downloading right now carries a value; every
-        // other row keeps the play glyph.
-        if (place.feed != progress_feed_ || place.episode != progress_episode_)
-            return -1;
-        return progress_value_;
+        const auto it = transfers_.find({place.feed, place.episode});
+        return it == transfers_.end() ? -1 : it->second;
     }
     // "Ungespielt", "Geladene Podcasts" and "Neueste Podcasts" are card lists: the
     // row names its show on top, then the episode, then two elided preview
@@ -562,7 +561,13 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     case 0: return QString::fromStdString(episode->title);
     case 1: return podcast_date_label(episode->pub_date, english_);
     case 2: return podcast_duration_label(episode->duration_seconds);
-    case 3: return podcast_status_label(episode->status, english_);
+    case 3:
+        if (const auto it = transfers_.find({place.feed, place.episode}); it != transfers_.end()) {
+            if (it->second == -3) return english_ ? QStringLiteral("Queued") : QStringLiteral("Wartet");
+            if (it->second == -2) return english_ ? QStringLiteral("Loading…") : QStringLiteral("Lädt…");
+            return QStringLiteral("%1 %").arg(it->second / 10);
+        }
+        return podcast_status_label(episode->status, english_);
     default: return {};
     }
 }
@@ -594,40 +599,53 @@ void PodcastTreeModel::clearCardExpansion() {
     expanded_details_.clear();
 }
 
-void PodcastTreeModel::setTransferProgress(int feed_row, int episode_row, int per_mille) {
-    const auto next = std::max(-2, std::min(1000, per_mille));
-    const bool cleared = feed_row < 0 || episode_row < 0;
-    if (cleared && progress_feed_ < 0 && progress_episode_ < 0) return;
-    if (!cleared && feed_row == progress_feed_ && episode_row == progress_episode_ &&
-        next == progress_value_)
+void PodcastTreeModel::setTransferProgress(int feed, int episode, int per_mille, const PodcastEpisode* result) {
+    if (feed < 0 || episode < 0) {
+        transfers_.clear();
         return;
-    // Repaint one row: in the grouped view the episode is a child of its show, in a flat
-    // view it is a top-level row. The row is looked up through the model, not guessed.
-    const auto repaint = [this](int feed, int episode) {
-        if (feed < 0 || episode < 0) return;
-        if (presentation_ == PodcastPresentation::shows) {
-            const auto show = showIndex(feed);
-            for (int row = 0; show.isValid() && row < rowCount(show); ++row) {
-                const auto index_row = index(row, 0, show);
-                if (location(index_row).episode != episode) continue;
-                emit dataChanged(index_row, index_row, {ProgressRole});
-                return;
-            }
-            return;
-        }
-        for (int row = 0; row < static_cast<int>(latest_.size()); ++row) {
-            const auto index_row = index(row, 0, {});
-            const auto place = location(index_row);
-            if (place.feed != feed || place.episode != episode) continue;
-            emit dataChanged(index_row, index_row, {ProgressRole});
-            return;
-        }
-    };
-    repaint(progress_feed_, progress_episode_); // the old row gets its play glyph back
-    progress_feed_ = cleared ? -1 : feed_row;
-    progress_episode_ = cleared ? -1 : episode_row;
-    progress_value_ = cleared ? -1 : next;
-    repaint(progress_feed_, progress_episode_); // the running row starts filling its ring
+    }
+    const auto key = std::pair{feed, episode};
+    const bool newly_loaded = result && presentation_ == PodcastPresentation::loaded &&
+                              loaded_episode(*result) && !loaded_episode(feeds_.at(feed).episodes.at(episode));
+    if (result) feeds_.at(feed).episodes.at(episode) = *result;
+    if (per_mille == -1) {
+        if (!transfers_.erase(key) && !result) return;
+    } else {
+        const auto it = transfers_.find(key);
+        if (it != transfers_.end() && it->second == per_mille) return;
+        transfers_[key] = per_mille;
+        // Queuing a large selection invalidates the viewport once in the window.
+        if (per_mille == -3) return;
+    }
+    if (newly_loaded) {
+        // Respect the current filter and insert just this card. Other downloads
+        // may still be running for a long time.
+        visible_[feed].reset();
+        const auto& visible = visibleEpisodes(feed);
+        if (!std::binary_search(visible.begin(), visible.end(), episode)) return;
+        const auto pos = std::lower_bound(latest_.begin(), latest_.end(), key,
+            [&](const auto& other, const auto& added) {
+                const auto date = feeds_[other.first].episodes[other.second].pub_date;
+                return date == result->pub_date ? other < added : date > result->pub_date;
+            });
+        const auto row = static_cast<int>(pos - latest_.begin());
+        beginInsertRows({}, row, row);
+        latest_.insert(latest_.begin() + row, key);
+        endInsertRows();
+        return;
+    }
+    QModelIndex parent;
+    int row;
+    if (presentation_ == PodcastPresentation::shows) {
+        parent = showIndex(feed);
+        if (!parent.isValid()) return;
+        const auto& visible = visibleEpisodes(feed);
+        row = static_cast<int>(std::find(visible.begin(), visible.end(), episode) - visible.begin());
+    } else {
+        row = static_cast<int>(std::find(latest_.begin(), latest_.end(), key) - latest_.begin());
+    }
+    if (row < rowCount(parent))
+        emit dataChanged(index(row, 0, parent), index(row, columnCount(parent) - 1, parent));
 }
 
 } // namespace deintunes::desktop::qt

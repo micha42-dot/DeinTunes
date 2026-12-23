@@ -8,6 +8,8 @@
 #include "podcast_download.hpp"
 #include "podcast_fetch.hpp"
 #include "podcast_store.hpp"
+#include "path_text.hpp"
+#include <QThreadPool>
 #include <algorithm>
 #include <set>
 #include <stdexcept>
@@ -76,6 +78,8 @@ void PodcastCatalog::close() {
     feeds_.clear();
     load_error_.clear();
     progress_ = {};
+    waiting_.clear();
+    accepting_downloads_ = false;
     finished_ = {};
     has_finished_ = false;
     done_ = false;
@@ -125,6 +129,14 @@ std::optional<PodcastFeed> PodcastCatalog::feed(int index) const {
     return feeds_[static_cast<std::size_t>(index)];
 }
 
+std::optional<PodcastEpisode> PodcastCatalog::episode(PodcastEpisodeIndex row) const {
+    std::lock_guard lock(mutex_);
+    if (row.feed < 0 || row.feed >= static_cast<int>(feeds_.size())) return {};
+    const auto& episodes = feeds_[row.feed].episodes;
+    if (row.episode < 0 || row.episode >= static_cast<int>(episodes.size())) return {};
+    return episodes[row.episode];
+}
+
 PodcastProgress PodcastCatalog::progress() const {
     std::lock_guard lock(mutex_);
     auto result = progress_;
@@ -164,6 +176,10 @@ void PodcastCatalog::publish(PodcastTask task) {
 void PodcastCatalog::finish(PodcastTask task, std::string message, std::string error) {
     {
         std::lock_guard lock(mutex_);
+        if (task == PodcastTask::downloading) {
+            accepting_downloads_ = false;
+            waiting_.clear();
+        }
         progress_.task = task;
         progress_.message = message;
         progress_.error = error;
@@ -363,66 +379,94 @@ void PodcastCatalog::download(int feed_index, int episode_index,
     download_many({{feed_index, episode_index}}, directory);
 }
 
+bool PodcastCatalog::append_downloads(const std::vector<PodcastEpisodeIndex>& rows) {
+    std::lock_guard lock(mutex_);
+    if (!accepting_downloads_ || !busy() || stop_->stop_requested()) return false;
+    waiting_.insert(waiting_.end(), rows.begin(), rows.end());
+    downloads_changed_.notify_one();
+    return true;
+}
+
 void PodcastCatalog::download_many(std::vector<PodcastEpisodeIndex> rows,
                                    const std::filesystem::path& directory) {
     if (rows.empty()) return;
+    if (busy()) throw UserError("podcast/busy", "Es läuft noch eine Aufgabe.");
+    {
+        std::lock_guard lock(mutex_);
+        waiting_.assign(rows.begin(), rows.end());
+        accepting_downloads_ = true;
+    }
     const auto first = rows.front();
     launch(PodcastTask::downloading, first.feed, first.episode,
-           [this, rows = std::move(rows), directory](std::stop_token stop) {
+           [this, directory](std::stop_token stop) {
         std::vector<PodcastEpisodeIndex> failures;
         std::string last_error, filename;
-        int completed = 0, pending = 0;
-        for (const auto& row : rows) {
-            if (stop.stop_requested()) break;
-            PodcastEpisode episode;
-            std::string title;
-            {
-                std::lock_guard lock(mutex_);
-                progress_.task = PodcastTask::downloading;
-                progress_.feed = row.feed;
-                progress_.episode = row.episode;
-                progress_.received = progress_.total = 0;
-                ++progress_.current;
-                const auto& feed = feeds_.at(row.feed);
-                title = feed.title;
-                episode = feed.episodes.at(row.episode);
-            }
-            const bool on_ipod = episode.status == podcast_status_on_ipod || episode.ipod_db_track_id != 0;
-            try {
-                const auto result = download_local_episode(episode, directory,
-                    [this](std::int64_t received, std::int64_t total) {
-                        std::lock_guard lock(mutex_);
-                        progress_.received = received;
-                        progress_.total = total;
-                    }, stop, {}, title);
-                filename = result.path.filename().string();
-            } catch (const std::exception& failure) {
-                if (stop.stop_requested()) break;
-                failures.push_back(row);
-                last_error = failure.what();
-                continue;
-            }
-            if (on_ipod) episode.status = podcast_status_on_ipod;
-            {
-                std::lock_guard lock(mutex_);
-                feeds_[row.feed].episodes[row.episode] = std::move(episode);
-                progress_.completed = ++completed;
-            }
-            // Bound the amount of work at risk on a long download run.
-            if (++pending == 10) {
-                publish(PodcastTask::saving);
-                store(snapshot_feeds());
-                pending = 0;
-            }
-        }
+        int saved = 0;
+        std::set<std::string> seen;
+        // The coordinator owns all catalogue writes. Workers only publish their
+        // own episode and counters under the lock. The pool joins before the
+        // result is consumed, including when a checkpoint fails.
         {
-            std::lock_guard lock(mutex_);
+            QThreadPool pool;
+            pool.setMaxThreadCount(max_parallel_downloads);
+            std::unique_lock lock(mutex_);
+            for (;;) {
+                while (!stop.stop_requested() && !waiting_.empty() &&
+                       progress_.transfers.size() < max_parallel_downloads) {
+                    const auto row = waiting_.front();
+                    waiting_.pop_front();
+                    const auto& feed = feeds_.at(row.feed);
+                    const int id = progress_.current++;
+                    // A shared partial file must never have two writers, even
+                    // for callers outside the window. Keep submission ids stable.
+                    if (!seen.insert(podcast_download_identity(feed.episodes.at(row.episode))).second) continue;
+                    progress_.transfers.emplace(id, EpisodeTransfer{});
+                    pool.start([this, id, row, stop, &directory, &filename, &failures, &last_error,
+                                title = feed.title, episode = feed.episodes.at(row.episode)]() mutable {
+                        std::string error, name;
+                        const bool on_ipod = episode.status == podcast_status_on_ipod || episode.ipod_db_track_id != 0;
+                        try {
+                            const auto result = download_local_episode(episode, directory,
+                                [this, id](std::int64_t received, std::int64_t total) {
+                                    std::lock_guard guard(mutex_);
+                                    progress_.transfers.at(id) = {received, total};
+                                }, stop, {}, title);
+                            name = qt_path(result.path.filename()).toStdString();
+                        } catch (const std::exception& failure) {
+                            error = failure.what();
+                        } catch (...) {
+                            error = "Download fehlgeschlagen.";
+                        }
+                        std::lock_guard guard(mutex_);
+                        if (error.empty()) {
+                            if (on_ipod) episode.status = podcast_status_on_ipod;
+                            feeds_[row.feed].episodes[row.episode] = std::move(episode);
+                            filename = std::move(name);
+                            ++progress_.completed;
+                        } else if (!stop.stop_requested()) {
+                            failures.push_back(row);
+                            last_error = std::move(error);
+                        }
+                        progress_.transfers.erase(id);
+                        downloads_changed_.notify_one();
+                    });
+                }
+                const bool idle = progress_.transfers.empty();
+                if (progress_.completed > saved && (idle || progress_.completed - saved >= 10)) {
+                    saved = progress_.completed;
+                    if (idle) progress_.task = PodcastTask::saving;
+                    lock.unlock();
+                    store(snapshot_feeds());
+                    lock.lock();
+                    progress_.task = PodcastTask::downloading;
+                    continue; // more rows may have arrived during the save
+                }
+                if (idle) break;
+                downloads_changed_.wait(lock);
+            }
+            accepting_downloads_ = false;
             progress_.failures = std::move(failures);
             progress_.cancelled = stop.stop_requested();
-        }
-        if (pending) {
-            publish(PodcastTask::saving);
-            store(snapshot_feeds());
         }
         if (stop.stop_requested()) last_error = "Abgebrochen";
         finish(PodcastTask::downloading, filename, last_error);

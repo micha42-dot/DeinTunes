@@ -2,7 +2,9 @@
 #pragma once
 #include "deintunes/ipod/device_write.hpp"
 #include "deintunes/ipod/media_transfer.hpp"
+#include <QStringList>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -12,7 +14,7 @@
 
 namespace deintunes::desktop::qt {
 struct LibrarySyncActions;
-enum class TransferStage { idle, inspecting, probing, staging, authoring, committing, done, failed, cancelled };
+enum class TransferStage { idle, inspecting, probing, staging, authoring, committing, done, failed, cancelled, duplicate };
 
 struct TransferProgress {
     TransferStage stage = TransferStage::idle;
@@ -20,6 +22,11 @@ struct TransferProgress {
     std::size_t files_removed = 0, cleanup_failures = 0;
     std::uintmax_t bytes = 0, bytes_done = 0;
     std::string message, error;
+    // The displayed item is one-based, independent of committed file counts.
+    std::size_t item_number = 0;
+    QString item_label;
+    QString existing_label;
+    std::size_t skipped = 0, replaced = 0;
     bool active() const noexcept {
         return stage != TransferStage::idle && stage != TransferStage::done &&
                stage != TransferStage::failed && stage != TransferStage::cancelled;
@@ -31,13 +38,17 @@ struct TransferProgress {
 // progress() and never blocks. Only one transfer runs at a time.
 class TransferController {
 public:
-    TransferController();
+    // Headless callers skip duplicates. Interactive callers answer each
+    // pending conflict on the UI thread, before any file is staged.
+    explicit TransferController(bool interactive = false);
+    void resolve_duplicate(bool replace);
     ~TransferController();
     TransferController(const TransferController&) = delete;
     TransferController& operator=(const TransferController&) = delete;
     // Rejects a second start while a transfer is active.
     void start(std::filesystem::path device_root, std::vector<std::filesystem::path> files,
-               ipod::MediaKind kind, std::shared_ptr<const ipod::DatabaseContent> reviewed = {});
+               ipod::MediaKind kind, std::shared_ptr<const ipod::DatabaseContent> reviewed = {},
+               QStringList display_names = {});
     // Same transfer with metadata that is known in advance (podcast episodes):
     // the file's tags still fill everything the caller left empty.
     void start(std::filesystem::path device_root, std::vector<ipod::TransferSource> sources);
@@ -55,6 +66,9 @@ private:
     void start_job(std::filesystem::path device_root, Job job);
     void run(std::filesystem::path device_root, Job job);
     void publish(TransferStage stage, std::string message = {});
+    const bool interactive_;
+    std::condition_variable_any duplicate_ready_;
+    std::optional<bool> replace_;
     mutable std::mutex mutex_;
     TransferProgress progress_;
     std::thread worker_;

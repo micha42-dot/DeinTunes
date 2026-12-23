@@ -41,6 +41,8 @@ class Sidebar final : public QWidget {
 public:
     explicit Sidebar(bool english = false, QWidget* parent = nullptr);
     QListWidget* playlistList() const { return playlist_list_; }
+    QListWidget* downloadList() const { return downloads_; }
+    void setDownloadCounts(int active, int waiting);
 
     // sidebar.py:1223 selectCategory. Unknown, hidden or disabled categories
     // fall back to the first visible one (sidebar.py:1145).
@@ -166,6 +168,9 @@ private:
     // sidebar.py:970-1021: the card, its meters, the technical rows and the command
     // group are built once; the builders keep the constructor readable.
     QListWidget* playlist_list_;
+    QListWidget* downloads_ = nullptr;
+    QLabel* download_heading_ = nullptr;
+    QLabel* download_counts_ = nullptr;
     void buildDeviceCard(QVBoxLayout* device_layout);
     void buildCapacityBlock(QVBoxLayout* device_layout);
     void buildTechnicalDetails(QVBoxLayout* device_layout);

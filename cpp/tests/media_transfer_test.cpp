@@ -220,7 +220,10 @@ void checks() {
     requests[1].kind = MediaKind::audiobook;
     requests[1].metadata.title = "Book";
     requests[1].metadata.artist = "Narrator";
-    const auto plan = plan_transfer(source, device, requests);
+    std::vector<std::size_t> started;
+    const auto report = [&](std::size_t index) { started.push_back(index); };
+    const auto plan = plan_transfer(source, device, requests, {}, {}, report);
+    require(started == std::vector<std::size_t>{0, 1}, "Probing did not report the current item");
     require(plan.entries.size() == 2, "Plan lost an input");
     // The fixture database already references F00:0000.mp3, so the allocator
     // must skip that name and continue the Fxx round robin.
@@ -272,7 +275,9 @@ void checks() {
         "Tag title was not used or not normalized");
 
     const auto staging = temp.path / "staging";
-    const auto staged = stage_transfer(plan, staging);
+    started.clear();
+    const auto staged = stage_transfer(plan, staging, {}, report);
+    require(started == std::vector<std::size_t>{0, 1}, "Staging did not report the current item");
     require(staged.files.size() == 2, "Staging lost a file");
     std::error_code size_error;
     const auto staged_size = std::filesystem::file_size(staged.files[0], size_error);

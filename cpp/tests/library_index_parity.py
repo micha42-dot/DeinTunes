@@ -164,7 +164,7 @@ def main():
     extended.insert(3, bytes(opaque))
     preserved = rebuild(source, list(reversed(extended)))
     add(f"library-rebuild {preserved.hex()} 0 {track_arguments(new_tracks)}", {"ok": True, "encoded": rebuild_expected(preserved, new_tracks, 0).hex()})
-    for mutation in ("duplicate", "missing", "unknown-sort", "row-padding", "bad-range", "bad-position", "duplicate-position", "wrong-count"):
+    for mutation in ("duplicate", "missing", "missing-permutation", "unknown-sort", "row-padding", "bad-range", "bad-position", "duplicate-position", "wrong-count"):
         objects = list(metadata)
         index52 = next(n for n, item in enumerate(objects) if struct.unpack_from("<I", item, 12)[0] == 52)
         index53 = next(n for n, item in enumerate(objects) if struct.unpack_from("<I", item, 12)[0] == 53)
@@ -172,6 +172,8 @@ def main():
             objects.append(objects[index52])
         elif mutation == "missing":
             del objects[index53]
+        elif mutation == "missing-permutation":
+            del objects[index52]
         else:
             index = index53 if mutation in ("row-padding", "bad-range") else index52
             item = bytearray(objects[index])
@@ -188,8 +190,17 @@ def main():
             else:
                 struct.pack_into("<I", item, 28, len(old_tracks) - 1)
             objects[index] = bytes(item)
-        broken = rebuild(source, objects)
-        add(f"library-rebuild {broken.hex()} 0 {track_arguments(new_tracks)}", {"ok": False})
+        changed = rebuild(source, objects)
+        command = f"library-rebuild {changed.hex()} 0 {track_arguments(new_tracks)}"
+        if mutation == "missing":
+            # The device omits jumps for this sort. Preserve that choice.
+            add(command, {"ok": True, "encoded": rebuild_expected(changed, new_tracks, 0).hex()})
+        elif mutation in ("missing-permutation", "unknown-sort"):
+            # A foreign permutation is dropped. Its original jumps still
+            # require a fresh known permutation, as if the pair were intact.
+            add(command, {"ok": True, "encoded": rebuild_expected(source, new_tracks, 0).hex()})
+        else:
+            add(command, {"ok": False})
     nonmaster = bytearray(source)
     nonmaster[20] = 0
     add(f"library-rebuild {nonmaster.hex()} 0 {track_arguments(new_tracks)}", {"ok": False})

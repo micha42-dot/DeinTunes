@@ -159,6 +159,8 @@ public:
     explicit Window(bool english = false);
     ~Window() override;
     void openDatabase(const QString& path);
+    // Attach a picked iPod without opening its index over the current library.
+    void selectDeviceDatabase(const QString& path);
     void openHostIndex(const QString& path, std::string configuration = {});
     // Imports `folder` into the PC media index on a worker thread and opens the
     // resulting collection. The menu action only picks the folder.
@@ -219,6 +221,9 @@ private:
     std::optional<std::filesystem::path> deviceRootOf(
         const std::shared_ptr<const LibrarySnapshot>& snapshot) const;
     void startTransfer(const QStringList& files, ipod::MediaKind kind, bool direct = false);
+    QString transferDetail(const TransferProgress& progress) const;
+    void transferSelection(std::vector<ipod::TransferSource> sources, bool episodes,
+                           std::size_t missing, bool confirm);
     void beginTransferProgress(const QString& database, int files);
     void pollTransfer();
     // The strip above the pages: heading per stage, the file the run is copying and the
@@ -279,6 +284,8 @@ private:
     // Fills the device card of the sidebar from the loaded library
     // (app.py:1456-1487 onDataReady).
     void updateSidebarInfo();
+    void updateDeviceLabel();
+    void publishBackgroundDevice(std::shared_ptr<const LibrarySnapshot> device);
     // ── Podcast catalogue of the open device ─────────────────────────────
     // Loads the subscriptions of the current device (or closes them for a PC
     // index), fills both tables and enables the actions that need a selection.
@@ -350,6 +357,8 @@ private:
     std::vector<PodcastRow> podcastRowsOfFeed(int feed_row) const;
     std::vector<PodcastRow> selectedPodcastEpisodes() const;
     void downloadPodcastRows(std::vector<PodcastRow> rows);
+    void updatePodcastQueue(const PodcastProgress& progress);
+    void clearPodcastQueue();
     // "Auf den iPod": one batch for every downloaded row, the same transfer the drop
     // and the Device menu use (podcastTree.py:211, podcastBrowser.py:3006-3025).
     void transferPodcastRows(std::vector<PodcastRow> rows, bool whole_show = false);
@@ -718,6 +727,7 @@ private:
     LibraryFilter host_filter_, device_filter_;
     LibraryFilter committed_, requested_;
     std::uint64_t ticket_ = 0;
+    std::optional<std::uint64_t> device_selection_ticket_;
     bool english_, busy_ = false, opening_ = false;
     QString last_error_;
     // Shell of DESKTOP-PLAN.md §2a: sidebar on the left, pages on the right.
@@ -1007,7 +1017,10 @@ private:
     int podcast_import_failed_ = 0;
     bool podcast_import_running_ = false;
     std::set<std::pair<std::string, std::string>> failed_downloads_;
-    int download_total_ = 0;
+    std::vector<PodcastRow> download_rows_;
+    std::set<std::string> download_keys_;
+    int download_submitted_ = 0, download_offset_ = 0, download_completed_ = 0;
+    bool download_cancelling_ = false;
     QPushButton* retry_downloads_ = nullptr;
     std::filesystem::path displayed_podcast_root_;
     bool podcast_download_running_ = false;

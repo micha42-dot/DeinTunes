@@ -2,6 +2,7 @@
 // Generalizes the retained MP3 authoring path to music, podcast and audiobook
 // records. Format reference: retained iOpenPod mhit_writer/mhod_writer.
 #include "deintunes/ipod/media_addition.hpp"
+#include "deintunes/ipod/media_replacement.hpp"
 #include "deintunes/ipod/database_rebuild.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include "deintunes/ipod/podcast_grouping.hpp"
@@ -210,6 +211,7 @@ void set_playback_flags(RecordDocument& track, MediaKind kind) {
     set_record_unsigned(track, "remember_position", spoken ? 1 : 0);
     set_record_unsigned(track, "use_podcast_now_playing_flag", kind == MediaKind::podcast ? 1 : 0);
 }
+void add_chapters(RecordDocument& track, const NewMediaTrack& input);
 void add_kind_metadata(RecordDocument& track, const NewMediaTrack& input) {
     add_text(track, 6, input.filetype_description);
     add_text(track, 9, input.category);
@@ -224,6 +226,9 @@ void add_kind_metadata(RecordDocument& track, const NewMediaTrack& input) {
     add_text(track, 13, input.grouping);
     add_url(track, 15, input.podcast_enclosure_url);
     add_url(track, 16, input.podcast_rss_url);
+    add_chapters(track, input);
+}
+void add_chapters(RecordDocument& track, const NewMediaTrack& input) {
     // MHOD 17 stays the last metadata object, matching the retained writer's
     // field order. Empty chapters produce no MHOD at all.
     if (!input.chapters.empty()) {
@@ -566,6 +571,70 @@ MediaBatchAdditionDraft build_media_batch_impl(const DatabaseContent& source, st
         std::move(podcast.playlists), podcast.added_groups, podcast.removed_groups, std::move(references)};
 }
 } // namespace
+
+MediaReplacementDraft prepare_media_replacements(const DatabaseContent& source,
+    const std::map<std::uint32_t, NewMediaTrack>& replacements, const MediaAdditionOptions& options) {
+    if (replacements.empty() || replacements.size() > 10000)
+        throw std::invalid_argument("Invalid replacement count");
+    std::vector<RecordReplacement> edits;
+    std::vector<std::string> previous;
+    std::set<std::u32string> locations;
+    std::set<std::uint32_t> found;
+    std::size_t text_bytes = 0;
+    for (const auto& row : source.tracks) {
+        check(options.stop);
+        const auto location = text(row, 2);
+        locations.insert(fold_unicode_text(location));
+        const auto id = static_cast<std::uint32_t>(number(source, row.chunk, "track_id"));
+        const auto match = replacements.find(id);
+        if (match == replacements.end()) continue;
+        const auto& input = match->second;
+        if (!id || !found.insert(id).second || location.empty() ||
+            (input.kind != MediaKind::music && input.kind != MediaKind::podcast) ||
+            number(source, row.chunk, "media_type") != static_cast<std::uint32_t>(input.kind))
+            throw std::invalid_argument("Invalid replacement target");
+        validate_input(input, text_bytes);
+        auto track = read_record(source.bytes({row.chunk.offset, row.chunk.total_length}));
+        set_record_unsigned(track, "size", input.size_bytes);
+        set_record_unsigned(track, "size_2", input.size_bytes);
+        set_record_unsigned(track, "length", input.duration_ms);
+        set_record_unsigned(track, "bitrate", input.bitrate_kbps);
+        set_record_unsigned(track, "sample_rate_1", static_cast<std::uint64_t>(input.sample_rate_hz) << 16);
+        set_record_float(track, "sample_rate_2", static_cast<float>(input.sample_rate_hz));
+        set_record_unsigned(track, "vbr_flag", input.vbr);
+        set_record_unsigned(track, "filetype", filetype_code(input.filetype));
+        set_record_unsigned(track, "mp3_flag", input.filetype == "mp3");
+        set_record_unsigned(track, "audio_format_flag", audio_format_flag(input.filetype));
+        set_record_unsigned(track, "last_modified", options.device_time.unix_to_mac(options.now_unix));
+        if (number(source, row.chunk, "bookmark_time") > input.duration_ms)
+            set_record_unsigned(track, "bookmark_time", 0);
+        std::erase_if(track.metadata, [&](const Bytes& object) {
+            const auto type = detail::read_le<std::uint32_t>(object, 12);
+            return type == 2 || type == 6 || type == 17 ||
+                   (type == 15 && !input.podcast_enclosure_url.empty());
+        });
+        add_text(track, 2, input.device_location);
+        add_text(track, 6, input.filetype_description);
+        add_url(track, 15, input.podcast_enclosure_url);
+        add_chapters(track, input);
+        edits.push_back({row.chunk.offset, write_record(track)});
+        previous.push_back(location);
+    }
+    if (found.size() != replacements.size()) throw std::invalid_argument("Replacement track is missing");
+    for (const auto& entry : replacements)
+        if (!locations.insert(fold_unicode_text(entry.second.device_location)).second)
+            throw std::invalid_argument("Replacement location is already occupied");
+    auto rewritten = rewrite_database_records(source.bytes(), edits);
+    auto current = read_database(std::move(rewritten.bytes), options.stop);
+    SmartPlaylistRefreshOptions refresh(options.now_unix);
+    refresh.device_time = options.device_time;
+    refresh.stop = options.stop;
+    auto smart = refresh_all_primary_smart_playlists(current, refresh);
+    auto result = std::make_shared<const DatabaseContent>(read_database(std::move(smart.database.bytes), options.stop));
+    if (!inspect_database_references(*result, {}, options.stop).references_consistent())
+        throw std::logic_error("Media replacement produced inconsistent references");
+    return {std::move(result), std::move(previous)};
+}
 
 MediaRemovalDraft prepare_media_removal(const DatabaseContent& source,
                                         std::span<const std::uint32_t> track_ids,

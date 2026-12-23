@@ -17,6 +17,7 @@
 #include <QScrollArea>
 #include <QListWidget>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QFont>
@@ -48,6 +49,31 @@ QLocale number_locale(bool english) {
 QString grouped(qint64 value, bool english) {
     return number_locale(english).toString(value);
 }
+
+class DownloadRow final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {100, 30}; }
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        painter->save();
+        const auto area = option.rect.adjusted(8, 0, -8, -5);
+        const auto status = index.data(Qt::UserRole + 1).toString();
+        const int value = index.data(Qt::UserRole + 2).toInt();
+        painter->setFont(option.font);
+        painter->setPen(QColor(value == -3 ? style::text_secondary() : style::text_primary()));
+        const auto title = option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight,
+            std::max(0, area.width() - option.fontMetrics.horizontalAdvance(status) - 7));
+        painter->drawText(area, Qt::AlignVCenter | Qt::AlignLeft, title);
+        painter->setPen(QColor(value == -3 ? style::text_secondary() : style::accent()));
+        painter->drawText(area, Qt::AlignVCenter | Qt::AlignRight, status);
+        if (value != -3) {
+            painter->fillRect(area.left(), area.bottom(), area.width(), 2, QColor(style::border_subtle()));
+            if (value >= 0)
+                painter->fillRect(area.left(), area.bottom(), area.width() * value / 1000, 2, QColor(style::accent()));
+        }
+        painter->restore();
+    }
+};
 
 // QPushButton's default hint measures its label, not a layout of child meters.
 // A stylesheet refresh must not shrink this composite control to toolbar height.
@@ -269,6 +295,20 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     save_label_->hide();
     layout->addWidget(tag_row);
     layout->addWidget(save_label_);
+    download_heading_ = make_label("sidebarSectionDownloads", true);
+    download_counts_ = make_label("sidebarDownloadCounts", false);
+    downloads_ = new QListWidget(this);
+    downloads_->setObjectName("sidebarDownloads");
+    downloads_->setItemDelegate(new DownloadRow(downloads_));
+    downloads_->setUniformItemSizes(true);
+    downloads_->setSelectionMode(QAbstractItemView::NoSelection);
+    downloads_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    downloads_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    downloads_->setFrameShape(QFrame::NoFrame);
+    layout->addWidget(download_heading_);
+    layout->addWidget(download_counts_);
+    layout->addWidget(downloads_);
+    setDownloadCounts(0, 0);
     layout->addStretch(1);
 
     setEjectAvailable(false);
@@ -276,6 +316,18 @@ Sidebar::Sidebar(bool english, QWidget* parent) : QWidget(parent), english_(engl
     setTagFixCount(0);
     applySelection();
     retranslate(english);
+}
+
+void Sidebar::setDownloadCounts(int active, int waiting) {
+    const bool show = active + waiting > 0;
+    download_heading_->setVisible(show);
+    download_counts_->setVisible(show);
+    downloads_->setVisible(show);
+    if (!show) { downloads_->clear(); return; }
+    download_heading_->setText(QStringLiteral("DOWNLOADS"));
+    download_counts_->setText(text("%1 aktiv · %2 warten", "%1 active · %2 queued").arg(active).arg(waiting));
+    const auto height = 30 * std::min(active + waiting, 5);
+    if (downloads_->minimumHeight() != height) downloads_->setFixedHeight(height);
 }
 
 // ── builders of the device card (sidebar.py:970-1021) ────────────────────────
@@ -521,6 +573,11 @@ void Sidebar::buildDeviceActions(QVBoxLayout* layout) {
 
 void Sidebar::retranslate(bool english) {
     english_ = english;
+    for (int i = 0; i < downloads_->count(); ++i) {
+        auto* item = downloads_->item(i);
+        if (item->data(Qt::UserRole + 2).toInt() == -3)
+            item->setData(Qt::UserRole + 1, text("Wartet", "Queued"));
+    }
     static const char* const german[kSidebarCategoryCount] = {
         "Musik", "Podcasts", "Hörbücher", "Serien", "Filme", "Videos", "Playlists"};
     static const char* const english_names[kSidebarCategoryCount] = {

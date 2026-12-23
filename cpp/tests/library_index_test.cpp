@@ -112,7 +112,22 @@ void master_checks() {
     rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Unknown jump padding discarded");
     require(write_record(broken) == broken_bytes, "Rejected rebuild changed source");
     broken = master_for(before); broken.metadata.erase(broken.metadata.begin() + 2);
-    rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); }, "Missing category pair accepted");
+    const auto mixed = rebuild_master_library_indices(broken, after);
+    auto expected = master_for(after);
+    expected.metadata.erase(expected.metadata.begin() + 2);
+    require(write_record(mixed) == write_record(expected), "Mixed master gained an unwanted jump table");
+    const std::vector<LibraryIndexTrack> grown{track("Beta"), track("Alpha"), track("Episode")};
+    auto expanded = master_for(grown);
+    broken.entries = expanded.entries;
+    expanded.metadata.erase(expanded.metadata.begin() + 2);
+    require(write_record(rebuild_master_library_indices(broken, grown, {}, {}, before.size())) ==
+                write_record(expanded), "Adding an episode left stale mixed indices");
+    broken = master_for(before); broken.metadata.erase(broken.metadata.begin() + 1);
+    require(write_record(rebuild_master_library_indices(broken, after)) == write_record(master_for(after)),
+            "A jump table without its permutation was not rebuilt consistently");
+    broken.metadata[1][42] = 1;
+    rejects<std::invalid_argument>([&] { rebuild_master_library_indices(broken, after); },
+                                   "Malformed orphan jump table accepted");
     // An older device carries the permutations with no letter-jump table at all
     // (an iPod mini has no MHOD 53 anywhere); that whole shape is accepted and
     // nothing is invented on top of it.

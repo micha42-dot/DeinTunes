@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "deintunes/ipod/media_addition.hpp"
+#include "deintunes/ipod/library_index.hpp"
 #include "deintunes/ipod/media_removal.hpp"
 #include "deintunes/ipod/music_addition.hpp"
 #include "deintunes/ipod/database_rebuild.hpp"
@@ -46,7 +47,8 @@ Bytes dataset(std::uint32_t type, const char* magic, const std::vector<Bytes>& r
     for (const auto& record : records) out.insert(out.end(), record.begin(), record.end());
     put(out, 8, out.size()); return out;
 }
-Bytes database(std::uint32_t version = 79, bool with_artists = true, const std::vector<Bytes>& tracks = {}) {
+Bytes database(std::uint32_t version = 79, bool with_artists = true, const std::vector<Bytes>& tracks = {},
+               bool mixed_indices = false) {
     auto root = header("mhbd", 244);
     put(root, 12, 1); put(root, 16, version); put(root, 20, with_artists ? 7 : 6);
     put(root, 24, 2000, 8); put(root, 32, 2, 2); put(root, 36, 3000, 8);
@@ -58,6 +60,13 @@ Bytes database(std::uint32_t version = 79, bool with_artists = true, const std::
                 (static_cast<std::uint32_t>(raw[18]) << 16) | (static_cast<std::uint32_t>(raw[19]) << 24);
             entry.position = static_cast<std::uint32_t>(master.entries.size());
             master.entries.push_back(read_record(write_playlist_entry(entry)));
+        }
+        if (mixed_indices) {
+            const std::vector<LibraryIndexTrack> initial(tracks.size());
+            const auto title = build_library_index(initial, LibrarySort::title);
+            master.metadata.push_back(write_library_index52(title));
+            master.metadata.push_back(write_library_index53(title));
+            master.metadata.push_back(write_library_index52(build_library_index(initial, LibrarySort::album)));
         }
         return write_record(master);
     };
@@ -279,7 +288,11 @@ void checks() {
     episode.filetype_description = "MPEG audio file";
     episode.podcast_enclosure_url = "https://example.invalid/ep1.mp3";
     episode.podcast_rss_url = "https://example.invalid/feed.xml";
-    const auto podcast_draft = prepare_media_batch_addition(source, {&episode, 1}, settings);
+    // Some devices provide letter jumps only for a subset of the master sorts.
+    auto mixed = database(79, true, {}, true);
+    sign_hash58(mixed, device);
+    const auto mixed_source = read_database(mixed);
+    const auto podcast_draft = prepare_media_batch_addition(mixed_source, {&episode, 1}, settings);
     const auto& episode_row = podcast_draft.database->tracks.front();
     require(number(*podcast_draft.database, episode_row.chunk, "media_type") == 0x04,
         "Podcast media_type is wrong");

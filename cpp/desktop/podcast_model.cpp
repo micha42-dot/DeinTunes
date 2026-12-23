@@ -189,6 +189,11 @@ void PodcastFeedModel::language(bool english) {
     endResetModel();
 }
 
+void PodcastFeedModel::updateEpisode(int feed_row, int row, const PodcastEpisode& episode) {
+    feeds_.at(feed_row).episodes.at(row) = episode;
+    emit dataChanged(index(feed_row, 0), index(feed_row, columnCount() - 1));
+}
+
 const PodcastFeed* PodcastFeedModel::feed(int row) const {
     if (row < 0 || row >= static_cast<int>(feeds_.size())) return nullptr;
     return &feeds_[static_cast<std::size_t>(row)];

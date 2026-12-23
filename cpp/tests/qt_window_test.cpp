@@ -58,6 +58,8 @@
 #include <QComboBox>
 #include <QStringList>
 #include <QListWidget>
+#include <QPointer>
+#include <QMap>
 #include <QTableView>
 #include <QTableWidget>
 #include <QTcpServer>
@@ -1167,6 +1169,8 @@ void checks() {
         const auto kickoff = applying.elapsed();
         if (!started) std::cerr << "library sync: " << apply_error.toStdString() << '\n';
         require(started, "The library sync did not start");
+        require(window.findChild<QLabel*>("transferDetail")->text().contains("Copy"),
+                "The first transfer frame did not name the music file");
         // The transfer worker commits both actions and then reloads the database.
         // Wait for that reload instead
         // of trusting the row count, which is already 2 before anything happens.
@@ -1223,9 +1227,31 @@ void checks() {
                         heading->text().contains(QStringLiteral("Transfer")),
                     qPrintable(QStringLiteral("The transfer strip names nothing: ") +
                                heading->text()));
+            require(detail->text().contains("Copy") && detail->toolTip().contains("Copy"),
+                    "The transfer strip did not identify the transferred track");
             require(bar->maximum() > 0 && bar->value() == bar->maximum(),
                     "The transfer strip does not end full");
             require(!cancel->text().isEmpty(), "The transfer strip has no cancel label");
+
+            LibrarySyncActions duplicate;
+            duplicate.add_files = actions.add_files;
+            bool prompted = false;
+            QTimer answer;
+            QObject::connect(&answer, &QTimer::timeout, &window, [&] {
+                auto* question = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                if (!question) return;
+                if (question->objectName() != "transferDuplicate") { question->reject(); return; }
+                prompted = question->text().contains("Copy") && question->defaultButton() &&
+                           question->defaultButton()->text() == "Skip" &&
+                           question->escapeButton() == question->defaultButton();
+                question->reject();
+            });
+            answer.start(30);
+            require(window.applyLibrarySync(duplicate, &apply_error), "The repeat transfer did not start");
+            require(QTest::qWaitFor([&] { return detail->text().contains("skipped"); }, 15000) &&
+                    prompted && table->model()->rowCount() == 2,
+                    "Closing the duplicate prompt did not safely skip the music file");
+            answer.stop();
         }
         library_mode->setCurrentIndex(0); settle(window);
         require(window.findChild<QAction*>("storageManagement")->isEnabled(),
@@ -2350,11 +2376,48 @@ void checks() {
             require(subscriptions.open(QIODevice::WriteOnly), "Cannot write subscriptions.json");
             subscriptions.write(R"({"version":1,"feeds":[{"feed_url":"https://example.invalid/t.xml","title":"Testshow","episodes":[]}]})");
         }
-        window.openDatabase(device_db); settle(window);
-        // The PC index takes the shown collection; the podcast page still reads the device.
+        // The PC index keeps the shown collection while the iPod becomes a destination.
         const auto host_index = temporary.path() + "/host-index.sqlite3";
-        host_fixture::write(host_index);
+        host_fixture::write(host_index, {
+            {"PC Track 1", "Band", "Album", {}, 1000},
+            {"PC Track 2", "Band", "Album", {}, 2000},
+            {"PC Track 3", "Autor", "Buch", {}, 3000, false, true}});
         window.openHostIndex(host_index); settle(window);
+        auto* books = window.findChild<QPushButton*>("libraryLocal2");
+        books->click(); settle(window);
+        auto* library = window.findChild<QTableView*>("libraryTable");
+        auto* filter = window.findChild<QLineEdit*>("libraryFilter");
+        filter->setText("PC Track 3");
+        library->selectRow(0);
+        const QPersistentModelIndex selected(library->currentIndex());
+        const auto verify_pc = [&] {
+            require(window.currentPage() == kPageLibrary && books->isChecked() &&
+                    filter->text() == "PC Track 3" && selected.isValid() && library->currentIndex() == selected &&
+                    window.trackModel()->rowCount() == 1 && window.trackModel()->track(0)->title == "PC Track 3" &&
+                    window.findChild<QAction*>("transferToIpodAction")->isEnabled(),
+                    "Attaching an iPod replaced the filtered PC selection or left transfers unavailable");
+        };
+        window.selectDeviceDatabase(device_db); settle(window);
+        verify_pc();
+        window.findChild<QAction*>("rescanDevice")->trigger(); settle(window);
+        verify_pc();
+        window.selectDeviceDatabase(device_db + ".absent"); settle(window);
+        require(!window.lastError().isEmpty(), "A missing iPod database was accepted");
+        verify_pc();
+        filter->clear();
+        window.findChild<QPushButton*>("libraryLocal0")->click(); settle(window);
+        library->selectAll();
+        auto* send = window.findChild<QAction*>("transferToIpodAction");
+        require(send->isEnabled() && send->text().contains("2"), "The transfer command lost the music selection");
+        bool both_songs = false;
+        QTimer::singleShot(0, &window, [&] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                both_songs = box->detailedText().contains("PC Track 1") && box->detailedText().contains("PC Track 2");
+                box->reject();
+            }
+        });
+        send->trigger();
+        require(both_songs, "The music selection did not reach a single transfer preview");
         // The iPod's "Podcasts" row of the sidebar (the same click the user makes).
         window.findChild<QPushButton*>("sidebarCategory1")->click(); settle(window);
         auto* tree_view = window.findChild<QTreeView*>("podcastPageTree");
@@ -3144,7 +3207,18 @@ void podcast_series_window_workflow() {
     local_episode.downloaded_path = download.fileName().toStdString();
     local_episode.audio_url = "https://example.invalid/episode.mp3";
     local_episode.pub_date = QDateTime::currentSecsSinceEpoch();
-    local_episode.status = podcast_status_downloaded;
+    // A previous iPod carried this file. Attaching the new one updates the
+    // status while keeping the local episode selected.
+    local_episode.status = podcast_status_on_ipod;
+    local_episode.ipod_db_track_id = 99999;
+    auto& other_episode = feeds[2].episodes[0];
+    const auto other_path = profile.filePath("second.mp3");
+    require(QFile::copy(download.fileName(), other_path), "Cannot create the second episode");
+    other_episode.title = "Another download";
+    other_episode.downloaded_path = other_path.toStdString();
+    other_episode.status = podcast_status_downloaded;
+    other_episode.pub_date = local_episode.pub_date - 60;
+    feeds[2].episodes[1].pub_date = local_episode.pub_date - 120;
     save_local_subscriptions(std::filesystem::path(library.toStdWString()), feeds);
     Window window(false);
     window.show();
@@ -3155,8 +3229,6 @@ void podcast_series_window_workflow() {
     const auto bytes = database(5);
     device_db.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     device_db.close();
-    window.openDatabase(device_db.fileName());
-    settle(window);
     window.findChild<QPushButton*>("libraryLocal1")->click();
     settle(window);
     auto* tree = window.findChild<QTreeView*>("podcastPageTree");
@@ -3241,10 +3313,37 @@ void podcast_series_window_workflow() {
                 !library_pane->isVisible() && device_pane->isVisible() &&
                 tree->viewport()->width() > series_width,
             "Latest must keep the device sidebar and return button visible");
+    tree->setCurrentIndex(model->index(0, 0));
+    const QPersistentModelIndex picked_episode(tree->currentIndex());
+    window.selectDeviceDatabase(device_db.fileName());
+    settle(window);
+    require(window.currentPage() == kPagePodcasts && back->isVisible() && !library_pane->isVisible() &&
+            device_pane->isVisible() && list->currentRow() == 1 && picked_episode.isValid() &&
+            tree->currentIndex() == picked_episode && window.findChild<QPushButton*>("sidebarCategory0")->isEnabled(),
+            "Picking an iPod left the local Latest page or lost its current show/episode");
+    require(model->feed(1) && model->feed(1)->episodes.front().ipod_db_track_id == 0 &&
+            model->feed(1)->episodes.front().status == podcast_status_downloaded,
+            "The local episode still reports a link to the previous iPod");
     auto newest = model->index(0, 0);
     require(newest.data(PodcastTreeModel::PlayableRole).toBool() &&
                 !newest.data(PodcastTreeModel::DownloadableRole).toBool(),
             "Latest did not recognize the local episode download");
+    require(list->selectionMode() == QAbstractItemView::ExtendedSelection &&
+            tree->selectionMode() == QAbstractItemView::ExtendedSelection, "Multiple selection is disabled");
+    tree->selectionModel()->select(model->index(1, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    tree->selectionModel()->select(model->index(2, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    bool both_episodes = false;
+    QTimer::singleShot(0, &window, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            both_episodes = box->text().contains("2 Folgen") && box->informativeText().contains("1") &&
+                            box->detailedText().contains("Show 2 Episode 1") &&
+                            box->detailedText().contains("Another download");
+            box->reject();
+        }
+    });
+    window.findChild<QAction*>("podcastSendAction")->trigger();
+    require(both_episodes, "Latest did not preview both downloads and report the unavailable episode");
+    tree->selectionModel()->select(newest, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     bool removal_triggered = false;
     QTimer::singleShot(0, &window, [&] {
         auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -3305,7 +3404,113 @@ void podcast_series_window_workflow() {
     window.close();
 }
 
+void podcast_parallel_workflow() {
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create isolated queue profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    QTcpServer server;
+    require(server.listen(QHostAddress::LocalHost), "Cannot start queue fixture");
+    QMap<int, QPointer<QTcpSocket>> held;
+    QList<int> requests;
+    QObject::connect(&server, &QTcpServer::newConnection, [&] {
+        while (auto* socket = server.nextPendingConnection()) {
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const auto data = socket->property("request").toByteArray() + socket->readAll();
+                socket->setProperty("request", data);
+                if (!data.contains("\r\n\r\n")) return;
+                const auto id = data.split(' ').at(1).mid(1).split('.').first().toInt();
+                requests.append(id);
+                held.insert(id, socket);
+                socket->write("HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 5\r\n\r\na");
+            });
+        }
+    });
+    const auto release = [&](int id) {
+        auto socket = held.take(id);
+        require(socket && socket->isOpen(), "Queued download closed prematurely");
+        socket->write("udio");
+        socket->disconnectFromHost();
+    };
+    PodcastFeed feed;
+    feed.title = "Nachrichten";
+    feed.feed_url = "https://example.invalid/queue";
+    for (int id = 0; id < 22; ++id) {
+        PodcastEpisode ep;
+        ep.guid = std::to_string(id);
+        ep.title = "Folge " + ep.guid + " · Der Tag im Überblick";
+        ep.audio_url = "http://127.0.0.1:" + std::to_string(server.serverPort()) + "/" + ep.guid + ".mp3";
+        feed.episodes.push_back(ep);
+    }
+    const auto library = fs_path(profile.filePath("data/library"));
+    save_local_subscriptions(library, std::vector<PodcastFeed>{feed});
+    Window window(false);
+    window.resize(1250, 900);
+    window.show();
+    window.findChild<QPushButton*>("libraryLocal1")->click();
+    settle(window);
+    auto* tree = window.findChild<QTreeView*>("podcastPageTree");
+    auto* action = window.findChild<QAction*>("podcastDownloadAction");
+    auto* queue = window.findChild<QListWidget*>("sidebarDownloads");
+    auto* counts = window.findChild<QLabel*>("sidebarDownloadCounts");
+    auto* status = window.findChild<QLabel*>("podcastPageStatus");
+    require(queue && counts && !queue->isVisible(), "Idle queue takes up space");
+    auto row = [&](int id) { return tree->model()->index(id, 0, tree->rootIndex()); };
+    const auto submit = [&](int id) {
+        tree->setCurrentIndex(row(id));
+        require(action->isEnabled(), "A running transfer disabled a new download");
+        action->trigger();
+    };
+    submit(0);
+    require(QTest::qWaitFor([&] { return requests.size() == 1; }, 10000), "First download never started");
+    for (int i = 1; i < 20; ++i) submit(i);
+    require(QTest::qWaitFor([&] { return held.size() == 20; }, 15000),
+            "The downloader did not fill all twenty slots");
+    submit(20);
+    submit(21);
+    submit(20);
+    require(QTest::qWaitFor([&] {
+        return queue->isVisible() && queue->count() == 22 && counts->text() == "20 aktiv · 2 warten" &&
+               row(0).data(PodcastTreeModel::ProgressRole).toInt() == 200 &&
+               row(19).data(PodcastTreeModel::ProgressRole).toInt() == 200 &&
+               row(20).data(PodcastTreeModel::ProgressRole).toInt() == -3;
+    }, 5000) && requests.size() == 20, "Queue count, deduplication or per-episode progress is incorrect");
+    if (qEnvironmentVariableIsSet("DEINTUNES_QUEUE_SCREENSHOT"))
+        window.grab().save(qEnvironmentVariable("DEINTUNES_QUEUE_SCREENSHOT"));
+    release(7);
+    require(QTest::qWaitFor([&] { return requests.size() == 21 && held.contains(20); }, 10000),
+            "The oldest waiting download did not take the first free slot");
+    release(4);
+    require(QTest::qWaitFor([&] { return requests.size() == 22 && held.contains(21); }, 10000),
+            "The second waiting download did not start");
+    for (int id : held.keys()) release(id);
+    require(QTest::qWaitFor([&] { return !queue->isVisible() && status->text().contains("22 von 22"); }, 15000),
+            "Completed queue did not disappear or lost a transfer");
+    const auto saved = load_local_subscriptions(library);
+    require(saved.size() == 1 && saved.front().episodes.size() == 22, "Queue lost catalogue entries");
+    for (const auto& ep : saved.front().episodes)
+        require(QFileInfo(QString::fromStdString(ep.downloaded_path)).size() == 5,
+                "A parallel download was not stored");
+    window.close();
+
+    // Cancelling must wake stalled connections and discard the waiting tail.
+    save_local_subscriptions(library, std::vector<PodcastFeed>{feed});
+    PodcastCatalog catalog;
+    std::string error;
+    require(catalog.open_local(library, error), "Cannot open the cancellation fixture");
+    std::vector<PodcastEpisodeIndex> batch;
+    for (int i = 0; i < 22; ++i) batch.push_back({0, i});
+    catalog.download_many(batch, library / "cancelled");
+    require(QTest::qWaitFor([&] { return held.size() == 20; }, 15000), "Cancellation fixture did not start");
+    catalog.cancel();
+    std::optional<PodcastProgress> stopped;
+    require(QTest::qWaitFor([&] { stopped = catalog.take_finished(); return stopped.has_value(); }, 5000) &&
+            stopped->cancelled && requests.size() == 42 && stopped->completed == 0,
+            "Cancelling started waiting jobs or left stalled transfers active");
+}
+
 void podcast_batch_workflow() {
+    podcast_parallel_workflow();
     QTemporaryDir profile;
     qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
     QTcpServer server;

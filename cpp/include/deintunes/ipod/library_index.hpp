@@ -37,9 +37,9 @@ std::vector<std::uint8_t> write_library_index53(const LibraryIndex& index);
 // Canonical MHOD 52/53 pairs. Prepare/intern text keys once for all categories.
 std::vector<std::vector<std::uint8_t>> write_library_indices(std::span<const LibraryIndexTrack> tracks,
                                                            LibraryIndexOptions options = {}, std::stop_token stop = {});
-// Existing category pairs/order, extended headers, reserved bytes and trailers
-// survive rebuilding. Unknown categories, incomplete pairs or nonzero jump-row
-// padding are rejected rather than discarded. Options apply if no pairs exist.
+// Preserve known sorts, optional jump tables, extended headers and trailers.
+// A validated jump table alone gets a matching permutation. Unknown categories
+// are dropped. Duplicate tables and invalid jump ranges or padding are rejected.
 // Track count must match master entries. Input is unchanged, including on error.
 // When membership grew/shrank, provide the actual OLD index track count to
 // validate preserved templates before generating their new rows.

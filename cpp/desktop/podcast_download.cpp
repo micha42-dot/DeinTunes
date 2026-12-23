@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #ifdef _WIN32
@@ -458,6 +459,10 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
             request.setRawHeader("If-Range", QByteArray::fromStdString(saved_validator));
         }
         QNetworkReply* reply = manager.get(request);
+        // Wake a stalled request immediately on Esc or shutdown, on its own Qt thread.
+        std::stop_callback abort_request(stop, [reply] {
+            QMetaObject::invokeMethod(reply, &QNetworkReply::abort, Qt::QueuedConnection);
+        });
 
         std::ofstream output;
         std::filesystem::path destination;
@@ -633,9 +638,13 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         flush_file(partial);
         // Select the name after the transfer. QFile refuses to overwrite a file
         // that appeared between the last check and the rename.
-        destination = unique_destination(destination, directory);
-        if (!QFile::rename(qt_path(partial), qt_path(destination)))
-            throw std::runtime_error("Der Download konnte nicht abgeschlossen werden.");
+        {
+            static std::mutex publish_mutex;
+            std::lock_guard lock(publish_mutex);
+            destination = unique_destination(destination, directory);
+            if (!QFile::rename(qt_path(partial), qt_path(destination)))
+                throw std::runtime_error("Der Download konnte nicht abgeschlossen werden.");
+        }
         std::filesystem::remove(manifest, ignored);
         episode.downloaded_path = qt_path(destination).toStdString();
         episode.status = std::string(podcast_status_downloaded);

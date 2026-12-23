@@ -692,6 +692,14 @@ private:
         painter->setBrush(Qt::NoBrush);
         painter->setPen(QPen(track, 2.0));
         painter->drawEllipse(ring);
+        if (per_mille == -3) {
+            painter->setPen(QPen(accent, 1.4, Qt::SolidLine, Qt::RoundCap));
+            const auto center = ring.center();
+            painter->drawLine(center, center + QPoint(0, -4));
+            painter->drawLine(center, center + QPoint(3, 2));
+            painter->restore();
+            return;
+        }
         const int span = per_mille < 0 ? 270 * 16 : std::clamp(per_mille, 0, 1000) * 360 * 16 / 1000;
         painter->setPen(QPen(accent, 2.0, Qt::SolidLine, Qt::RoundCap));
         painter->drawArc(ring, 90 * 16, -span); // clockwise from 12 o'clock

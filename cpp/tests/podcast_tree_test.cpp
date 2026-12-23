@@ -2,6 +2,7 @@
 // The grouped podcast browser: shows with lazily built episodes and the
 // cross-subscription "Neueste Podcasts" list (gui/widgets/podcastTree.py).
 #include "podcast_tree_model.hpp"
+#include <QUrl>
 #include "podcast_model.hpp"
 #include <ctime>
 #include <iostream>
@@ -84,9 +85,27 @@ void checks() {
     require(model.location(show).isShow(), "a show row must report itself as one");
     std::unique_ptr<QMimeData> drag(model.mimeData({first}));
     const auto* episode = dynamic_cast<const PodcastEpisodeDrag*>(drag.get());
-    require(episode && episode->hasUrls() && episode->feed_url == "https://example.test/a" &&
-            episode->guid == "episode-a0" && episode->location.episode == 0,
+    require(episode && episode->urls().size() == 1 && episode->episodes.size() == 1 &&
+            episode->episodes.front().feed_url == "https://example.test/a" &&
+            episode->episodes.front().guid == "episode-a0" && episode->episodes.front().location.episode == 0,
             "A downloaded episode drag must carry its real URI and podcast identity");
+    {
+        auto feeds = catalogue();
+        feeds[1].episodes[0].downloaded_path = "C:/Podcasts/B0.mp3";
+        feeds[1].episodes[0].guid = "episode-b0";
+        PodcastTreeModel batch;
+        batch.replace(std::move(feeds));
+        const auto a = batch.index(0, 0), b = batch.index(1, 0);
+        batch.fetchMore(a);
+        batch.fetchMore(b);
+        std::unique_ptr<QMimeData> multiple(batch.mimeData({batch.index(0, 0, a), batch.index(0, 1, a),
+                                                           batch.index(1, 0, a), batch.index(0, 0, b)}));
+        const auto* drag_rows = dynamic_cast<const PodcastEpisodeDrag*>(multiple.get());
+        require(drag_rows && drag_rows->urls().size() == 2 && drag_rows->episodes.size() == 2 &&
+                drag_rows->episodes[0].guid == "episode-a0" && drag_rows->episodes[1].guid == "episode-b0" &&
+                drag_rows->episodes[1].location.feed == 1 && drag_rows->urls().last().toLocalFile().endsWith("B0.mp3"),
+                "A batch drag must preserve each available episode exactly once across feeds and columns");
+    }
     require(!(model.flags(show) & Qt::ItemIsDragEnabled) &&
             !(model.flags(model.index(1, 0, show)) & Qt::ItemIsDragEnabled),
             "A show or unavailable episode can start an instant drag");
@@ -235,6 +254,13 @@ void checks() {
     model.setTransferProgress(-1, -1, -1);
     require(model.data(model.index(0, 0), PodcastTreeModel::ProgressRole).toInt() == -1,
             "clearing the transfer must remove the ring");
+    model.setTransferProgress(1, 0, 750);
+    auto next = catalogue().front().episodes[1];
+    next.downloaded_path = "C:/Podcasts/A1.mp3";
+    model.setTransferProgress(0, 1, -1, &next);
+    require(model.rowCount() == 3 && shown(model, model.index(0, 0)) == "A1" &&
+            model.index(1, 0).data(PodcastTreeModel::ProgressRole).toInt() == 750,
+            "a finished episode must appear immediately without losing another download");
     model.presentation(PodcastPresentation::shows);
 
     // ── The active language reaches header and status. ──

@@ -714,7 +714,8 @@ MediaFileFacts probe_media_file(const std::filesystem::path& file, MediaProbeLim
     return facts;
 }
 TransferPlan plan_transfer(const DatabaseContent& database, const std::filesystem::path& device_root,
-    std::span<const TransferSource> sources, TransferLimits limits, std::stop_token stop) {
+    std::span<const TransferSource> sources, TransferLimits limits, std::stop_token stop,
+    const TransferFileStarted& file_started) {
     check(stop);
     if (sources.empty()) throw std::invalid_argument("A transfer needs at least one media file");
     if (sources.size() > limits.max_files) throw std::invalid_argument("Too many media files in one transfer");
@@ -744,6 +745,7 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
     std::uint64_t counter = 0;
     for (const auto& source : sources) {
         check(stop);
+        if (file_started) file_started(plan.entries.size());
         MediaProbeLimits probe_limits;
         probe_limits.max_bytes = std::min<std::uintmax_t>(limits.max_total_bytes, std::numeric_limits<std::uint32_t>::max());
         auto facts = probe_media_file(source.file, probe_limits, stop);
@@ -841,7 +843,7 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
     return plan;
 }
 StagedTransfer stage_transfer(const TransferPlan& plan, const std::filesystem::path& staging_root,
-    std::stop_token stop) {
+    std::stop_token stop, const TransferFileStarted& file_started) {
     check(stop);
     if (plan.entries.empty()) throw std::invalid_argument("Nothing to stage");
     std::error_code error;
@@ -860,6 +862,7 @@ StagedTransfer stage_transfer(const TransferPlan& plan, const std::filesystem::p
     try {
         for (const auto& entry : plan.entries) {
             check(stop);
+            if (file_started) file_started(result.files.size());
             const auto name = entry.device_location.substr(entry.device_location.find_last_of(':') + 1);
             current = staging_root / name;
             copy_verified(entry.source, current, entry.facts.size_bytes, stop);

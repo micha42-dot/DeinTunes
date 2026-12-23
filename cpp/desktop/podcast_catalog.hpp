@@ -6,7 +6,10 @@
 #include "podcast_feed.hpp"
 #include "podcast_sync.hpp"
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <map>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -25,6 +28,10 @@ struct PodcastEpisodeIndex {
     int episode = -1;
 };
 enum class EpisodeChange { remove_download, played, unplayed };
+inline constexpr int max_parallel_downloads = 20;
+struct EpisodeTransfer {
+    std::int64_t received = 0, total = 0;
+};
 
 struct PodcastProgress {
     PodcastTask task = PodcastTask::idle;
@@ -32,6 +39,8 @@ struct PodcastProgress {
     std::int64_t received = 0, total = 0;
     std::string message, error;
     int completed = 0, current = 0;
+    // Keyed by submission number, so progress stays in FIFO order.
+    std::map<int, EpisodeTransfer> transfers;
     std::vector<PodcastEpisodeIndex> failures;
     bool cancelled = false;
     bool active() const noexcept {
@@ -65,6 +74,7 @@ public:
     std::vector<PodcastFeed> feeds() const;
     std::size_t feed_count() const;
     std::optional<PodcastFeed> feed(int index) const;
+    std::optional<PodcastEpisode> episode(PodcastEpisodeIndex row) const;
 
     // Fetches the URL and stores it, or refreshes the entry with that URL.
     void subscribe(const std::string& url);
@@ -87,6 +97,8 @@ public:
     // Downloads one episode of a feed into `directory` and stores the new state.
     void download(int feed_index, int episode_index, const std::filesystem::path& directory);
     void download_many(std::vector<PodcastEpisodeIndex> rows, const std::filesystem::path& directory);
+    // False once the final result is being handed back to the UI.
+    bool append_downloads(const std::vector<PodcastEpisodeIndex>& rows);
     void change_episodes(std::vector<PodcastEpisodeIndex> rows, EpisodeChange change);
     // "Als gehört/ungehört markieren" (podcastTree.py:214-215): writes the episode's
     // listening override and stores it. The override stays in charge of the shown state
@@ -136,6 +148,9 @@ private:
     std::string load_error_;
     std::vector<PodcastFeed> feeds_;
     PodcastProgress progress_, finished_;
+    std::condition_variable downloads_changed_;
+    std::deque<PodcastEpisodeIndex> waiting_;
+    bool accepting_downloads_ = false;
     bool has_finished_ = false;
     std::thread worker_;
     std::shared_ptr<std::stop_source> stop_ = std::make_shared<std::stop_source>();

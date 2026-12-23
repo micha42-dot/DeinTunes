@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
     const auto build_stamp = QStringLiteral("build %1 %2")
                                  .arg(QString::fromLatin1(__DATE__),
                                       QString::fromLatin1(__TIME__));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0-cpp-preview ") + build_stamp);
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0-preview.1 ") + build_stamp);
     // Windows blendet Menü-Icons standardmäßig aus; der Port malt seine eigenen
     // (theme_icon mit Glyphen-Fallback), also erzwingen wir ihre Anzeige.
     application.setAttribute(Qt::AA_DontShowIconsInMenus, false);
