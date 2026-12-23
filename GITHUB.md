@@ -41,7 +41,7 @@ Programm-ZIPs werden daher als Release-Anhänge verteilt.
 
 ## Release vorbereiten
 
-Für jede Vorschau einen eigenen Branch vom geprüften Ausgangsstand abzweigen.
+Auf GitHub ist `main` der einzige Branch. Auch Vorschauen entstehen direkt auf `main`.
 Vor dem Push die Änderungen einschließlich neuer Dateien kontrollieren und
 den Veröffentlichungscheck im Projektordner ausführen.
 
@@ -53,8 +53,10 @@ git diff --cached --check
 git diff --cached
 ```
 
-Nur den geprüften Release-Branch zum privaten Remote hochladen. Für den
-Release-Entwurf den vollständigen Commit-Hash als Ziel verwenden.
+Den geprüften Stand mit `git push origin main` hochladen. Für den
+Release-Entwurf den vollständigen Commit-Hash des geprüften Builds als Ziel
+verwenden. So bleibt der Entwurf diesem Stand zugeordnet, wenn auf `main`
+weitere Änderungen folgen.
 
 ## Windows-Version anbieten
 
