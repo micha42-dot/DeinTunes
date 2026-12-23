@@ -15,3 +15,5 @@ CMakeLists.txt text eol=lf
 *.ttf binary
 *.wasm binary
 *.qm binary
+# Keep the exact upstream bytes checked by scripts/vendor_cpp_zlib.py.
+cpp/vendor/zlib/* -text
