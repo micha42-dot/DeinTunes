@@ -196,9 +196,6 @@ QLabel[sectionHeading="true"] { font-size: 12pt; font-weight: 600; }
 #podcastModeRow QPushButton:hover { background: {surface_hover}; color: {text_primary}; }
 #podcastModeRow QPushButton:checked { background: {selection}; color: {accent}; font-weight: 600; }
 #podcastModeRow QPushButton:focus { border-color: {accent}; }
-#podcastModeRow #podcastPageSubscribe { background: {accent}; color: {primary_text}; border-color: {accent}; }
-#podcastModeRow #podcastPageSubscribe:enabled:hover { background: {accent_light}; border-color: {accent_light}; }
-#podcastModeRow #podcastPageSubscribe:disabled { background: {background_alt}; border-color: {border_subtle}; color: {text_disabled}; }
 #playbackBar { background: {surface_raised}; border-top: 1px solid {border_default}; }
 #playbackPrevious, #playbackToggle, #playbackNext, #playbackQueueButton {
  min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px;

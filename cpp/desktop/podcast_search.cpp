@@ -3,7 +3,9 @@
 // podcasts/itunes_search.py (search_podcasts) with models.py:257-282 (SearchResult).
 #include "podcast_search.hpp"
 #include "podcast_feed.hpp"
+#include <QBuffer>
 #include <QEventLoop>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,6 +16,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <algorithm>
+#include <memory>
 #include <stdexcept>
 
 namespace deintunes::desktop::qt {
@@ -86,15 +89,64 @@ std::vector<PodcastSearchHit> search_podcasts(const QString& term, int limit) {
         hit.title = entry.value(QStringLiteral("collectionName")).toString();
         hit.author = entry.value(QStringLiteral("artistName")).toString();
         hit.feed_url = feed_url;
-        // models.py:275-278 prefers the 600 px artwork, falls back to the 100 px one.
-        const auto artwork = entry.value(QStringLiteral("artworkUrl600")).toString();
-        const auto small = entry.value(QStringLiteral("artworkUrl100")).toString();
-        hit.artwork_url =
-            QString::fromStdString(normalize_artwork_url((artwork.isEmpty() ? small : artwork)
-                                                             .toStdString()));
-        hits.push_back(hit);
+        const auto image_url = [&entry](const QString& field) {
+            return QString::fromStdString(normalize_artwork_url(entry.value(field).toString().toStdString()));
+        };
+        const auto large = image_url(QStringLiteral("artworkUrl600"));
+        const auto small = image_url(QStringLiteral("artworkUrl100"));
+        hit.artwork_url = large.isEmpty() ? small : large;
+        hit.thumbnail_url = small.isEmpty() ? large : small;
+        hits.push_back(std::move(hit));
     }
     return hits;
+}
+
+void request_podcast_search_cover(QNetworkAccessManager& manager, const QUrl& url,
+                                  int edge, std::function<void(QImage)> finished) {
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() || edge <= 0 ||
+        (url.scheme() != QStringLiteral("https") && url.scheme() != QStringLiteral("http"))) {
+        finished({});
+        return;
+    }
+
+    constexpr int timeout_ms = 8000;
+    constexpr qint64 max_bytes = 1024 * 1024;
+    QNetworkRequest request(url);
+    request.setRawHeader("Accept", "image/*");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(timeout_ms);
+    auto* reply = manager.get(request);
+    reply->setReadBufferSize(64 * 1024);
+    auto data = std::make_shared<QByteArray>();
+    const auto read = [reply, data] {
+        data->append(reply->read(max_bytes + 1 - data->size()));
+        return data->size() <= max_bytes;
+    };
+    QObject::connect(reply, &QNetworkReply::readyRead, &manager, [reply, read] {
+        if (!read()) reply->abort();
+    });
+    QObject::connect(reply, &QNetworkReply::finished, &manager,
+                     [reply, data, read, edge, finished = std::move(finished)] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError || !read()) {
+            finished({});
+            return;
+        }
+        QBuffer buffer(data.get());
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        const auto size = reader.size();
+        if (!size.isValid() || size.width() > 2000 || size.height() > 2000) {
+            finished({});
+            return;
+        }
+        reader.setAutoTransform(true);
+        reader.setScaledSize(size.scaled(edge, edge, Qt::KeepAspectRatio));
+        finished(reader.read());
+    });
+    QTimer::singleShot(timeout_ms, reply, [reply] {
+        if (!reply->isFinished()) reply->abort();
+    });
 }
 
 } // namespace deintunes::desktop::qt

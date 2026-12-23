@@ -2,15 +2,20 @@
 // Artwork cache of the podcast catalogue: reference podcasts/artwork.py
 // (prepare_artwork_bytes, resolve_local_artwork_path, cache_feed_artwork).
 #include "podcast_artwork.hpp"
+#include "podcast_search.hpp"
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QEventLoop>
 #include <QHostAddress>
 #include <QImage>
+#include <QNetworkAccessManager>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -117,6 +122,31 @@ void checks() {
     ImageServer server;
     require(server.listen(QHostAddress::LocalHost), "The image server could not listen");
     server.body = png_of(120, 120, QColor(20, 120, 200));
+
+    QNetworkAccessManager previews;
+    const auto request_preview = [&](const QUrl& url) {
+        QEventLoop loop;
+        std::optional<QImage> result;
+        request_podcast_search_cover(previews, url, 80, [&](QImage image) {
+            result = std::move(image);
+            loop.quit();
+        });
+        if (!result) {
+            // Cancel via the request's own deadline before leaving this scope.
+            loop.exec();
+        }
+        return *result;
+    };
+    const QUrl preview_url(server.url() + "/cover.png");
+    const auto preview = request_preview(preview_url);
+    require(preview.size() == QSize(80, 80) && preview.pixelColor(40, 40) == QColor(20, 120, 200),
+            "The podcast search did not get a scaled cover");
+    server.body = QByteArray(200, 'x');
+    require(request_preview(preview_url).isNull(), "An invalid cover did not leave the placeholder");
+    require(request_preview(QUrl("file:///cover.png")).isNull() && server.requests == 2,
+            "An unsupported URL should never request a cover");
+    server.body = png_of(120, 120, QColor(20, 120, 200));
+    server.requests = 0;
 
     PodcastFeed feed;
     feed.feed_url = server.url().toStdString() + "/feed.xml";

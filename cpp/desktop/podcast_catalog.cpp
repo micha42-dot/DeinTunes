@@ -9,12 +9,71 @@
 #include "podcast_fetch.hpp"
 #include "podcast_store.hpp"
 #include "path_text.hpp"
+#include <QFile>
+#include <QFileInfo>
+#include <QSet>
 #include <QThreadPool>
 #include <algorithm>
 #include <set>
 #include <stdexcept>
 
 namespace deintunes::desktop::qt {
+namespace {
+
+QString download_key(QString path) {
+#ifdef _WIN32
+    return path.toCaseFolded();
+#else
+    return path;
+#endif
+}
+
+QFileInfo downloaded_file(const PodcastEpisode& episode) {
+    return QFileInfo(QString::fromStdString(episode.downloaded_path));
+}
+
+void clear_download(PodcastEpisode& episode) {
+    episode.downloaded_path.clear();
+    episode.status = episode.ipod_db_track_id || episode.status == podcast_status_on_ipod
+        ? podcast_status_on_ipod : podcast_status_not_downloaded;
+}
+
+std::string remove_feed_downloads(const std::filesystem::path& directory,
+                                  std::vector<PodcastFeed>& feeds, int index, std::stop_token stop) {
+    const QFileInfo cache(qt_path(directory));
+    const auto cache_path = cache.canonicalFilePath();
+    if (cache_path.isEmpty() || !cache.isDir() || cache.isSymLink() || cache.isJunction()) return {};
+
+    QSet<QString> shared;
+    for (int other = 0; other < static_cast<int>(feeds.size()); ++other) {
+        if (other == index) continue;
+        for (const auto& episode : feeds[other].episodes) {
+            if (stop.stop_requested()) return "Abgebrochen";
+            if (episode.downloaded_path.empty()) continue;
+            shared.insert(download_key(downloaded_file(episode).canonicalFilePath()));
+        }
+    }
+
+    for (auto& episode : feeds[index].episodes) {
+        if (stop.stop_requested()) return "Abgebrochen";
+        if (episode.downloaded_path.empty()) continue;
+        const auto info = downloaded_file(episode);
+        // Imports can point to original iTunes media. Only delete the regular
+        // files in DeinTunes' download directory that no other feed uses.
+        if (info.isSymLink() || !info.isFile()) continue;
+        const auto file = info.canonicalFilePath();
+        if (file.isEmpty() || download_key(QFileInfo(file).absolutePath()) != download_key(cache_path) ||
+            shared.contains(download_key(file))) continue;
+        QFile download(file);
+        if (!download.remove() && QFileInfo::exists(file))
+            return (QStringLiteral("Der Download „%1“ konnte nicht gelöscht werden. Das Abo bleibt bestehen.")
+                .arg(info.fileName())).toStdString();
+        clear_download(episode);
+    }
+    return {};
+}
+
+} // namespace
 
 PodcastCatalog::PodcastCatalog() = default;
 
@@ -358,19 +417,31 @@ void PodcastCatalog::refresh_all() {
 }
 
 
-void PodcastCatalog::remove(int index) {
+void PodcastCatalog::remove(int index, bool remove_downloads) {
     const auto existing = feed(index);
     if (!existing) return;
-    launch(PodcastTask::saving, index, -1, [this, index, url = existing->feed_url](std::stop_token) {
+    launch(PodcastTask::saving, index, -1,
+           [this, index, url = existing->feed_url, remove_downloads](std::stop_token stop) {
+        auto updated = snapshot_feeds();
+        if (index < 0 || index >= static_cast<int>(updated.size()) || updated[index].feed_url != url)
+            throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
+        std::string failure;
+        if (remove_downloads) {
+            std::filesystem::path directory;
+            {
+                std::lock_guard lock(mutex_);
+                if (!local_) throw std::invalid_argument("Local downloads require the PC podcast catalogue.");
+                directory = root_ / "downloads";
+            }
+            failure = remove_feed_downloads(directory, updated, index, stop);
+        }
+        if (failure.empty()) remove_feed(updated, url);
+        store(updated);
         {
             std::lock_guard lock(mutex_);
-            if (index < 0 || index >= static_cast<int>(feeds_.size()) ||
-                feeds_[static_cast<std::size_t>(index)].feed_url != url)
-                throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
-            remove_feed(feeds_, url);
+            feeds_.swap(updated);
         }
-        store(snapshot_feeds());
-        finish(PodcastTask::saving, url, {});
+        finish(PodcastTask::saving, url, std::move(failure));
     });
 }
 
@@ -509,12 +580,8 @@ void PodcastCatalog::change_episodes(std::vector<PodcastEpisodeIndex> rows, Epis
                         failure = "Der Podcast-Download konnte nicht entfernt werden: " + error.message();
                         break;
                     }
-                    episode.downloaded_path.clear();
                 }
-                if (!episode.ipod_db_track_id && episode.status != podcast_status_on_ipod)
-                    episode.status = podcast_status_not_downloaded;
-                else
-                    episode.status = podcast_status_on_ipod;
+                clear_download(episode);
             } else {
                 episode.listened_override = change == EpisodeChange::played;
             }

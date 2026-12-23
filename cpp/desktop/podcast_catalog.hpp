@@ -92,8 +92,9 @@ public:
     // after each of the feeds rewrote the whole document again and again.
     void suspend_store(bool suspended);
     void flush_store();
-    // Removes the subscription from the device; the downloaded episodes stay.
-    void remove(int index);
+    // Local removal can also delete this feed's files from the PC download cache.
+    // Device catalogue removal keeps downloaded episodes.
+    void remove(int index, bool remove_downloads = false);
     // Downloads one episode of a feed into `directory` and stores the new state.
     void download(int feed_index, int episode_index, const std::filesystem::path& directory);
     void download_many(std::vector<PodcastEpisodeIndex> rows, const std::filesystem::path& directory);

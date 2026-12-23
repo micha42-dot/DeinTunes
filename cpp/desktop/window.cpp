@@ -88,6 +88,7 @@
 #include "deintunes/ipod/media_removal.hpp"
 #include "host_index_writer.hpp"
 #include <QHeaderView>
+#include <QHash>
 #include <QImage>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -102,6 +103,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QNetworkAccessManager>
 #include <QProgressBar>
 #include <QTableWidget>
 #include <QProgressDialog>
@@ -978,9 +980,9 @@ Window::Window(bool english) : english_(english) {
     settings_ = edit->addAction(QString{}); settings_->setObjectName("openSettings");      // :61
     connect(settings_, &QAction::triggered, this, [this] { setPage(kPageSettings); });
     // ── "Podcast": iTunes has its own menu bar entry for the podcast commands, and the
-    // port follows iTunes here (the reference nests them below "Datei ▸ Podcasts ▸",
-    // podsyncHeader.py:41/184-197). "Podcast abonnieren…" stays in "Datei" like iTunes.
+    // port groups subscription and episode commands under Podcast.
     auto podcast = header_menus_->addMenu(QString{}); podcast->setObjectName("podcastMenu"); podcast_menu_ = podcast;
+    podcast->addAction(podcast_subscribe_);
     // podsyncHeader.py:188-189 reads an OPML/iTunes XML; the entry now lives with the
     // podcast commands instead of the top of the file menu.
     podcast_import_ = podcast->addAction(QString{}); podcast_import_->setObjectName("podcastImport");
@@ -1487,6 +1489,10 @@ Window::Window(bool english) : english_(english) {
     shows_header->setObjectName(QStringLiteral("libraryPodcastSection"));
     shows_header->setTextFormat(Qt::PlainText);
     shows_layout->addWidget(shows_header);
+    auto* subscribe_from_sidebar = make_button("podcastPageSubscribe", shows);
+    subscribe_from_sidebar->setProperty("compact", true);
+    connect(subscribe_from_sidebar, &QPushButton::clicked, this, &Window::subscribePodcast);
+    shows_layout->addWidget(subscribe_from_sidebar);
     library_podcast_shows_ = new QListWidget(shows);
     library_podcast_shows_->setObjectName(QStringLiteral("libraryPodcastShows"));
     library_podcast_shows_->setIconSize(QSize(style::design::PODCAST_FEED_ICON, style::design::PODCAST_FEED_ICON));
@@ -1522,6 +1528,7 @@ Window::Window(bool english) : english_(english) {
                                               "Send downloads from %L1 shows to the iPod…").arg(shows.size()));
             send->setEnabled(!rows.empty() && deviceRootOf(device_snapshot_).has_value() &&
                              !busy_ && !transfer_->progress().active() && podcasts_ && !podcasts_->progress().active());
+            addPodcastUnsubscribeAction(&menu, index.row());
             if (menu.exec(library_podcast_shows_->viewport()->mapToGlobal(point)) == send)
                 transferPodcastRows(std::move(rows), true);
             return;
@@ -2023,24 +2030,12 @@ Window::Window(bool english) : english_(english) {
     connect(podcast_pane_refresh_, &QPushButton::clicked, this, &Window::refreshAllPodcasts);
     // placeFeedPoll() puts it under the list of the catalogue that is open (the pane's
     // subscription list on the PC side, the show list of the device page otherwise).
-    // "Abo hinzufügen…" belongs on the page: without a device the dock is hidden,
-    // and the reference keeps exactly one action button in its podcast toolbar
-    // (localPodcastBrowser.py:85-89). Every other action lives in the Podcasts menu,
-    // which is what the reference does as well (":59-62 - actions live in the app
-    // menu, the toolbar keeps the status text").
-    // A toolbar row instead of a bare widget: a QPushButton in a QVBoxLayout
-    // stretches over the whole page, and the port used a fixed 220 px cap against
-    // that, which cut the label (its hint is wider with the sheet's padding). The
-    // stretch keeps the reference's left-aligned buttons at their natural width.
+    // The series toolbar only switches presentation. The subscribe action lives
+    // above the list of subscriptions, outside the selected show's content.
     auto* podcast_toolbar = new QWidget;
     podcast_toolbar->setObjectName(QStringLiteral("podcastModeRow"));
     auto* podcast_toolbar_layout = new QHBoxLayout(podcast_toolbar);
     podcast_toolbar_layout->setContentsMargins(0, 0, 0, 0); podcast_toolbar_layout->setSpacing(4);
-    auto* podcast_page_subscribe = make_button("podcastPageSubscribe", podcast_toolbar);
-    podcast_page_subscribe->setProperty("primary", true); // one calm action of the page
-    podcast_page_subscribe->setProperty("compact", true); // one row with the mode pills
-    connect(podcast_page_subscribe, &QPushButton::clicked, this, &Window::subscribePodcast);
-    podcast_toolbar_layout->addWidget(podcast_page_subscribe);
     podcast_toolbar_layout->addStretch(1);
     // "Podcastreihen" / "Neueste Podcasts" / "Geladene Podcasts" of the browser
     // toolbar. A plain row: the page is wide enough, and a FlowLayout with a
@@ -2198,10 +2193,6 @@ Window::Window(bool english) : english_(english) {
                 QMenu menu(this);
                 if (podcasts_ && podcast_local_) {
                     addPodcastEpisodeActions(&menu, rows, place.feed, place.episode < 0);
-                    menu.addSeparator();
-                    // :216-217: a show row ends the subscription, an episode row ends its
-                    // download (that entry belongs to the shared actions above).
-                    if (place.episode < 0) menu.addAction(podcast_remove_);
                 } else if (podcasts_ && podcasts_->opened()) {
                     // The device's own rows: "Vom iPod entfernen…" (podcastTree.py:216-218)
                     // removes an episode, or every episode of a chosen show, from the iPod.
@@ -2765,8 +2756,6 @@ Window::Window(bool english) : english_(english) {
                 QMenu menu(this);
                 if (podcasts_ && podcast_local_) {
                     addPodcastEpisodeActions(&menu, rows, feed_row, true);
-                    menu.addSeparator();
-                    menu.addAction(podcast_remove_);
                 } else if (podcasts_ && podcasts_->opened()) {
                     menu.addAction(podcast_remove_);
                 }
@@ -3093,12 +3082,12 @@ void Window::retranslate() {
     findChild<QAction*>(QStringLiteral("language%1").arg(english_ ? 1 : 0))->setChecked(true);
     podcast_menu_->setTitle(text("&Podcast", "&Podcast"));
     devices_menu_->setTitle(text("Geräte", "Devices"));
-    podcast_subscribe_->setText(text("Podcast abonnieren…", "Subscribe to podcast…"));
+    podcast_subscribe_->setText(text("Neuen Podcast abonnieren…", "Subscribe to a new podcast…"));
     podcast_refresh_->setText(text("Alle Feeds aktualisieren", "Refresh All Feeds"));
     podcast_download_->setText(text("Ausgewählte Folgen laden", "Download selected episodes"));
     retry_downloads_->setText(text("Fehlgeschlagene erneut versuchen", "Retry failed downloads"));
     podcast_send_->setText(text("Folge auf den iPod übertragen…", "Send episode to the iPod…"));
-    podcast_remove_->setText(text("Ausgewählte Abonnements beenden…", "Unsubscribe selected podcasts…"));
+    podcast_remove_->setText(text("Podcast-Abo beenden…", "Unsubscribe from podcast…"));
     if (podcast_device_remove_)
         podcast_device_remove_->setText(text("Vom iPod entfernen…", "Remove from iPod…"));
 
@@ -3112,8 +3101,10 @@ void Window::retranslate() {
     podcast_remove_button_->setText(text("Entfernen", "Remove"));
     podcast_settings_button_->setText(text("Einstellungen…", "Settings…"));
     podcast_apply_button_->setText(text("Ablage anwenden…", "Apply…"));
-    if (auto* button = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
-        button->setText(text("Podcast abonnieren…", "Subscribe to a podcast…"));
+    if (auto* button = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe"))) {
+        button->setText(text("Neues Podcast-Abo…", "Subscribe to podcast…"));
+        button->setToolTip(podcast_subscribe_->text());
+    }
     if (podcast_pane_refresh_) {
         // The button sits in a narrow column, so it carries the short label and the full
         // wording as its tooltip.
@@ -6785,8 +6776,7 @@ void Window::updatePodcastMode() {
                                             {Qt::DecorationRole});
     }
     if (podcast_tree_view_) podcast_tree_view_->viewport()->update();
-    // The device uses the Podcast menu, context menu and Delete key. The PC's
-    // extra row contains subscription and presentation controls only.
+    // The sidebar's subscribe button and the presentation controls are for PC podcasts.
     if (auto* sub = findChild<QPushButton*>(QStringLiteral("podcastPageSubscribe")))
         sub->setVisible(podcast_local_);
     for (const char* name : {"podcastModeShows", "podcastModeLatest", "podcastModeLoaded"})
@@ -6830,8 +6820,10 @@ void Window::updatePodcastActions() {
     if (podcast_pane_refresh_) podcast_pane_refresh_->setEnabled(opened && !active);
     podcast_refresh_->setEnabled(opened && has_feed && !active);
     podcast_refresh_button_->setEnabled(opened && has_feed && !active);
-    podcast_remove_->setEnabled(opened && has_feed && !active);
-    podcast_remove_button_->setEnabled(opened && has_feed && !active);
+    const bool can_remove = opened && has_feed && !active && !podcast_poll_.isActive() &&
+                            (!podcast_local_ || !transfer_->progress().active());
+    podcast_remove_->setEnabled(can_remove);
+    podcast_remove_button_->setEnabled(can_remove);
     podcast_settings_button_->setEnabled(opened && has_feed && !active);
     const bool can_apply = opened && has_feed && !active && !transfer_->progress().active() &&
                            snapshot_ && snapshot_->database && !snapshot_->host_index;
@@ -7118,8 +7110,7 @@ void Window::selectPodcastTreeRow(const QModelIndex& index) {
 }
 
 QWidget* Window::createPodcastEmptyState(QWidget* parent) {
-    // The page without subscriptions: it names the empty catalogue and offers the two
-    // ways to fill it - a feed address or an import file (OPML/iTunes XML).
+    // The empty page offers importing subscriptions from OPML or iTunes XML.
     auto* panel = new QWidget(parent);
     panel->setObjectName(QStringLiteral("podcastEmpty"));
     auto* layout = new QVBoxLayout(panel);
@@ -7141,8 +7132,7 @@ QWidget* Window::createPodcastEmptyState(QWidget* parent) {
 }
 
 void Window::updatePodcastEmptyState() {
-    // No stored subscription: the tree would be an empty box, so the page explains the
-    // state and offers "Podcast abonnieren…" and the import of a subscriptions file.
+    // The empty state replaces the tree when there are no visible episodes.
     if (!podcast_empty_ || !podcast_tree_view_) return;
     const bool no_feeds = !podcast_feeds_ || podcast_feeds_->rowCount() == 0;
     const bool no_rows = podcast_tree_ && podcast_tree_->rowCount(podcast_tree_view_->rootIndex()) == 0;
@@ -7194,8 +7184,12 @@ void Window::refreshPodcastViews(bool library_files_changed) {
         failed_downloads_.clear();
         clearPodcastQueue();
         podcast_change_running_ = false;
-        retry_downloads_->hide();
+    } else {
+        std::erase_if(failed_downloads_, [&](const auto& entry) {
+            return !new_rows.contains({false, entry.first});
+        });
     }
+    retry_downloads_->setVisible(!failed_downloads_.empty());
     displayed_podcast_root_ = root;
     podcast_feeds_->replace(feeds);
     {
@@ -7377,7 +7371,7 @@ void Window::subscribePodcast() {
     if (!podcasts_ || !podcasts_->opened() || podcasts_->progress().active()) return;
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("podcastSearchDialog"));
-    dialog.setWindowTitle(text("Podcast abonnieren", "Subscribe to a podcast"));
+    dialog.setWindowTitle(text("Neuen Podcast abonnieren", "Subscribe to a new podcast"));
     dialog.resize(820, 480);
     auto* layout = new QVBoxLayout(&dialog);
     auto* search_row = new QHBoxLayout;
@@ -7390,13 +7384,19 @@ void Window::subscribePodcast() {
     search_row->addWidget(search_button);
     layout->addLayout(search_row);
     auto* table = new QTableWidget(0, 3);
+    constexpr int cover_edge = 40;
+    table->setIconSize(QSize(cover_edge, cover_edge));
+    table->verticalHeader()->hide();
+    table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    table->verticalHeader()->setDefaultSectionSize(cover_edge + 10);
     table->setObjectName(QStringLiteral("podcastSearchTable"));
     table->setHorizontalHeaderLabels({text("Podcast", "Podcast"), text("Anbieter", "Provider"),
                                       text("Adresse", "Address")});
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
     table->setColumnWidth(1, 180);
-    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Interactive);
+    table->setColumnWidth(2, 220);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -7434,10 +7434,11 @@ void Window::subscribePodcast() {
         std::string error;
     };
     auto state = std::make_shared<SearchState>();
+    QNetworkAccessManager* cover_requests = nullptr;
     auto* poll = new QTimer(&dialog);
     poll->setInterval(100);
     connect(poll, &QTimer::timeout, &dialog,
-            [this, table, status, state, subscribe, poll, search_button] {
+            [this, table, status, state, subscribe, poll, search_button, &cover_requests] {
                 if (!state->done.load()) return;
                 poll->stop();
                 std::vector<PodcastSearchHit> hits;
@@ -7448,6 +7449,8 @@ void Window::subscribePodcast() {
                     error = state->error;
                 }
                 table->setRowCount(0);
+                const auto placeholder = style::category_icon(kSidebarPodcastCategory);
+                QHash<QString, QList<QPersistentModelIndex>> cover_rows;
                 for (const auto& hit : hits) {
                     const auto row = table->rowCount();
                     table->insertRow(row);
@@ -7458,9 +7461,24 @@ void Window::subscribePodcast() {
                     title->setData(Qt::UserRole, hit.feed_url);
                     title->setData(Qt::UserRole + 1, hit.artwork_url);
                     title->setToolTip(hit.feed_url);
+                    title->setIcon(placeholder);
                     table->setItem(row, 0, title);
                     table->setItem(row, 1, new QTableWidgetItem(hit.author));
-                    table->setItem(row, 2, new QTableWidgetItem(hit.feed_url));
+                    auto* address = new QTableWidgetItem(hit.feed_url);
+                    address->setToolTip(hit.feed_url);
+                    table->setItem(row, 2, address);
+                    if (!hit.thumbnail_url.isEmpty())
+                        cover_rows[hit.thumbnail_url].append(table->model()->index(row, 0));
+                }
+                for (auto it = cover_rows.cbegin(); it != cover_rows.cend(); ++it) {
+                    // Decode up to 2x the display size for high-DPI screens.
+                    request_podcast_search_cover(*cover_requests, QUrl(it.key()), cover_edge * 2,
+                        [table, rows = it.value()](const QImage& image) {
+                            if (image.isNull()) return;
+                            const QIcon icon(QPixmap::fromImage(image));
+                            for (const auto& index : rows)
+                                if (index.isValid()) table->model()->setData(index, icon, Qt::DecorationRole);
+                        });
                 }
                 if (table->rowCount() > 0) {
                     table->selectRow(0);
@@ -7478,10 +7496,13 @@ void Window::subscribePodcast() {
                 search_button->setEnabled(true);
             });
     connect(search_button, &QPushButton::clicked, &dialog,
-            [this, input, table, status, state, poll, search_button] {
+            [this, &dialog, input, table, status, state, poll, search_button, subscribe, &cover_requests] {
                 const auto term = input->text().trimmed();
-                if (term.isEmpty()) return;
+                if (term.isEmpty() || !search_button->isEnabled()) return;
                 search_button->setEnabled(false);
+                subscribe->setEnabled(false);
+                delete cover_requests;
+                cover_requests = new QNetworkAccessManager(&dialog);
                 table->setRowCount(0);
                 status->setText(text("Suche läuft…", "Searching…"));
                 {
@@ -7761,6 +7782,10 @@ void Window::removePodcast() {
     const auto row = podcast_feed_table_->currentIndex().row();
     const auto feed = podcast_feeds_->feed(row);
     if (!feed) return;
+    if (podcast_local_) {
+        unsubscribePodcast(feed->feed_url);
+        return;
+    }
     if (feed->device_only || feed->feed_url.empty()) {
         // Nothing to unsubscribe: the show is only on the device. Its episodes leave
         // through "Vom iPod entfernen…".
@@ -7789,6 +7814,58 @@ void Window::removePodcast() {
     podcast_progress_->show();
     refreshPodcastViews();
     podcast_poll_.start();
+}
+
+void Window::addPodcastUnsubscribeAction(QMenu* menu, int feed_row) {
+    const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(feed_row) : nullptr;
+    if (!feed || feed->device_only || feed->feed_url.empty()) return;
+    menu->addSeparator();
+    auto* action = menu->addAction(text("Abo beenden und Downloads löschen…", "Unsubscribe and delete downloads…"));
+    action->setEnabled(podcasts_ && podcasts_->opened() && !podcast_poll_.isActive() &&
+                       !podcasts_->progress().active() && !transfer_->progress().active());
+    connect(action, &QAction::triggered, this, [this, url = feed->feed_url] { unsubscribePodcast(url); });
+}
+
+void Window::unsubscribePodcast(const std::string& feed_url) {
+    const auto ready = [this] {
+        return podcast_local_ && podcasts_ && podcasts_->opened() && !podcast_poll_.isActive() &&
+               !podcasts_->progress().active() && !transfer_->progress().active();
+    };
+    if (!ready() || feed_url.empty()) return;
+    const auto catalog_root = podcasts_->root();
+    const auto find_row = [this, feed_url] {
+        for (int row = 0; row < podcast_feeds_->rowCount(); ++row) {
+            const auto* feed = podcast_feeds_->feed(row);
+            if (feed && !feed->device_only && feed->feed_url == feed_url) return row;
+        }
+        return -1;
+    };
+    auto row = find_row();
+    const auto* feed = podcast_feeds_->feed(row);
+    if (!feed) return;
+
+    QMessageBox confirm(QMessageBox::Warning, text("Podcast-Abo beenden", "Unsubscribe from podcast"),
+        text("Abo für „%1“ beenden?", "Unsubscribe from “%1”?")
+            .arg(QString::fromStdString(feed->title.empty() ? feed_url : feed->title)),
+        QMessageBox::Yes | QMessageBox::No, this);
+    confirm.setTextFormat(Qt::PlainText);
+    confirm.setInformativeText(text(
+        "DeinTunes löscht die geladenen Folgen dieser Reihe aus seinem Download-Ordner. "
+        "Importierte Dateien und Kopien auf dem iPod bleiben erhalten.",
+        "DeinTunes deletes this show's episodes from its download folder. "
+        "Imported files and copies on the iPod are kept."));
+    confirm.setDefaultButton(QMessageBox::No);
+    if (confirm.exec() != QMessageBox::Yes || !ready() || podcasts_->root() != catalog_root) return;
+    row = find_row();
+    if (row < 0) return;
+
+    podcasts_->remove(row, true);
+    podcast_change_message_ = text("Podcast-Abo beendet.", "Unsubscribed from podcast.");
+    podcast_change_running_ = true;
+    podcast_progress_->setRange(0, 0);
+    podcast_progress_->show();
+    podcast_poll_.start();
+    updatePodcastActions();
 }
 
 void Window::deleteSelection() {
@@ -11089,6 +11166,7 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
     copy_url->setEnabled(feed != nullptr);
     connect(copy_url, &QAction::triggered, this,
             [this, feed_row] { copyPodcastFeedUrl(feed_row); });
+    if (whole_show) addPodcastUnsubscribeAction(menu, feed_row);
 }
 void Window::showPodcastInformation(int feed_row) {
     const auto* feed = podcast_feeds_ ? podcast_feeds_->feed(feed_row) : nullptr;

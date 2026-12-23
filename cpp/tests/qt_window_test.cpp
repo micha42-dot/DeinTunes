@@ -1677,13 +1677,15 @@ void checks() {
         auto* podcast_menu = window.findChild<QMenu*>("podcastMenu");
         require(podcast_menu && window.findChild<QAction*>("podcastShow") == nullptr,
                 "The podcast menu is missing (or offers a dead dock toggle)");
-        require(podcast_menu->actions().first() == window.findChild<QAction*>("podcastImport"),
-                "The podcast menu does not start with the subscription import");
+        auto* subscribe = window.findChild<QAction*>("podcastSubscribeAction");
+        require(podcast_menu->actions().first() == subscribe &&
+                    subscribe->text() == QStringLiteral("Subscribe to a new podcast…"),
+                "The podcast menu does not start with adding a new subscription");
         QStringList order;
         for (auto* action : podcast_menu->actions())
             if (action->menu()) order << action->menu()->objectName();
             else if (!action->isSeparator()) order << action->objectName();
-        require(order == QStringList{"podcastImport", "podcastRefreshAction", "podcastDownloadAction",
+        require(order == QStringList{"podcastSubscribeAction", "podcastImport", "podcastRefreshAction", "podcastDownloadAction",
                                      "podcastDownloadsAction", "podcastFolderAction", "podcastSendAction",
                                      "podcastRemoveAction", "podcastApplyAction", "podcastViewMenu"},
                 (QStringLiteral("The podcast menu order changed: ") + order.join(QStringLiteral(", ")))
@@ -3212,13 +3214,19 @@ void podcast_series_window_workflow() {
     local_episode.status = podcast_status_on_ipod;
     local_episode.ipod_db_track_id = 99999;
     auto& other_episode = feeds[2].episodes[0];
-    const auto other_path = profile.filePath("second.mp3");
+    const auto cache = library + "/podcasts/downloads";
+    require(QDir().mkpath(cache), "Cannot create isolated download cache");
+    const auto other_path = cache + QStringLiteral("/Zweite Folge 東京.mp3");
     require(QFile::copy(download.fileName(), other_path), "Cannot create the second episode");
     other_episode.title = "Another download";
     other_episode.downloaded_path = other_path.toStdString();
     other_episode.status = podcast_status_downloaded;
     other_episode.pub_date = local_episode.pub_date - 60;
     feeds[2].episodes[1].pub_date = local_episode.pub_date - 120;
+    const auto imported_path = profile.filePath("iTunes Original.mp3");
+    require(QFile::copy(download.fileName(), imported_path), "Cannot create an imported episode");
+    feeds[0].episodes[0].downloaded_path = imported_path.toStdString();
+    feeds[0].episodes[1].downloaded_path = other_path.toStdString();
     save_local_subscriptions(std::filesystem::path(library.toStdWString()), feeds);
     Window window(false);
     window.show();
@@ -3233,6 +3241,11 @@ void podcast_series_window_workflow() {
     settle(window);
     auto* tree = window.findChild<QTreeView*>("podcastPageTree");
     auto* list = window.findChild<QListWidget*>("libraryPodcastShows");
+    auto* subscribe = window.findChild<QPushButton*>("podcastPageSubscribe");
+    require(subscribe && subscribe->isVisible() && subscribe->text() == QStringLiteral("Neues Podcast-Abo…") &&
+                subscribe->parentWidget() == list->parentWidget() &&
+                subscribe->geometry().bottom() < list->geometry().top(),
+            "The new subscription button belongs above the sidebar list");
     auto* model = static_cast<PodcastTreeModel*>(tree->model());
     // The title should render exactly as it would in a row without an episode count.
     const auto show_index = list->model()->index(0, 0);
@@ -3401,6 +3414,46 @@ void podcast_series_window_workflow() {
     require(QTest::qWaitFor([&] { return list->count() == 2; }, 5000), "The earlier subscription was not removed");
     verify(0, 1);
     require(list->currentItem()->text() == "Show 2", "Removing another subscription changed the selected show");
+    require(QFile::exists(other_path) && QFile::exists(imported_path),
+            "Unsubscribing removed a shared download or imported episode");
+
+    const auto unsubscribe = [&](QMessageBox::StandardButton answer) {
+        bool entry_found = false, confirmation_found = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu) return;
+            for (auto* action : menu->actions()) {
+                if (action->text() != QStringLiteral("Abo beenden und Downloads löschen…") || !action->isEnabled())
+                    continue;
+                entry_found = true;
+                QTimer::singleShot(0, &window, [&] {
+                    if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                        confirmation_found = box->text().contains("Show 2") &&
+                            box->informativeText().contains("Download-Ordner") &&
+                            box->defaultButton() == box->button(QMessageBox::No);
+                        box->button(answer)->click();
+                    }
+                });
+                menu->close();
+                action->trigger();
+                return;
+            }
+            menu->close();
+        });
+        list->customContextMenuRequested(list->visualItemRect(list->item(1)).center());
+        require(entry_found && confirmation_found, "The series context menu lacks a confirmed unsubscribe");
+    };
+    unsubscribe(QMessageBox::No);
+    require(list->count() == 2 && QFile::exists(other_path), "Cancelling unsubscribe removed a feed or file");
+    unsubscribe(QMessageBox::Yes);
+    require(QTest::qWaitFor([&] { return list->count() == 1 && !QFile::exists(other_path); }, 5000),
+            "Unsubscribing did not remove the download and the series");
+    const auto remaining = load_local_subscriptions(fs_path(library));
+    require(remaining.size() == 1 && remaining.front().feed_url == feeds[1].feed_url &&
+                QFile::exists(artwork) && device_db.open(QIODevice::ReadOnly),
+            "Removing a series modified another subscription or its files");
+    require(device_db.readAll() == QByteArray(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
+            "Local unsubscribe modified the iPod");
     window.close();
 }
 
