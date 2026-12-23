@@ -11,6 +11,7 @@ using deintunes::desktop::qt::LocalPlayer;
 void require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
 int main(int argc, char** argv) {
     QCoreApplication application(argc, argv);
+    if (!playback_fixture::has_audio_output()) return 77;
     try {
         QTemporaryDir directory; require(directory.isValid(), "Cannot create playback test directory");
         const auto filename = directory.filePath(QStringLiteral("Lautstärkeprüfung.wav"));

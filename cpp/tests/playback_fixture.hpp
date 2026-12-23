@@ -3,8 +3,22 @@
 #include <QDataStream>
 #include <QFile>
 #include <stdexcept>
+#ifdef _WIN32
+#include <qt_windows.h>
+#include <mmsystem.h>
+#include <iostream>
+#endif
 
 namespace playback_fixture {
+#ifdef _WIN32
+// MCI playback needs an actual output endpoint. A headless runner with
+// none cannot exercise these two integration tests, even with silent WAVs.
+inline bool has_audio_output() {
+    if (waveOutGetNumDevs() != 0) return true;
+    std::cerr << "Skipping real MCI playback: Windows reports no audio output devices.\n";
+    return false;
+}
+#endif
 inline void write_silent_wav(const QString& filename, int seconds) {
     QFile file(filename);
     if (!file.open(QIODevice::WriteOnly)) throw std::runtime_error("Cannot write WAV fixture");

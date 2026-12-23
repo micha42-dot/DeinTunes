@@ -267,6 +267,7 @@ if(DEINTUNES_BUILD_DESKTOP)
         add_executable(local-player-tests tests/local_player_test.cpp)
         target_link_libraries(local-player-tests PRIVATE deintunes_qt_view)
         add_test(NAME windows-local-playback-and-volume COMMAND local-player-tests)
+        set_tests_properties(qt-playback-queue windows-local-playback-and-volume PROPERTIES SKIP_RETURN_CODE 77)
         set_tests_properties(windows-local-playback-and-volume PROPERTIES TIMEOUT 30)
     endif()
 

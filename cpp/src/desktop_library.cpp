@@ -90,7 +90,7 @@ std::shared_ptr<const LibrarySnapshot> project(std::vector<std::uint8_t> bytes, 
         if (!id || !ids.insert(*id).second) throw DatabaseError(DatabaseErrorCode::invalid_header, source.record.chunk.offset, "Missing or duplicate primary playlist ID");
         LibraryPlaylist row{*id, text(source.record, 1), {}, false, number(*database, source.record.chunk, "master_flag").value_or(0) != 0};
         bool prefs = false, rules = false;
-        for (const auto& object : source.record.metadata) { prefs |= object.type == 50; rules |= object.type == 51; }
+        for (const auto& object : source.record.metadata) { prefs |= object.type == 50u; rules |= object.type == 51u; }
         row.smart = prefs && rules;
         if (prefs != rules) throw DatabaseError(DatabaseErrorCode::invalid_header, source.record.chunk.offset, "Incomplete smart playlist metadata");
         for (const auto& entry : source.entries) {

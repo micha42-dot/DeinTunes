@@ -3596,6 +3596,9 @@ void podcast_batch_workflow() {
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
     const auto requested = application.arguments().value(1);
+#ifdef _WIN32
+    if (requested == "--playback-queue" && !playback_fixture::has_audio_output()) return 77;
+#endif
     const std::pair<QString, void(*)()> workflows[]{
         {QStringLiteral("--viewer"), checks},
         {QStringLiteral("--playlist-sync"), playlist_sync_confirmation_workflow},
