@@ -1,86 +1,86 @@
 # DeinTunes Desktop (C++)
 
-DeinTunes ist eine eigenständige Musik- und Podcast-Mediathek für Windows,
-entwickelt von Michael Förtsch in C++ mit Qt 6. Für die iPod-Unterstützung
-übernimmt DeinTunes unter anderem Datenbankdefinitionen, Gerätemodelle und
-Coverformate aus iOpenPod 1.68.1 von John Gibbons.
-Die [Herkunft der Komponenten](THIRD_PARTY.md#welche-teile-aus-iopenpod-stammen)
-dokumentiert die übernommenen Daten, die C++-Portierungen und die Erweiterungen von DeinTunes.
+DeinTunes is a music and podcast library for Windows, developed by Michael
+Förtsch in C++ with Qt 6. Its iPod support uses database definitions, device
+models and artwork formats from John Gibbons' iOpenPod 1.68.1, among other
+components. The [component origins](THIRD_PARTY.md#welche-teile-aus-iopenpod-stammen)
+document the retained data, the C++ ports and DeinTunes' own additions.
 
-Die [C++-Dokumentation](cpp/README.md) beschreibt Kern und Anwendung.
-Die [Desktop-Meilensteine](cpp/DESKTOP-PLAN.md) beschreiben die weitere
-Umstellung.
+The [C++ documentation](cpp/README.md) describes the core and the application.
+The [desktop milestones](cpp/DESKTOP-PLAN.md) cover the ongoing development.
 
-DeinTunes verwaltet die PC-Mediathek, Podcast-Abos und Playlists auch ohne iPod.
-Unter **Datei → iTunes-Mediathek importieren…** lässt sich eine binäre
-`iTunes Library.itl` direkt öffnen. DeinTunes übernimmt die gespeicherten
-Dateipfade, Playlist-Reihenfolgen sowie Podcast-Abos und archivierte Folgen.
-Intelligente iTunes-Playlists werden mit ihrer gespeicherten Titelauswahl übernommen.
-Wenn du einen iPod auswählst, erscheint er rechts und die aktuelle Ansicht bleibt
-geöffnet. Klicke rechts auf eine Kategorie, um die Inhalte des iPods zu sehen.
-Medien lassen sich manuell übertragen oder nach Vorschau und Bestätigung
-synchronisieren. Während der Übertragung siehst du den aktuellen Titel und, soweit
-bekannt, den Interpreten oder die Podcastreihe.
+DeinTunes manages your PC library, podcast subscriptions and playlists without
+an iPod. Under **File → Import iTunes Library…**, you can open a binary
+`iTunes Library.itl` directly. DeinTunes imports stored file paths, playlist
+order, podcast subscriptions and archived episodes. Smart iTunes playlists
+are imported with their saved selection of tracks.
 
-Für eine Sammelübertragung markierst du mit **Strg** einzelne Titel oder mit
-**Umschalt** einen Bereich. Wähle per Rechtsklick **Auf den iPod übertragen…**
-oder ziehe die Auswahl rechts auf die passende iPod-Kategorie. In einer
-gemischten Playlist übernimmt der Rechtsklick die Medienart jedes Eintrags.
-Auch unter **Neueste** und **Geladen** kannst du Folgen verschiedener Podcasts
-zusammenstellen. Für ganze Podcasts markiere links mehrere Einträge und wähle
-per Rechtsklick **Geladene Folgen aus … Podcasts auf den iPod…**. Übertragen
-werden lokale Downloads. Vor der Bestätigung kannst du die Titelliste prüfen.
+When you select an iPod, it appears on the right while your current view stays
+open. Select a category on the right to see the iPod's contents. You can
+transfer media manually or review and confirm a sync. During a transfer,
+DeinTunes shows the current title and, when available, the artist or podcast.
 
-Beim Beenden eines Podcast-Abos kannst du vorhandene Downloads behalten oder
-löschen. Behaltene Folgen bleiben unter **Podcasts** mit dem Hinweis **Abo
-beendet** abspielbar. Per Rechtsklick auf diesen Eintrag kannst du ihn später
-samt Downloads **aus der Mediathek entfernen**.
+To transfer several items, hold **Ctrl** to select individual tracks or
+**Shift** to select a range. Right-click and choose **Transfer to the iPod…**,
+or drag the selection to the appropriate iPod category on the right. For a
+mixed playlist, the right-click action uses each item's own media type. Under
+**Latest** and **Downloaded**, you can also select episodes from different
+podcasts. To transfer entire podcasts, select several entries on the left and
+choose **Send downloads from … shows to the iPod…** from the context menu.
+Locally downloaded episodes are transferred. You can review the list before
+confirming.
 
-Erkennt DeinTunes einen Titel oder eine Folge bereits auf dem iPod, kannst du
-„Überschreiben“ oder „Überspringen“ wählen. „Überschreiben“ ersetzt die Audiodatei.
-Der vorhandene Eintrag behält seine Playlists, Bewertungen und Hörstände.
-„Überspringen“ lässt den Eintrag unverändert und setzt die Übertragung mit der
-nächsten Datei fort. Auch Esc im Dialog überspringt den Treffer.
+When you unsubscribe from a podcast, you can keep or delete its downloads.
+Kept episodes remain playable under **Podcasts** with an **Unsubscribed**
+label. Right-click the entry to **Remove from Library…** later, along with its
+downloads.
 
-Die lokale Wiedergabe läuft im Player.
-Für die Warteschlange einen oder mehrere Titel in der PC-Mediathek markieren und
-per Rechtsklick „Als Nächstes spielen“ oder „Später spielen“ wählen. Während der
-Wiedergabe kannst du die Ansicht wechseln und weitere Titel einreihen.
-Unter **Steuerung → Warteschlange** oder über das Listensymbol im Player kannst du
-kommende Titel verschieben, entfernen oder per Doppelklick direkt abspielen.
-„Liste leeren“ lässt den laufenden Titel weiterspielen. Beim Schließen merkt sich
-DeinTunes den aktuellen Titel, die Hörposition und die folgenden Titel. Nach
-dem Neustart setzt du die Wiedergabe mit Play fort. „Stoppen“ beendet die Warteschlange.
-Fehlende Dateien überspringt DeinTunes beim Vor- und Zurückspringen.
+If DeinTunes finds that a track or episode is already on the iPod, you can
+choose **Overwrite** or **Skip**. Overwriting replaces the audio file while
+keeping the existing entry's playlists, ratings and listening position.
+Skipping leaves the entry as it is and continues with the next file. Pressing
+Esc in the dialog also skips the match.
 
-Im Podcast-Bereich kannst du mehrere Folgen gemeinsam als gespielt oder ungehört
-markieren, laden oder die Downloads entfernen. Bis zu 20 Folgen laden parallel.
-Weitere Folgen kannst du jederzeit einreihen. Sie starten in der Reihenfolge
-deiner Auswahl, sobald ein Platz frei wird. Rechts unter „Verwaltung“ siehst du
-den Fortschritt und die wartenden Folgen. Esc bricht den gesamten Downloadlauf ab.
-Die Warteschlange gilt für die laufende Sitzung. Scheitert ein Download, laufen
-die übrigen weiter. „Fehlgeschlagene erneut versuchen“ lädt gezielt die fehlenden Folgen.
+The built-in player plays local files. Select one or more tracks in the PC
+library and choose **Play next** or **Play later** from the context menu. You
+can switch views and add more tracks during playback. Open the queue under
+**Controls → Play queue** or with the list icon in the player to reorder or remove
+upcoming tracks, or double-click one to play it. Clearing the queue leaves the
+current track playing. When you close DeinTunes, it saves the current track,
+listening position and upcoming tracks. Press Play after restarting to resume.
+Stop ends the queue. Missing files are skipped when moving forward or backward.
 
-Der private Qt-/MinGW-SDK liegt unter `cpp/.cache/qt-sdk` (ignoriert).
+In the podcast view, you can mark several episodes as played or unplayed,
+download them, or remove their downloads. Up to 20 episodes download in
+parallel. Further episodes can be queued at any time and start in selection
+order when a slot becomes available. The right-hand **Management** area shows
+active and waiting downloads. Esc cancels the entire download run. The queue
+lasts for the current session. If a download fails, the others continue.
+**Retry failed downloads** retries the episodes that failed.
 
-Hinweise fuer Beitraege: CONTRIBUTING.md; Veroeffentlichung: GITHUB.md. DeinTunes hiess bisher PodSync.
+The private Qt/MinGW SDK is stored under `cpp/.cache/qt-sdk` and excluded from
+Git. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines and
+[GITHUB.md](GITHUB.md) for publication notes. DeinTunes was previously called
+PodSync.
 
-## Start unter Windows
+## Running on Windows
 
-1. `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_cpp_desktop.ps1 -Deploy`
-2. `Start-DeinTunes-CPP.vbs` öffnen. Der Starter öffnet `cpp/build-Qt-Release/app/DeinTunes.exe` ohne Terminal.
-3. `.venv` liefert nur die Build-Werkzeuge.
-   Details stehen in CONTRIBUTING.md.
+1. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_cpp_desktop.ps1 -Deploy`.
+2. Open `Start-DeinTunes-CPP.vbs`. The launcher starts
+   `cpp/build-Qt-Release/app/DeinTunes.exe` without a terminal.
+3. `.venv` provides the build tools. See [CONTRIBUTING.md](CONTRIBUTING.md) for
+   setup details.
 
-Einstellungen liegen in `runtime/native-state` (siehe cpp/README.md).
-Referenz: `native/src/iopenpod`, Pruefungen: `cpp/tests`, `scripts`.
-Details: `cpp/README.md`, Build: `scripts/build_cpp_desktop.ps1`.
+Settings are stored in `runtime/native-state`. See [cpp/README.md](cpp/README.md)
+for details. The Python reference is under `native/src/iopenpod`, and the tests
+are under `cpp/tests` and `scripts`.
 
-## Entwicklung
+## Development
 
-Python-Referenz: native/src/iopenpod. C++-Code: cpp/. Pruefungen: cpp/tests, scripts.
+The Python reference is in `native/src/iopenpod`, and the C++ code is in
+`cpp/`. Checks can be run with:
 
-```
+```powershell
 .venv\Scripts\python.exe scripts/generate_cpp_fields.py --check
 .venv\Scripts\python.exe scripts/generate_cpp_authoring.py --check
 .venv\Scripts\python.exe scripts/check_cpp_reference.py --build-dir cpp/build-Qt-Release
@@ -88,5 +88,8 @@ Python-Referenz: native/src/iopenpod. C++-Code: cpp/. Pruefungen: cpp/tests, scr
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_cpp_desktop.ps1
 ```
 
-Python-Abhaengigkeiten: cpp/requirements-desktop.txt. Qt-SDK: cpp/.cache/qt-sdk (ignoriert).
-Tests veraendern keinen angeschlossenen iPod. Die Hardware-Abnahme steht aus.
+Python dependencies are listed in `cpp/requirements-desktop.txt`. The Qt SDK
+is stored under `cpp/.cache/qt-sdk` and excluded from Git.
+
+Tests do not modify an attached iPod. Testing on physical hardware is still
+pending.
