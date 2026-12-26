@@ -10,6 +10,7 @@
 #include <QHostAddress>
 #include <QImage>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -180,6 +181,7 @@ void checks() {
 
 int main(int argc, char** argv) {
     QCoreApplication application(argc, argv);
+    QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
     try {
         checks();
     } catch (const std::exception& failure) {

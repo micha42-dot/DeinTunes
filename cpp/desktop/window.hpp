@@ -560,6 +560,7 @@ private:
     std::vector<int> selectedModelRows() const;
     void togglePlaybackPause();
     void stopPlayback();
+    void closePlaybackTrack(bool completed);
     void pollPlayback();
     void finishPlayback();
     // DeinTunes 2026 playback bar: presentation of the existing player state.

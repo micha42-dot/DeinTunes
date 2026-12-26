@@ -536,16 +536,16 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
                 if (podcast_episode_is_listened(row)) ++heard;
                 plays += row.play_count;
             }
-            if (!feed.episodes.empty() && (heard > 0 || plays > 0))
-                return english_
-                           ? QStringLiteral(" — %1 episodes · %2 played · %3 plays")
-                                 .arg(static_cast<qulonglong>(feed.episodes.size()))
-                                 .arg(static_cast<qulonglong>(heard))
-                                 .arg(static_cast<qulonglong>(plays))
-                           : QStringLiteral(" — %1 Folgen · %2 gehoert · %3x gespielt")
-                                 .arg(static_cast<qulonglong>(feed.episodes.size()))
-                                 .arg(static_cast<qulonglong>(heard))
-                                 .arg(static_cast<qulonglong>(plays));
+            if (heard > 0 || plays > 0) {
+                const auto count = static_cast<qulonglong>(feed.episodes.size());
+                if (english_) {
+                    const auto episodes = count == 1 ? QStringLiteral("1 episode") : QStringLiteral("%1 episodes").arg(count);
+                    const auto played = plays == 1 ? QStringLiteral("1 play") : QStringLiteral("%1 plays").arg(plays);
+                    return QStringLiteral(" — %1 · %2 played · %3").arg(episodes).arg(static_cast<qulonglong>(heard)).arg(played);
+                }
+                const auto episodes = count == 1 ? QStringLiteral("1 Folge") : QStringLiteral("%1 Folgen").arg(count);
+                return QStringLiteral(" — %1 · %2 gehört · %3× gespielt").arg(episodes).arg(static_cast<qulonglong>(heard)).arg(plays);
+            }
             return {};
         }
         if (role != Qt::DisplayRole) return {};
@@ -554,8 +554,9 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     // Geraete-Folge: Playcount des iPods als eigene Rolle (" · 2x gehoert");
     // der Titel bleibt plain.
     if (role == PlayCountRole && index.column() == 0 && episode->play_count > 0)
-        return english_ ? QStringLiteral(" · %1 plays").arg(episode->play_count)
-                        : QStringLiteral(" · %1x gehoert").arg(episode->play_count);
+        return english_ ? (episode->play_count == 1 ? QStringLiteral(" · 1 play")
+                                                   : QStringLiteral(" · %1 plays").arg(episode->play_count))
+                        : QStringLiteral(" · %1× gehört").arg(episode->play_count);
     if (role != Qt::DisplayRole) return {};
     switch (index.column()) {
     case 0: return QString::fromStdString(episode->title);

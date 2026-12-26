@@ -69,6 +69,7 @@ struct TransferController::Job {
     std::vector<std::uint32_t> removals;
     std::shared_ptr<const ipod::DatabaseContent> reviewed;
     QStringList display_names = {};
+    std::vector<std::uint32_t> update_track_ids = {};
     QString label(std::size_t index) const {
         if (index < static_cast<std::size_t>(display_names.size()) && !display_names[index].isEmpty())
             return display_names[index];
@@ -110,7 +111,11 @@ void TransferController::start(std::filesystem::path device_root, std::vector<Tr
 void TransferController::start_reviewed(std::filesystem::path device_root, const LibrarySyncActions& actions,
     std::shared_ptr<const ipod::DatabaseContent> reviewed) {
     if (!reviewed) throw std::invalid_argument("A sync requires a reviewed database");
-    start_job(std::move(device_root), Job{{}, actions.add_files, actions.remove_track_ids, std::move(reviewed)});
+    if (!actions.update_track_ids.empty() &&
+        actions.update_track_ids.size() != static_cast<std::size_t>(actions.add_files.size()))
+        throw std::invalid_argument("Sync updates and files differ in count");
+    start_job(std::move(device_root), Job{{}, actions.add_files, actions.remove_track_ids,
+                                         std::move(reviewed), {}, actions.update_track_ids});
 }
 void TransferController::start_reviewed(std::filesystem::path device_root, std::vector<TransferSource> sources,
     std::vector<std::uint32_t> removals, std::shared_ptr<const ipod::DatabaseContent> reviewed) {
@@ -184,6 +189,7 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
         std::map<std::uint32_t, NewMediaTrack> replacements;
         if (!job.sources.empty()) {
             ipod::TransferLimits limits;
+            limits.defer_space_check_until_staging = true;
             if (device.model) limits.video = ipod::device_video_profile(*device.model);
             plan = ipod::plan_transfer(*database, device_root, job.sources, limits, stop,
                 [&](std::size_t index) {
@@ -207,11 +213,18 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
             for (std::size_t i = 0; i < plan.entries.size(); ++i) {
                 if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
                 auto& entry = plan.entries[i];
-                if (!selected.insert(entry.source).second) { ++skipped; continue; }
+                const auto update = job.update_track_ids.empty() ? 0U : job.update_track_ids[i];
+                if (!selected.insert(entry.source).second) {
+                    if (update) std::erase(job.removals, update);
+                    ++skipped;
+                    continue;
+                }
                 const auto match = existing.find(entry.track);
                 if (match.id) {
-                    // A skipped or replaced entry must not also be removed by
-                    // a previously reviewed sync plan.
+                    // The preview may have matched by filename while the tags
+                    // identify another duplicate. Skipping or overwriting that
+                    // duplicate must not also delete the preview's update target.
+                    if (update && update != match.id) std::erase(job.removals, update);
                     std::erase(job.removals, match.id);
                     if (!interactive_ || !decided.insert(match.id).second) { ++skipped; continue; }
                     std::unique_lock lock(mutex_);
@@ -254,6 +267,9 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
             }
         }
         if (!plan.entries.empty()) {
+            // The user may have spent some time reviewing duplicates. Check
+            // current free space against only the files still to be copied.
+            plan.available_bytes = std::filesystem::space(device_root).available;
             staging = std::make_unique<QTemporaryDir>(QDir::temp().filePath(QStringLiteral("deintunes-staging-XXXXXX")));
             if (!staging->isValid()) throw std::runtime_error("Cannot create the transfer staging directory");
             const auto directory = std::filesystem::path(staging->path().toStdU16String());

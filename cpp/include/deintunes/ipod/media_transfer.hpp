@@ -79,6 +79,9 @@ struct TransferLimits {
     std::size_t max_files = 10000;
     std::uint32_t first_folder = 0, folder_count = 50; // F00..F49, as in the retained sync
     std::optional<DeviceVideoProfile> video;
+    // Let a duplicate review narrow the plan before enforcing device space.
+    // File count and probe byte limits still apply to the entire selection.
+    bool defer_space_check_until_staging = false;
 };
 struct TransferPlan {
     std::vector<TransferEntry> entries; // exactly input order
@@ -87,8 +90,8 @@ struct TransferPlan {
 // Called once at the start of each file, in input order (zero-based index).
 using TransferFileStarted = std::function<void(std::size_t)>;
 // Verifies every real file, assigns a collision-free device path and checks the
-// free-space budget of the target volume. Nothing is copied and no device file
-// is created or modified.
+// free-space budget of the target volume unless deferred for duplicate review.
+// Nothing is copied and no device file is created or modified.
 TransferPlan plan_transfer(const DatabaseContent& database, const std::filesystem::path& device_root,
     std::span<const TransferSource> sources, TransferLimits limits = {}, std::stop_token stop = {},
     const TransferFileStarted& file_started = {});
@@ -97,7 +100,8 @@ struct StagedTransfer {
     std::vector<std::filesystem::path> files; // parallel to plan.entries
     std::uintmax_t bytes = 0;
 };
-// Copies the planned files into an empty staging directory and re-verifies each
+// Checks the final free-space budget before creating any files, then copies the
+// planned files into an empty staging directory and re-verifies each
 // size. Any failure or cancellation removes every partial copy again. The
 // staged files are payload only; committing them belongs to the device writer.
 StagedTransfer stage_transfer(const TransferPlan& plan, const std::filesystem::path& staging_root,

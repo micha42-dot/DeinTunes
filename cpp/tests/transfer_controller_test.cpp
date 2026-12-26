@@ -334,6 +334,24 @@ int main() {
             require(mixed.stage == TransferStage::done && mixed.files_done == 1 && mixed.skipped == 1 &&
                     mixed.item_label == "Other" && read_database(read_bytes(music_db)).tracks.size() == 2,
                     "Skipping the first song removed the wrong file from the batch");
+            // A review can match a filename to one row while the measured
+            // duplicate is another. Skip must cancel both halves of an update.
+            const auto prior = read_bytes(music_db);
+            const auto snapshot = std::make_shared<const DatabaseContent>(read_database(prior));
+            SyncReview review;
+            auto& update = review.items.emplace_back();
+            update.action = SyncAction::update_file;
+            update.sourcePath = QString::fromStdWString(mp3.wstring());
+            update.trackId = static_cast<std::uint32_t>(std::get<std::uint64_t>(
+                *snapshot->field(snapshot->tracks.back().chunk, "track_id")));
+            retry.start_reviewed(music_root, plan_library_sync_actions(review), snapshot);
+            require(wait_for_duplicate(retry).existing_label.contains("Episode 1"),
+                    "The review did not encounter the expected duplicate");
+            retry.resolve_duplicate(false);
+            const auto ignored = wait_for_transfer(retry);
+            require(ignored.stage == TransferStage::done && ignored.skipped == 1 &&
+                    !ignored.files_removed && read_bytes(music_db) == prior,
+                    "Skipping a duplicate still removed the preview's other update target");
             TransferSource song{other, MediaKind::music, {}};
             song.metadata.title = "Gegenlicht";
             song.metadata.artist = "Anna Müller";

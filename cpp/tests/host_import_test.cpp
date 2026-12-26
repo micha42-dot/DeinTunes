@@ -185,9 +185,31 @@ void checks() {
     require(cancelled, "A cancelled import was accepted");
     require(!std::filesystem::exists(other), "A cancelled import created the index");
 
+    // Both import paths refresh tags in the same row used by iTunes reimport.
+    // Only the original key tells it that this song already has a new location.
+    {
+        const auto relocated = temp.path / "relocated.sqlite3";
+        const auto folder = music / "cd1";
+        const auto file = folder / "Song.mp3";
+        import_media_files(relocated, {file});
+        host_fixture::Connection connection(QFileInfo(relocated).filePath());
+        QSqlQuery query(connection.database);
+        host_fixture::sql(query, "UPDATE tracks SET metadata=json_set(metadata,'$.itunes_original_key','old-key')");
+        for (const bool folder_scan : {false, true}) {
+            host_fixture::sql(query, "UPDATE tracks SET metadata=json_set(metadata,'$.title','stale')");
+            if (folder_scan) import_media_folder(relocated, folder);
+            else import_media_files(relocated, {file});
+            host_fixture::sql(query, "SELECT json_extract(metadata,'$.itunes_original_key'),"
+                                     "json_extract(metadata,'$.title') FROM tracks");
+            require(query.next() && query.value(0).toString() == "old-key" &&
+                    query.value(1).toString() == "Song" && !query.next(),
+                    "Refreshing file tags lost the confirmed iTunes location or duplicated the song");
+        }
+    }
+
     // Both imports must distinguish media read failures from index write failures.
     const auto fresh = music / "A-new.mp3";
-    write_mp3(fresh, {});
+    write_mp3(fresh, {text_frame("TIT2", "New track")});
     for (bool folder_scan : {true, false}) {
         const auto& target = folder_scan ? index : singles;
         host_fixture::Connection connection(QFileInfo(target).filePath());
@@ -205,6 +227,26 @@ void checks() {
         require(reported, "The import silently skipped a database write failure");
         host_fixture::sql(query, "SELECT COUNT(*) FROM tracks WHERE path LIKE '%A-new.mp3'");
         require(query.next() && query.value(0).toInt() == 0, "A partial import was committed");
+    }
+
+    // One file selection can span multiple collections. A failed write to
+    // the second folder must roll back both the first track and its snapshot.
+    {
+        const auto rejected = music / "cd1" / "Episode.mp3";
+        std::filesystem::copy_file(music / "Episode.mp3", rejected);
+        bool reported = false;
+        try {
+            import_media_files(singles, {fresh, rejected}, {}, {"music", "video"});
+        } catch (const std::runtime_error& error) {
+            reported = std::string(error.what()).find("fixture write failure") != std::string::npos;
+        }
+        require(reported, "The second collection did not report its write error");
+        host_fixture::Connection db(QFileInfo(singles).filePath());
+        QSqlQuery query(db.database);
+        host_fixture::sql(query, "SELECT COUNT(*) FROM tracks WHERE path LIKE '%A-new.mp3'");
+        require(query.next() && query.value(0).toInt() == 0, "A failed multi-folder import left a partial track");
+        host_fixture::sql(query, "SELECT COUNT(*) FROM snapshots WHERE paths LIKE '%A-new.mp3%'");
+        require(query.next() && query.value(0).toInt() == 0, "A failed multi-folder import left a partial snapshot");
     }
 
     // ── maintenance: flags, play counter, invalidation and removal ──

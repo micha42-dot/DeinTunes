@@ -347,6 +347,17 @@ void check_review() {
     require(review.count(SyncAction::update_metadata) == 1,
             "the title change is not a metadata update");
     require(review.countMedia("podcast") == 0, "a podcast row was proposed for removal");
+
+    // Both the filename and the metadata match, but neither a podcast nor
+    // an audiobook may be offered as a replacement target for this song.
+    for (const auto type : {4U, 8U}) {
+        auto other = row_matched;
+        other.mediaType = type;
+        const auto mixed = build_library_review({matched}, {other}, SyncMode::mirror);
+        require(mixed.matched == 0 && mixed.count(SyncAction::add) == 1 &&
+                    !mixed.hasDestructive() && plan_library_sync_actions(mixed).remove_track_ids.empty(),
+                "a music file would have overwritten a different media type");
+    }
 }
 
 
@@ -606,6 +617,8 @@ void check_actions() {
             "the removals of the plan differ");
     require(actions.add_files == QStringList({base + "/one.mp3", base + "/one.mp3"}),
             "the additions of the plan differ");
+    require(actions.update_track_ids == std::vector<std::uint32_t>({0, 14}),
+            "the reviewed file update lost its associated removal");
     require(actions.bytes_add == 80 && actions.bytes_remove == 1500,
             "the plan sizes differ");
     require(!actions.empty(), "a filled plan reports itself as empty");
@@ -713,6 +726,20 @@ void check_transfer_sources() {
 
     // The PCST frame marks a podcast; the review keeps the bucket.
     require(sources[1].kind == deintunes::ipod::MediaKind::podcast, "a podcast file did not stay a podcast");
+    QStringList unreadable;
+    const auto episodes = read_pc_track_facts({base + "/episode.mp3"}, unreadable);
+    require(episodes.size() == 1 && episodes.front().mediaType == 4,
+            "the preview lost the podcast flag before matching");
+    DeviceTrackFacts episode;
+    episode.mediaType = 4;
+    episode.trackId = 12;
+    episode.location = QStringLiteral(":iPod_Control:Music:F00:episode.mp3");
+    const auto review = build_library_review(episodes, {episode}, SyncMode::mirror);
+    require(review.matched == 1 && review.count(SyncAction::update_file) == 1 &&
+                review.countMedia("podcast") == review.items.size(),
+            "a podcast was not matched and labelled as a podcast");
+    require(library_sync_media_kind(QStringLiteral("Book.M4B"), {}) == deintunes::ipod::MediaKind::audiobook,
+            "an untagged M4B file was classified as music");
 
     // Without tags the file name carries the title, the rest stays empty.
     require(sources[2].metadata.title == "untagged", "the file name is not the title fallback");

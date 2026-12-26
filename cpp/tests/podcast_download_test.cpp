@@ -7,6 +7,7 @@
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUuid>
@@ -121,6 +122,7 @@ private:
                 status = 206;
             }
         }
+        if (status == 200) first = 0; // A mismatched If-Range restarts from byte zero.
         if (status == 206 && first > last) status = 416;
 
         QByteArray head = "HTTP/1.0 " + QByteArray::number(status) + (status == 206 ? " Partial Content\r\n"
@@ -372,8 +374,32 @@ void download_checks(const fs::path& base) {
     expect_error(unusable, "encoding", "Der Server liefert keine sicher fortsetzbare Dateiübertragung.");
     server.response.content_encoding.clear();
 
+    server.response.content_type = "Text/HTML; charset=utf-8";
+    expect_error(unusable, "expired", "Der Server hat keine Audiodatei geliefert.");
+    require(unusable.downloaded_path.empty() && !fs::exists(base / "expired" / "ep-5.mp3"),
+            "An HTML error page became a downloaded episode");
+    server.response.content_type = "audio/mpeg";
+
     server.response.truncate_at = 5000;
     expect_error(unusable, "truncated", "Der Download ist unvollständig und kann erneut fortgesetzt werden.");
+    // A restart after a changed ETag must not leave the old validator next
+    // to the new partial file when the manifest cannot be updated.
+    {
+        const auto folder = fresh_directory(base, "manifest-failure");
+        const auto prefix = ".podsync-" + podcast_download_identity(unusable);
+        write_file(folder / (prefix + ".part"), "old payload");
+        write_file(folder / (prefix + ".json"), manifest_text("\"old\""));
+        fs::create_directory(folder / (prefix + ".tmp"));
+        bool failed = false;
+        try {
+            download_local_episode(unusable, folder);
+        } catch (const std::runtime_error&) {
+            failed = true;
+        }
+        require(failed && !fs::exists(folder / (prefix + ".json")) &&
+                    read_all(folder / (prefix + ".part")) == payload.substr(0, 5000),
+                "The old ETag survived a restart with different partial bytes");
+    }
     server.response.truncate_at = -1;
 
     server.response.status = 404;
@@ -417,6 +443,7 @@ void print(const QJsonObject& row) {
 
 int main(int argc, char** argv) {
     QCoreApplication application(argc, argv);
+    QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
     const QByteArray mode = argc >= 2 ? QByteArray(argv[1]) : QByteArray{};
 
     // Probe lines for the reference parity harness, one JSON answer each.

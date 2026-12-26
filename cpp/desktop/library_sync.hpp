@@ -23,6 +23,7 @@ struct PcTagFacts {
     QString title, artist, album, genre;
     int year = 0, trackNumber = 0, discNumber = 0;
     qint64 durationMs = 0;
+    std::uint32_t mediaType = 1; // iTunesDB audio by default
 };
 using PcTagReader = std::function<std::optional<PcTagFacts>(const QString& file)>;
 

@@ -66,6 +66,12 @@ bool LocalPlayer::start(const std::filesystem::path& file, std::int64_t from_ms)
         stop();
         return false;
     }
+    // The file at a saved path may have been replaced by a shorter one.
+    // MCI can reject an out-of-range start or stop immediately at EOF.
+    if (from_ms > 0) {
+        const auto length = duration_ms();
+        if ((length > 0 && from_ms >= length) || from_ms > MAXDWORD) from_ms = 0;
+    }
     MCI_PLAY_PARMS play{};
     play.dwFrom = static_cast<DWORD>(from_ms > 0 ? from_ms : 0);
     if (mciSendCommandW(device_, MCI_PLAY, from_ms > 0 ? MCI_FROM : 0, reinterpret_cast<DWORD_PTR>(&play)) != 0) {

@@ -68,6 +68,7 @@ struct PcTrackFacts {
     int year = 0, trackNumber = 0, discNumber = 0;
     qint64 durationMs = 0;
     quint64 bytes = 0;
+    std::uint32_t mediaType = 1; // MEDIA_TYPE_AUDIO
 };
 
 // One device row of the iTunesDB.

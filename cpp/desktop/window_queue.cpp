@@ -106,7 +106,7 @@ void Window::buildQueuePanel(QBoxLayout* shell) {
     connect(remove, &QPushButton::clicked, this, [this] {
         const auto row = queue_view_->currentIndex().row();
         if (row < 0) return;
-        playback_queue_.erase(playback_queue_.begin() + playback_index_ + 1 + row);
+        playback_queue_.erase(playback_queue_.begin() + (playback_index_ + 1 + row));
         updateQueuePanel(row);
         updatePlaybackActions();
     });

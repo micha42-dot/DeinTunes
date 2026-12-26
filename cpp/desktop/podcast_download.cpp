@@ -502,6 +502,14 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
                 reply->abort();
                 return;
             }
+            // Some expired enclosures redirect to a sign-in or error page
+            // served with HTTP 200. Never publish that page as an audio file.
+            const auto mime = lowered(trimmed(page.content_type.substr(0, page.content_type.find(';'))));
+            if (mime == "text/html" || mime == "application/xhtml+xml" || mime == "application/json") {
+                failure = "Der Server hat keine Audiodatei geliefert.";
+                reply->abort();
+                return;
+            }
             const auto encoding = lowered(page.content_encoding);
             if (!encoding.empty() && encoding != "identity") {
                 failure = "Der Server liefert keine sicher fortsetzbare Dateiübertragung.";
@@ -551,7 +559,18 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
                 reply->abort();
                 return;
             }
-            write_manifest(manifest, temporary, current_validator);
+            // A previous validator must never survive alongside new bytes.
+            // Without a writable manifest the download can still finish, but
+            // only when the old resume information can safely be discarded.
+            if (!write_manifest(manifest, temporary, current_validator)) {
+                std::error_code error;
+                std::filesystem::remove(manifest, error);
+                if (error) {
+                    failure = "Die Download-Informationen konnten nicht aktualisiert werden.";
+                    reply->abort();
+                    return;
+                }
+            }
             streaming = true;
             if (progress) progress(done, total);
         });
@@ -632,7 +651,10 @@ DownloadResult download_local_episode(PodcastEpisode& episode, const std::filesy
         cancelled();
         output.flush();
         output.close();
-        if (done == 0 || (total > 0 && done != total))
+        if (!output || std::filesystem::file_size(partial, ignored) != static_cast<std::uintmax_t>(done))
+            throw std::runtime_error("Die Zieldatei kann nicht geschrieben werden.");
+        // A broken chunked response has no Content-Length to check against.
+        if (network_error != QNetworkReply::NoError || done == 0 || (total > 0 && done != total))
             throw UserError("download/incomplete",
                              "Der Download ist unvollständig und kann erneut fortgesetzt werden.");
         flush_file(partial);

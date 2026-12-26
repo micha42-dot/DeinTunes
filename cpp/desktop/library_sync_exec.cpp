@@ -37,6 +37,13 @@ std::string filetype_of(const std::filesystem::path& file) {
 
 } // namespace
 
+ipod::MediaKind library_sync_media_kind(const QString& file, const ipod::MediaFileTags& tags) {
+    if (tags.is_podcast) return ipod::MediaKind::podcast;
+    if (tags.is_audiobook || file.endsWith(QStringLiteral(".m4b"), Qt::CaseInsensitive))
+        return ipod::MediaKind::audiobook;
+    return ipod::MediaKind::music;
+}
+
 LibrarySyncActions plan_library_sync_actions(const SyncReview& review) {
     LibrarySyncActions actions;
     for (const auto& item : review.items) {
@@ -50,10 +57,12 @@ LibrarySyncActions plan_library_sync_actions(const SyncReview& review) {
             if (item.trackId != 0) actions.remove_track_ids.push_back(item.trackId);
             actions.bytes_remove += item.bytes;
             actions.add_files << item.sourcePath;
+            actions.update_track_ids.push_back(item.trackId);
             actions.bytes_add += static_cast<quint64>(QFileInfo(item.sourcePath).size());
             break;
         case SyncAction::add:
             actions.add_files << item.sourcePath;
+            actions.update_track_ids.push_back(0);
             actions.bytes_add += static_cast<quint64>(QFileInfo(item.sourcePath).size());
             break;
         default:
@@ -83,10 +92,7 @@ std::vector<ipod::TransferSource> library_sync_transfer_sources(const LibrarySyn
         }
         ipod::TransferSource source;
         source.file = path;
-        // The tags decide whether the file belongs to the podcast, audiobook or
-        // music bucket; a file without tags is music.
-        source.kind = tags.is_podcast ? ipod::MediaKind::podcast
-                      : (tags.is_audiobook ? ipod::MediaKind::audiobook : ipod::MediaKind::music);
+        source.kind = library_sync_media_kind(file, tags);
         auto& metadata = source.metadata;
         metadata.kind = source.kind;
         metadata.title = tags.title;

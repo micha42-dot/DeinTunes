@@ -16,6 +16,7 @@
 #include <QString>
 #include <QTableView>
 #include <algorithm>
+#include <exception>
 #include <functional>
 #include <initializer_list>
 #include <tuple>
@@ -138,8 +139,20 @@ private:
             method == feed->clear_method && listened == feed->clear_when_listened &&
             older == feed->clear_older_than)
             return;
-        if (!catalogue_->update_settings(row, episode_slots, fill, listened, older, method)) return;
-        if (status) status(text_("Reiheneinstellungen gespeichert", "Show settings saved"));
+        try {
+            if (!catalogue_->update_settings(row, episode_slots, fill, listened, older, method)) {
+                reload();
+                if (status) status(text_("Ein Vorgang läuft noch. Bitte gleich erneut versuchen.",
+                                         "A task is still running. Please try again shortly."));
+                return;
+            }
+        } catch (const std::exception& failure) {
+            reload();
+            if (status) status(text_("Speichern fehlgeschlagen: ", "Could not save settings: ") +
+                               QString::fromUtf8(failure.what()));
+            return;
+        }
+        if (status) status(text_("Podcast-Einstellungen gespeichert", "Podcast settings saved"));
     }
 
     PodcastCatalog* catalogue_;

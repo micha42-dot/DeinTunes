@@ -5,6 +5,7 @@
 #include "window.hpp"
 #include "album_fixture.hpp"
 #include "host_index_fixture.hpp"
+#include "itunes_library.hpp"
 #include "playback_fixture.hpp"
 #include "library_sync_exec.hpp"
 #include "playlist_store.hpp"
@@ -62,6 +63,7 @@
 #include <QMap>
 #include <QTableView>
 #include <QTableWidget>
+#include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTest>
@@ -1508,8 +1510,10 @@ void checks() {
         require(document.value("theme_mode").toString() == "light", "The appearance was not stored");
     }
     settings_theme->setCurrentIndex(0); settle(window);
-    // The language entry switches the window and stores the choice.
-    settings_language->setCurrentIndex(1); settle(window);
+    // Both language controls must agree and persist the choice.
+    settings_language->setCurrentIndex(0); settle(window);
+    window.findChild<QAction*>("language1")->trigger(); settle(window);
+    require(settings_language->currentIndex() == 1, "Language menu and settings control disagree");
     {
         QFile stored(window.findChild<QLabel*>("settingsPath")->text());
         require(stored.open(QIODevice::ReadOnly), "The settings file vanished");
@@ -2828,7 +2832,18 @@ void playback_queue_workflow() {
     expect(1);
     require(window.findChild<QToolButton*>("playbackToggle")->accessibleName() != "Pause",
             "Queue changes resumed playback");
-    window.close();
+    // Saving a checkpoint can fail independently of the queue file.
+    // The warning must be visible and the next session must retain the queue.
+    {
+        host_fixture::Connection db(profile.filePath("data/library/playback.sqlite3"));
+        QSqlQuery query(db.database);
+        host_fixture::sql(query, "CREATE TRIGGER reject_progress BEFORE INSERT ON playback "
+                                 "BEGIN SELECT RAISE(ABORT, 'checkpoint refused'); END");
+        window.close();
+        require(!error.isEmpty(), "A failed checkpoint was silently discarded");
+        host_fixture::sql(query, "DROP TRIGGER reject_progress");
+        error.clear();
+    }
     require(QFile::rename(profile.filePath("Musikstück 2.wav"), profile.filePath("moved.wav")),
             "Cannot simulate a missing file");
     Window restored(false);
@@ -2854,6 +2869,85 @@ void playback_queue_workflow() {
             "Stopped playback reappeared after a restart");
 }
 #endif
+
+void mixed_playlist_window_workflow() {
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create isolated mixed playlist profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    const auto index = profile.filePath("media-index.sqlite3");
+    host_fixture::write(index);
+    PodcastFeed feed;
+    feed.feed_url = "https://example.test/series";
+    feed.title = "Show";
+    PodcastEpisode episode;
+    episode.guid = "archived";
+    episode.title = "Archive";
+    episode.archived = true;
+    auto downloaded = episode;
+    downloaded.guid = "downloaded";
+    downloaded.title = "Download";
+    QFile file(profile.filePath("download.mp3"));
+    require(file.open(QIODevice::WriteOnly), "Cannot create local episode");
+    file.close();
+    downloaded.downloaded_path = file.fileName().toStdString();
+    downloaded.status = podcast_status_downloaded;
+    feed.episodes = {episode, downloaded};
+    const auto library = fs_path(profile.filePath("data/library"));
+    save_local_subscriptions(library, std::vector<PodcastFeed>{feed});
+    const auto key = QString::fromStdString(itunes_episode_key(feed, episode));
+    const auto download_key = QString::fromStdString(itunes_episode_key(feed, downloaded));
+    const auto song = profile.filePath(QStringLiteral("Straße 1.mp3"));
+    const auto book = profile.filePath(QStringLiteral("Straße 3.mp3"));
+    QJsonArray expected{book, key, download_key, song};
+    const QJsonObject payload{{"Title", "Mixed"}, {"local_paths", QJsonArray{book, song}},
+                              {"itunes_members", expected}};
+    PlaylistStore store;
+    std::string error;
+    require(store.open(error) && store.save(QJsonDocument(payload).toJson().toStdString(), error),
+            "Cannot save the mixed iTunes playlist");
+
+    Window window(false); window.show(); window.openHostIndex(index); settle(window);
+    window.findChild<QPushButton*>("libraryLocal6")->click(); settle(window);
+    auto* table = window.findChild<QTableView*>("libraryTable");
+    const auto title = window.trackModel()->columnOf(TrackModel::Column::title);
+    const auto titles = [&] {
+        QStringList result;
+        for (int row = 0; row < table->model()->rowCount(); ++row)
+            result << table->model()->index(row, title).data().toString();
+        return result;
+    };
+    require(titles() == QStringList{"PC Track 3", "Archive", "Download", "PC Track 1"},
+            "The playlist did not retain the episode in its original position");
+    auto* remove = window.findChild<QAction*>("playlistRemove");
+    for (const auto answer : {QMessageBox::No, QMessageBox::Yes, QMessageBox::Yes}) {
+        table->selectRow(1);
+        require(remove && remove->isEnabled(), "Cannot remove an archived episode from a local playlist");
+        bool confirmed = false;
+        QTimer driver;
+        QObject::connect(&driver, &QTimer::timeout, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto* box = qobject_cast<QMessageBox*>(dialog);
+            if (!box || !box->button(answer)) { dialog->reject(); return; }
+            confirmed = true;
+            box->button(answer)->click();
+        });
+        driver.start(15);
+        remove->trigger();
+        driver.stop(); settle(window);
+        require(confirmed, "Removing an archived playlist member skipped confirmation");
+        if (answer == QMessageBox::Yes) expected.removeAt(1);
+        const auto saved = QJsonDocument::fromJson(QByteArray::fromStdString(store.all().at(0).payload)).object();
+        require(saved.value("itunes_members").toArray() == expected &&
+                saved.value("local_paths").toArray() == QJsonArray{book, song} &&
+                table->model()->rowCount() == expected.size(),
+                "The playlist edit lost another member, ignored cancellation or left stale rows");
+    }
+    require(titles() == QStringList{"PC Track 3", "PC Track 1"} &&
+            load_local_subscriptions(library).at(0).episodes.size() == 2 && file.exists(),
+            "Removing a playlist member changed track order or removed the episode from the library");
+    window.close();
+}
 
 void smart_playlist_window_workflow() {
     QTemporaryDir profile;
@@ -2950,19 +3044,32 @@ void itunes_locations_workflow() {
     auto* locate = window.findChild<QAction*>("locateItunesMusic");
     require(locate, "Missing relocation menu action");
     for (const bool confirm : {false, true}) {
-        bool chose_folder = false, previewed = false, timed_out = false;
+        bool chose_folder = false, previewed = false;
+        QString failure;
         QElapsedTimer elapsed; elapsed.start();
         QTimer driver;
         QObject::connect(&driver, &QTimer::timeout, &window, [&] {
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             if (!dialog) return;
-            if (elapsed.elapsed() > 8000) { timed_out = true; dialog->reject(); return; }
+            if (auto* message = qobject_cast<QMessageBox*>(dialog)) {
+                failure = message->text();
+                dialog->reject();
+                return;
+            }
+            if (elapsed.elapsed() > 30000) {
+                failure = QStringLiteral("Timeout in %1 (%2)").arg(dialog->metaObject()->className(), dialog->windowTitle());
+                dialog->reject();
+                return;
+            }
             if (auto* picker = qobject_cast<QFileDialog*>(dialog); picker && !chose_folder) {
+                // Avoid racing the asynchronous directory model when the
+                // initial folder is far from the isolated test profile.
+                picker->setDirectory(moved);
+                if (picker->selectedFiles() != QStringList{moved}) return;
                 chose_folder = true;
-                picker->selectFile(moved);
                 QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
             } else if (auto* table = dialog->findChild<QTableWidget*>("itunesLocationPreview")) {
-                previewed = table->rowCount() == 1 && table->item(0, 0)->checkState() == Qt::Checked &&
+                previewed = table->rowCount() == 1 && table->item(0, 0) && table->item(0, 0)->checkState() == Qt::Checked &&
                             table->item(0, 1) && QDir::fromNativeSeparators(table->item(0, 1)->text()) == target;
                 auto* buttons = dialog->findChild<QDialogButtonBox*>();
                 for (auto* button : buttons->buttons())
@@ -2974,7 +3081,9 @@ void itunes_locations_workflow() {
         driver.start(25);
         locate->trigger();
         driver.stop();
-        require(chose_folder && previewed && !timed_out, "The relocation menu did not show the expected music preview");
+        require(failure.isEmpty(), qPrintable(failure));
+        require(chose_folder, "The relocation menu did not accept the new folder");
+        require(previewed, "The relocation preview did not preselect the unique match");
         host_fixture::Connection db(index);
         QSqlQuery query(db.database);
         host_fixture::sql(query, "SELECT path FROM tracks WHERE id=1");
@@ -3201,7 +3310,9 @@ void podcast_series_window_workflow() {
     cover.fill(Qt::red);
     require(cover.save(artwork), "Cannot write Unicode artwork fixture");
     feeds[1].artwork_path = artwork.toStdString();
-    QFile download(profile.filePath(QStringLiteral("Grüße aus 東京.mp3")));
+    const auto cache = library + "/podcasts/downloads";
+    require(QDir().mkpath(cache), "Cannot create isolated download cache");
+    QFile download(cache + QStringLiteral("/Grüße aus 東京.mp3"));
     require(download.open(QIODevice::WriteOnly) && download.write("test audio") > 0,
             "Cannot create isolated podcast download");
     download.close();
@@ -3214,8 +3325,6 @@ void podcast_series_window_workflow() {
     local_episode.status = podcast_status_on_ipod;
     local_episode.ipod_db_track_id = 99999;
     auto& other_episode = feeds[2].episodes[0];
-    const auto cache = library + "/podcasts/downloads";
-    require(QDir().mkpath(cache), "Cannot create isolated download cache");
     const auto other_path = cache + QStringLiteral("/Zweite Folge 東京.mp3");
     require(QFile::copy(download.fileName(), other_path), "Cannot create the second episode");
     other_episode.title = "Another download";
@@ -3603,7 +3712,85 @@ void podcast_parallel_workflow() {
             "Cancelling started waiting jobs or left stalled transfers active");
 }
 
+void podcast_import_workflow() {
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create isolated subscription profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    QTcpServer server;
+    require(server.listen(QHostAddress::LocalHost), "Cannot start the subscription fixture");
+    const auto base = QStringLiteral("http://127.0.0.1:%1/").arg(server.serverPort());
+    QStringList requests;
+    QObject::connect(&server, &QTcpServer::newConnection, [&] {
+        while (auto* socket = server.nextPendingConnection()) {
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                if (!socket->canReadLine()) return;
+                requests << QString::fromLatin1(socket->readLine().split(' ').value(1));
+                socket->readAll();
+                socket->write("HTTP/1.0 200 OK\r\nContent-Type: application/rss+xml\r\n\r\n"
+                              "<rss version='2.0'><channel><title>Chosen</title></channel></rss>");
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    const auto library = fs_path(profile.filePath("data/library"));
+    PodcastFeed feed;
+    feed.title = "Existing";
+    feed.feed_url = (base + "existing").toStdString();
+    save_local_subscriptions(library, std::vector<PodcastFeed>{feed});
+    QFile opml(profile.filePath("data/library/shows.opml"));
+    require(opml.open(QIODevice::WriteOnly), "Cannot write OPML fixture");
+    opml.write(QStringLiteral("<opml><body><outline xmlUrl='%1existing'/><outline xmlUrl='%1skip'/>"
+                              "<outline xmlUrl='%1chosen'/></body></opml>").arg(base).toUtf8());
+    opml.close();
+    Window window(false);
+    window.show();
+    window.findChild<QPushButton*>("libraryLocal1")->click();
+    settle(window);
+    bool confirmed = false;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QTimer driver;
+    QObject::connect(&driver, &QTimer::timeout, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        if (elapsed.elapsed() > 30000) { dialog->reject(); return; }
+        if (auto* picker = qobject_cast<QFileDialog*>(dialog)) {
+            picker->selectFile(opml.fileName());
+            QMetaObject::invokeMethod(picker, "accept", Qt::QueuedConnection);
+            return;
+        }
+        auto* table = dialog->findChild<QTableWidget*>("podcastImportTable");
+        auto* start = dialog->findChild<QPushButton*>("podcastImportStart");
+        if (!table || !start || table->rowCount() != 3 ||
+            table->item(0, 0)->flags().testFlag(Qt::ItemIsUserCheckable) ||
+            table->item(1, 0)->checkState() != Qt::Checked ||
+            table->item(2, 0)->checkState() != Qt::Checked) { dialog->reject(); return; }
+        table->item(1, 0)->setCheckState(Qt::Unchecked);
+        table->item(2, 0)->setCheckState(Qt::Unchecked);
+        if (start->isEnabled()) { dialog->reject(); return; }
+        table->item(2, 0)->setCheckState(Qt::Checked);
+        confirmed = start->isEnabled();
+        if (confirmed) start->click(); else dialog->reject();
+    });
+    driver.start(25);
+    window.findChild<QAction*>("podcastImport")->trigger();
+    driver.stop();
+    require(confirmed, "OPML preview did not offer just the new subscriptions for selection");
+    auto* status = window.findChild<QLabel*>("podcastPageStatus");
+    require(QTest::qWaitFor([&] { return status->text().contains("1 Abo(s) importiert"); }, 30000),
+            "The selected subscription was not imported");
+    const auto saved = load_local_subscriptions(library);
+    require(requests == QStringList{"/chosen"} && saved.size() == 2 &&
+            saved[0].feed_url == feed.feed_url && saved[1].feed_url == (base + "chosen").toStdString(),
+            "OPML import fetched or saved an unselected subscription");
+    window.close();
+}
+
 void podcast_batch_workflow() {
+    // Keep all 20 test connections on loopback, independent of OS proxy discovery.
+    QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
     podcast_parallel_workflow();
     QTemporaryDir profile;
     qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
@@ -3652,8 +3839,9 @@ void podcast_batch_workflow() {
                 status->text().contains("1 von 2"), "A failed episode stopped the batch or was hidden");
     recover = true;
     retry->click();
-    require(QTest::qWaitFor([&] { return status->text().contains("1 von 1"); }, 15000) &&
-                !retry->isVisible() && ok_requests == 1 && recovered_requests == 1,
+    require(QTest::qWaitFor([&] { return status->text().contains("1 von 1 Folgen geladen"); }, 30000),
+            qPrintable(QStringLiteral("Retry did not complete: %1").arg(status->text())));
+    require(!retry->isVisible() && ok_requests == 1 && recovered_requests == 1,
             "Retry downloaded successful episodes again or lost the failed episode");
     window.close();
     PodcastCatalog catalog;
@@ -3666,13 +3854,17 @@ void podcast_batch_workflow() {
     require(original.open(QIODevice::ReadOnly), "Cannot read original subscriptions");
     const auto contents = original.readAll();
     original.close();
-    const auto wait_for_batch = [&] {
+    const auto wait_for_batch = [&](const char* timeout) {
         std::optional<PodcastProgress> result;
-        require(QTest::qWaitFor([&] { result = catalog.take_finished(); return result.has_value(); }, 5000) &&
-                result->task == PodcastTask::done && result->completed == 2, "Podcast batch did not complete");
+        // The atomic catalogue update also writes a backup of the previous
+        // document. Use the same disk-I/O deadline as podcast_catalog_test.
+        require(QTest::qWaitFor([&] { result = catalog.take_finished(); return result.has_value(); }, 30000),
+                timeout);
+        require(result->task == PodcastTask::done, result->error.c_str());
+        require(result->completed == 2, "The catalogue did not update both episodes");
     };
     catalog.change_episodes({{0, 0}, {0, 1}}, EpisodeChange::played);
-    wait_for_batch();
+    wait_for_batch("Timed out saving the podcast listening state");
     QFile previous(profile.filePath("data/library/podcasts/subscriptions.previous.json"));
     require(previous.open(QIODevice::ReadOnly) && previous.readAll() == contents,
             "The batch saved an intermediate catalogue instead of a single update");
@@ -3681,7 +3873,7 @@ void podcast_batch_workflow() {
     for (const auto& ep : marked.front().episodes)
         require(ep.listened_override == true && !ep.downloaded_path.empty(), "Batch lost an episode or mark");
     catalog.change_episodes({{0, 0}, {0, 1}}, EpisodeChange::remove_download);
-    wait_for_batch();
+    wait_for_batch("Timed out saving the removed downloads");
     const auto cleared = load_local_subscriptions(library);
     for (const auto& ep : cleared.front().episodes)
         require(ep.downloaded_path.empty() && ep.listened_override == true, "Batch removal lost listening state");
@@ -3700,9 +3892,11 @@ int main(int argc, char** argv) {
         {QStringLiteral("--playback-queue"), playback_queue_workflow},
 #endif
         {QStringLiteral("--smart-playlist"), smart_playlist_window_workflow},
+        {QStringLiteral("--mixed-playlist"), mixed_playlist_window_workflow},
         {QStringLiteral("--local-cover"), local_cover_workflow},
         {QStringLiteral("--itunes-locations"), itunes_locations_workflow},
         {QStringLiteral("--podcast-series"), podcast_series_window_workflow},
+        {QStringLiteral("--podcast-import"), podcast_import_workflow},
         {QStringLiteral("--podcast-batch"), podcast_batch_workflow},
     };
     try {

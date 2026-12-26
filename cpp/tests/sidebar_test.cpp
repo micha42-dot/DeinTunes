@@ -213,6 +213,10 @@ void checks() {
                 name->text().startsWith(QString::fromUtf8("Kein Gerät")),
             "The empty device block is not labelled");
     require(!detail->isVisible() && !summary->isVisible(), "The empty device block shows a model or a summary");
+    sidebar.updateDeviceInfo("iPod", {}, 5, 0, 0, 25 * 60000);
+    require(summary->text() == QStringLiteral("5 Titel · 25 Min."), "Short libraries were rounded down to zero hours");
+    sidebar.updateDeviceInfo("iPod", {}, 5, 0, 0, 0);
+    require(summary->text() == QStringLiteral("5 Titel"), "An unknown playtime was shown as zero hours");
     sidebar.updateDeviceInfo(QStringLiteral("Michaels iPod"), QStringLiteral("iPod classic (6th Gen)"),
                              1234, 100, 123456789, 5400000);
     settle();

@@ -189,6 +189,12 @@ void format_checks() {
     }
     require(resolve_existing_playlist_path(encoded) == text_of(spaced),
             "A percent-escaped URI was not resolved");
+#if defined(_WIN32)
+    for (const auto* uri : {"file://C%3A%5CMusic%5CTrack%201.mp3", "file://C:/Music/Track%201.mp3",
+                            "file:///C:/Music/Track%201.mp3", "file://localhost/C:/Music/Track%201.mp3"})
+        require(resolve_playlist_entry(uri, temp.path) == R"(C:\Music\Track 1.mp3)",
+                "A Windows file URI lost the drive letter or its escaped characters");
+#endif
     require(resolve_existing_playlist_path("http://example.invalid/x.mp3") == std::nullopt,
             "A stream resolved to a file");
     require(resolve_existing_playlist_path(text_of(temp.path / "missing.mp3")) == std::nullopt,

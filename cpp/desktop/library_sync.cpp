@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "library_sync.hpp"
+#include "library_sync_exec.hpp"
 #include "deintunes/ipod/device_write.hpp"
 #include "deintunes/ipod/media_transfer.hpp"
 #include <QDir>
@@ -62,6 +63,7 @@ std::optional<PcTagFacts> read_media_tags_facts(const QString& file) {
     try {
         // read_media_tags rejects malformed files instead of guessing.
         const auto tags = ipod::read_media_tags(fs_path(file));
+        facts.mediaType = static_cast<std::uint32_t>(library_sync_media_kind(file, tags));
         facts.title = q_text(tags.title);
         facts.artist = q_text(tags.artist);
         facts.album = q_text(tags.album);
@@ -105,6 +107,7 @@ std::vector<PcTrackFacts> read_pc_track_facts(const QStringList& files, QStringL
         facts.trackNumber = tags->trackNumber;
         facts.discNumber = tags->discNumber;
         facts.durationMs = tags->durationMs;
+        facts.mediaType = tags->mediaType;
         facts.bytes = static_cast<quint64>(size);
         tracks.push_back(std::move(facts));
     }

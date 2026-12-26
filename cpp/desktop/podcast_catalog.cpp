@@ -11,7 +11,7 @@
 #include "path_text.hpp"
 #include <QFile>
 #include <QFileInfo>
-#include <QSet>
+#include <QHash>
 #include <QThreadPool>
 #include <algorithm>
 #include <set>
@@ -38,40 +38,54 @@ void clear_download(PodcastEpisode& episode) {
         ? podcast_status_on_ipod : podcast_status_not_downloaded;
 }
 
-std::string remove_feed_downloads(const std::filesystem::path& directory,
-                                  std::vector<PodcastFeed>& feeds, int index, std::stop_token stop) {
-    const QFileInfo cache(qt_path(directory));
-    const auto cache_path = cache.canonicalFilePath();
-    if (cache_path.isEmpty() || !cache.isDir() || cache.isSymLink() || cache.isJunction()) return {};
-
-    QSet<QString> shared;
-    for (int other = 0; other < static_cast<int>(feeds.size()); ++other) {
-        if (other == index) continue;
-        for (const auto& episode : feeds[other].episodes) {
-            if (stop.stop_requested()) return "Abgebrochen";
-            if (episode.downloaded_path.empty()) continue;
-            shared.insert(download_key(downloaded_file(episode).canonicalFilePath()));
+// A PC or device catalogue may reference original iTunes files and several
+// episodes can share one download. Count references once per removal run so
+// deleting a selection follows exactly the same rules as deleting a whole show.
+class DownloadReferences {
+public:
+    DownloadReferences(const std::filesystem::path& directory, const std::vector<PodcastFeed>& feeds,
+                       std::stop_token stop) {
+        if (directory.empty()) return;
+        const QFileInfo cache(qt_path(directory));
+        if (!cache.isDir() || cache.isSymLink() || cache.isJunction()) return;
+        cache_path_ = download_key(cache.canonicalFilePath());
+        if (cache_path_.isEmpty()) return;
+        for (const auto& feed : feeds) {
+            for (const auto& episode : feed.episodes) {
+                if (stop.stop_requested()) return;
+                if (episode.downloaded_path.empty()) continue;
+                const auto file = downloaded_file(episode).canonicalFilePath();
+                if (!file.isEmpty()) ++references_[download_key(file)];
+            }
         }
     }
 
-    for (auto& episode : feeds[index].episodes) {
-        if (stop.stop_requested()) return "Abgebrochen";
-        if (episode.downloaded_path.empty()) continue;
+    std::string remove(PodcastEpisode& episode) {
+        if (!episode.downloaded_path.empty() && !cache_path_.isEmpty()) {
+            const auto failure = remove_file(episode);
+            if (!failure.empty()) return failure;
+        }
+        clear_download(episode);
+        return {};
+    }
+
+private:
+    std::string remove_file(const PodcastEpisode& episode) {
         const auto info = downloaded_file(episode);
-        // Imports can point to original iTunes media. Only delete the regular
-        // files in DeinTunes' download directory that no other feed uses.
-        if (info.isSymLink() || !info.isFile()) continue;
+        if (info.isSymLink() || !info.isFile()) return {};
         const auto file = info.canonicalFilePath();
-        if (file.isEmpty() || download_key(QFileInfo(file).absolutePath()) != download_key(cache_path) ||
-            shared.contains(download_key(file))) continue;
+        if (file.isEmpty() || download_key(QFileInfo(file).absolutePath()) != cache_path_) return {};
+        auto reference = references_.find(download_key(file));
+        if (reference == references_.end() || --reference.value() != 0) return {};
         QFile download(file);
         if (!download.remove() && QFileInfo::exists(file))
-            return (QStringLiteral("Der Download „%1“ konnte nicht gelöscht werden. Der Podcast bleibt in der Mediathek.")
+            return (QStringLiteral("Der Download „%1“ konnte nicht gelöscht werden.")
                 .arg(info.fileName())).toStdString();
-        clear_download(episode);
+        return {};
     }
-    return {};
-}
+    QString cache_path_;
+    QHash<QString, int> references_;
+};
 
 } // namespace
 
@@ -81,13 +95,15 @@ PodcastCatalog::~PodcastCatalog() {
     close();
 }
 
-bool PodcastCatalog::open(const std::filesystem::path& device_root, std::string& error) {
+bool PodcastCatalog::open(const std::filesystem::path& device_root, std::string& error,
+                          const std::filesystem::path& download_directory) {
     if (progress().active()) {
         error = "Ein Vorgang läuft noch.";
         return false;
     }
     std::lock_guard lock(mutex_);
     root_ = device_root;
+    download_directory_ = download_directory;
     local_ = false;
     feeds_.clear();
     load_error_.clear();
@@ -112,6 +128,7 @@ bool PodcastCatalog::open_local(const std::filesystem::path& library_directory,
     }
     std::lock_guard lock(mutex_);
     root_ = local_podcast_directory(library_directory);
+    download_directory_ = root_ / "downloads";
     local_ = true;
     feeds_.clear();
     load_error_.clear();
@@ -132,6 +149,7 @@ void PodcastCatalog::close() {
     if (worker_.joinable()) worker_.join();
     std::lock_guard lock(mutex_);
     root_.clear();
+    download_directory_.clear();
     opened_ = false;
     local_ = false;
     feeds_.clear();
@@ -264,6 +282,14 @@ void PodcastCatalog::store(const std::vector<PodcastFeed>& feeds) {
     else save_subscriptions(root, feeds);
 }
 
+void PodcastCatalog::commit_feeds(std::vector<PodcastFeed> updated) {
+    // Expose an edit only once it has been saved. A later successful edit
+    // must not silently apply an earlier one that reported a write error.
+    store(updated);
+    std::lock_guard lock(mutex_);
+    feeds_.swap(updated);
+}
+
 void PodcastCatalog::suspend_store(bool suspended) {
     // The worker tasks read this flag, so a suspended store never races with them:
     // the write itself is skipped, not deferred inside the worker.
@@ -317,13 +343,13 @@ void PodcastCatalog::subscribe(const std::string& url) {
 }
 
 void PodcastCatalog::subscribe(const std::string& url, const std::string& artwork_url) {
-    std::optional<PodcastFeed> existing;
-    for (const auto& entry : snapshot_feeds())
-        if (entry.feed_url == url) existing = entry;
-    launch(PodcastTask::fetching, -1, -1, [this, url, artwork_url, existing](std::stop_token) {
+    launch(PodcastTask::fetching, -1, -1, [this, url, artwork_url](std::stop_token stop) {
         // Subscribing and refreshing share one path: an entry with the same URL
         // is merged, so local state survives a re-subscribe.
-        auto fetched = existing ? fetch_feed(url, existing) : fetch_feed(url);
+        auto updated = snapshot_feeds();
+        const auto existing = std::find_if(updated.begin(), updated.end(),
+            [&](const PodcastFeed& entry) { return entry.feed_url == url; });
+        auto fetched = existing != updated.end() ? fetch_feed(url, *existing) : fetch_feed(url);
         fetched.subscribed = true;
         // The show's picture is cached next to the subscriptions, exactly like the
         // reference after a fetch (podcastBrowser.py:2618 store.cache_feed_artwork). A
@@ -332,18 +358,10 @@ void PodcastCatalog::subscribe(const std::string& url, const std::string& artwor
         cache_feed_artwork(fetched, podcast_directory(),
                            artwork_url.empty() ? std::vector<std::string>{}
                                                : std::vector<std::string>{artwork_url});
-        {
-            std::lock_guard lock(mutex_);
-            bool replaced = false;
-            for (auto& entry : feeds_)
-                if (entry.feed_url == fetched.feed_url) {
-                    entry = fetched;
-                    replaced = true;
-                }
-            if (!replaced) upsert_feed(feeds_, fetched);
-        }
+        if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
+        upsert_feed(updated, fetched);
         publish(PodcastTask::saving);
-        store(snapshot_feeds());
+        commit_feeds(std::move(updated));
         finish(PodcastTask::fetching, fetched.title, {});
     });
 }
@@ -352,22 +370,26 @@ void PodcastCatalog::refresh(int index) {
     const auto existing = feed(index);
     if (!existing || !existing->has_subscription()) return;
     launch(PodcastTask::fetching, index, -1, [this, index, url = existing->feed_url,
-                                              wanted = *existing](std::stop_token) {
+                                              wanted = *existing](std::stop_token stop) {
         auto fetched = fetch_feed(url, wanted);
         // The refresh also renews the show's picture (podcastBrowser.py:2618).
         cache_feed_artwork(fetched, podcast_directory());
-        {
+        if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
+        publish(PodcastTask::saving);
+        // A batched refresh explicitly requests a single flush at the end.
+        if (store_suspended_) {
             std::lock_guard lock(mutex_);
             if (index < 0 || index >= static_cast<int>(feeds_.size()) ||
                 feeds_[static_cast<std::size_t>(index)].feed_url != url)
                 throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
             feeds_[static_cast<std::size_t>(index)] = fetched;
+        } else {
+            auto updated = snapshot_feeds();
+            if (updated.at(index).feed_url != url)
+                throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
+            updated[index] = fetched;
+            commit_feeds(std::move(updated));
         }
-        publish(PodcastTask::saving);
-        // A "refresh all" run stores once at its end (suspend_store): rewriting the
-        // complete subscription document after each feed is what made the window
-        // crawl. A single refresh still writes immediately.
-        if (!store_suspended_) store(snapshot_feeds());
         finish(PodcastTask::fetching, fetched.title, {});
     });
 }
@@ -381,35 +403,30 @@ void PodcastCatalog::refresh_all() {
     if (feed_count() == 0) return;
     launch(PodcastTask::fetching, -1, -1, [this](std::stop_token stop) {
         auto feeds = snapshot_feeds();
-        std::erase_if(feeds, [](const PodcastFeed& feed) { return !feed.has_subscription(); });
-        int refreshed = 0;
-        for (const auto& wanted : feeds) {
+        int refreshed = 0, total = 0;
+        for (auto& wanted : feeds) {
+            if (!wanted.has_subscription()) continue;
+            ++total;
             if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
             try {
                 auto fetched = fetch_feed(wanted.feed_url, wanted);
                 // Same as a single refresh (:2618): the picture is cached per feed, and
                 // a failed download only means this show keeps the picture it had.
                 cache_feed_artwork(fetched, podcast_directory());
-                std::lock_guard lock(mutex_);
-                // A subscription removed during the run stays removed; the URL is the
-                // identity the store uses (podcast_store.cpp), not the index.
-                const auto entry = std::find_if(feeds_.begin(), feeds_.end(),
-                                                [&](const PodcastFeed& candidate) {
-                                                    return candidate.feed_url == fetched.feed_url;
-                                                });
-                if (entry != feeds_.end()) *entry = fetched;
+                wanted = std::move(fetched);
                 ++refreshed;
             } catch (const std::exception&) {
                 // "Failed to refresh %s" (podcastBrowser.py:2621): one dead feed does not
                 // abort the others, and the count reports how many worked.
             }
         }
+        if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
         publish(PodcastTask::saving);
-        store(snapshot_feeds());
+        if (refreshed) commit_feeds(std::move(feeds));
         // "<refreshed>/<total>": the window turns it into the template's
         // "Refreshed {v0}; {v1} feed{v2} could not update" (podcastBrowser.py:2644-2666).
         finish(PodcastTask::fetching,
-               std::to_string(refreshed) + "/" + std::to_string(feeds.size()), {});
+               std::to_string(refreshed) + "/" + std::to_string(total), {});
     });
 }
 
@@ -424,14 +441,15 @@ void PodcastCatalog::remove(int index, PodcastRemoval removal) {
             throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
         std::string failure;
         if (removal != PodcastRemoval::subscription) {
-            std::filesystem::path directory;
-            {
-                std::lock_guard lock(mutex_);
-                if (!local_) throw std::invalid_argument("Local downloads require the PC podcast catalogue.");
-                directory = root_ / "downloads";
+            if (!local_) throw std::invalid_argument("Local downloads require the PC podcast catalogue.");
+            if (removal == PodcastRemoval::delete_downloads) {
+                DownloadReferences downloads(download_directory_, updated, stop);
+                for (auto& episode : updated[index].episodes) {
+                    if (stop.stop_requested()) { failure = "Abgebrochen"; break; }
+                    failure = downloads.remove(episode);
+                    if (!failure.empty()) break;
+                }
             }
-            if (removal == PodcastRemoval::delete_downloads)
-                failure = remove_feed_downloads(directory, updated, index, stop);
         }
         auto& feed = updated[index];
         if (removal == PodcastRemoval::keep_downloads) {
@@ -442,11 +460,7 @@ void PodcastCatalog::remove(int index, PodcastRemoval removal) {
         }
         if (failure.empty() && (removal != PodcastRemoval::keep_downloads || feed.episodes.empty()))
             remove_feed(updated, url);
-        store(updated);
-        {
-            std::lock_guard lock(mutex_);
-            feeds_.swap(updated);
-        }
+        commit_feeds(std::move(updated));
         finish(PodcastTask::saving, url, std::move(failure));
     });
 }
@@ -567,6 +581,9 @@ void PodcastCatalog::change_episodes(std::vector<PodcastEpisodeIndex> rows, Epis
         auto updated = snapshot_feeds();
         std::string failure;
         int completed = 0;
+        std::optional<DownloadReferences> downloads;
+        if (change == EpisodeChange::remove_download)
+            downloads.emplace(download_directory_, updated, stop);
         for (const auto& row : rows) {
             if (stop.stop_requested()) break;
             if (row.feed < 0 || row.feed >= static_cast<int>(updated.size())) {
@@ -579,16 +596,9 @@ void PodcastCatalog::change_episodes(std::vector<PodcastEpisodeIndex> rows, Epis
                 break;
             }
             auto& episode = episodes[row.episode];
-            if (change == EpisodeChange::remove_download) {
-                if (!episode.downloaded_path.empty()) {
-                    std::error_code error;
-                    std::filesystem::remove(path_from_utf8(episode.downloaded_path), error);
-                    if (error) {
-                        failure = "Der Podcast-Download konnte nicht entfernt werden: " + error.message();
-                        break;
-                    }
-                }
-                clear_download(episode);
+            if (downloads) {
+                failure = downloads->remove(episode);
+                if (!failure.empty()) break;
             } else {
                 episode.listened_override = change == EpisodeChange::played;
             }
@@ -603,6 +613,9 @@ void PodcastCatalog::change_episodes(std::vector<PodcastEpisodeIndex> rows, Epis
                             return episode.downloaded_path.empty();
                         });
                 }
+                std::erase_if(updated, [](const PodcastFeed& feed) {
+                    return !feed.device_only && !feed.subscribed && feed.episodes.empty();
+                });
             }
             store(updated);
             std::lock_guard lock(mutex_);
@@ -617,13 +630,11 @@ void PodcastCatalog::change_episodes(std::vector<PodcastEpisodeIndex> rows, Epis
 void PodcastCatalog::set_favorite(int feed_index, bool favorite) {
     launch(PodcastTask::saving, feed_index, -1,
            [this, feed_index, favorite](std::stop_token) {
-               {
-                   std::lock_guard lock(mutex_);
-                   if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
-                       throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
-                   feeds_[static_cast<std::size_t>(feed_index)].favorite = favorite;
-               }
-               store(snapshot_feeds());
+               auto updated = snapshot_feeds();
+               if (feed_index < 0 || feed_index >= static_cast<int>(updated.size()))
+                   throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
+               updated[feed_index].favorite = favorite;
+               commit_feeds(std::move(updated));
                finish(PodcastTask::saving, {}, {});
            });
 }
@@ -631,16 +642,14 @@ void PodcastCatalog::set_favorite(int feed_index, bool favorite) {
 void PodcastCatalog::set_disliked(int feed_index, int episode_index, bool disliked) {
     launch(PodcastTask::saving, feed_index, episode_index,
            [this, feed_index, episode_index, disliked](std::stop_token) {
-               {
-                   std::lock_guard lock(mutex_);
-                   if (feed_index < 0 || feed_index >= static_cast<int>(feeds_.size()))
-                       throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
-                   auto& episodes = feeds_[static_cast<std::size_t>(feed_index)].episodes;
-                   if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
-                       throw UserError("podcast/episode-missing", "Die Folge existiert nicht mehr.");
-                   episodes[static_cast<std::size_t>(episode_index)].disliked = disliked;
-               }
-               store(snapshot_feeds());
+               auto updated = snapshot_feeds();
+               if (feed_index < 0 || feed_index >= static_cast<int>(updated.size()))
+                   throw UserError("podcast/feed-missing", "Das Abo existiert nicht mehr.");
+               auto& episodes = updated[feed_index].episodes;
+               if (episode_index < 0 || episode_index >= static_cast<int>(episodes.size()))
+                   throw UserError("podcast/episode-missing", "Die Folge existiert nicht mehr.");
+               episodes[episode_index].disliked = disliked;
+               commit_feeds(std::move(updated));
                finish(PodcastTask::saving, {}, {});
            });
 }
@@ -651,7 +660,10 @@ bool PodcastCatalog::update_settings(int index, std::uint32_t episode_slots, con
     std::vector<PodcastFeed> feeds;
     {
         std::lock_guard lock(mutex_);
-        if (!opened_ || index < 0 || static_cast<std::size_t>(index) >= feeds_.size()) return false;
+        // A running task owns the catalogue until its result reaches the UI.
+        // Writing an earlier snapshot here could lose completed downloads.
+        if (!opened_ || busy() || progress_.active() ||
+            index < 0 || static_cast<std::size_t>(index) >= feeds_.size()) return false;
         feeds = feeds_;
     }
     auto& feed = feeds[static_cast<std::size_t>(index)];
@@ -664,11 +676,7 @@ bool PodcastCatalog::update_settings(int index, std::uint32_t episode_slots, con
     if (ages.contains(clear_older_than)) feed.clear_older_than = clear_older_than;
     feed.episode_slots = episode_slots;
     feed.clear_when_listened = clear_when_listened;
-    {
-        std::lock_guard lock(mutex_);
-        feeds_ = feeds;
-    }
-    store(snapshot_feeds());
+    commit_feeds(std::move(feeds));
     return true;
 }
 
@@ -677,7 +685,7 @@ bool PodcastCatalog::reconcile(const std::vector<DevicePodcastTrack>& tracks) {
     bool local;
     {
         std::lock_guard lock(mutex_);
-        if (!opened_) return false;
+        if (!opened_ || busy()) return false;
         local = local_;
         for (const auto& feed : feeds_) {
             if (feed.device_only) previous_derived.push_back(feed);

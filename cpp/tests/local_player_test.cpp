@@ -36,7 +36,8 @@ int main(int argc, char** argv) {
         require(player.start(path, 1000), "Seeking/reopening the real file failed");
         require(player.device_volume() && std::abs(*player.device_volume() - 350) <= 10, "Seeking lost the volume");
         player.stop(); require(!player.volume_supported() && !player.device_volume(), "Closed player claims an active volume device");
-        require(player.start(path), "Restart failed");
+        require(player.start(path, 60000), "A stale checkpoint prevented playback of a shorter file");
+        require(player.position_ms() < 5000 && player.playing(), "Restart at a stale checkpoint did not play from the start");
         require(player.device_volume() && std::abs(*player.device_volume() - 350) <= 10, "Restart lost the volume");
         player.stop();
         require(!player.start(path.parent_path() / "missing.mp3"), "A missing file was accepted");

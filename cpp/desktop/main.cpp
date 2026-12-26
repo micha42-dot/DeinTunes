@@ -60,6 +60,10 @@ int main(int argc, char** argv) {
     // lets the preview work on the same data as the Python application.
     parser.addOption({"data-dir", "Use this portable data directory (settings and library)", "path"});
     parser.process(application);
+    if (parser.isSet("pc-index") && !parser.positionalArguments().isEmpty()) parser.showHelp(2);
+    // A feed diagnostic needs no profile. In particular, it must never apply
+    // a library restore that the user scheduled for the next desktop launch.
+    if (parser.isSet("fetch-feed")) return fetch_feed_probe(parser.value("fetch-feed"));
     if (parser.isSet("data-dir")) {
         const auto directory = parser.value("data-dir");
         if (directory.isEmpty() || !QDir(directory).exists()) {
@@ -104,8 +108,6 @@ int main(int argc, char** argv) {
     }
     const auto language = parser.isSet("language") ? parser.value("language") : settings.language();
     if (language != "de" && language != "en") parser.showHelp(2);
-    if (parser.isSet("pc-index") && !parser.positionalArguments().isEmpty()) parser.showHelp(2);
-    if (parser.isSet("fetch-feed")) return fetch_feed_probe(parser.value("fetch-feed"));
     {
         // settings_schema.py:29-31: auto leaves the scheme to the operating system.
         // The window repaints itself from the stored mode on construction

@@ -87,7 +87,8 @@ def main():
         raise ValueError("Unexpected runtime check directory")
     probe = app / (".deintunes-runtime-check-" + uuid.uuid4().hex + ".exe")
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(("QT_", "QML_", "PYTHON"))}
-    env.update(PATH=str(Path(os.environ["SystemRoot"]) / "System32"), TEMP=str(temporary), TMP=str(temporary))
+    env.update(PATH=str(Path(os.environ["SystemRoot"]) / "System32"), TEMP=str(temporary), TMP=str(temporary),
+               PODSYNC_NATIVE_DATA_DIR=str(temporary))
     try:
         # A private test executable exercises the same bundled Qt Sql driver.
         # It is removed again and never becomes part of the distributed app.
@@ -101,7 +102,17 @@ def main():
                 raise RuntimeError(f"Standalone {binary.name} failed: {process.returncode}: {process.stderr}")
             if binary == executable and not process.stdout.startswith("DeinTunes "):
                 raise RuntimeError("Standalone app did not report its version")
-        feed = fetch_probe(executable, app, env)
+        # A network diagnostic must leave scheduled library restores for the
+        # next interactive launch. A normal launch would discard this marker
+        # because its backup is deliberately absent in the isolated profile.
+        with tempfile.TemporaryDirectory(dir=temporary) as profile:
+            marker = Path(profile) / "settings/backups/library/.pending-restore.json"
+            marker.parent.mkdir(parents=True)
+            pending = b'{"id":"missing-test-backup"}'
+            marker.write_bytes(pending)
+            feed = fetch_probe(executable, app, dict(env, PODSYNC_NATIVE_DATA_DIR=profile))
+            if not marker.is_file() or marker.read_bytes() != pending:
+                raise RuntimeError("The feed probe processed a scheduled library restore")
         backend = tls_backend(app)
         print(json.dumps({"ok": True, "system32_only_path": True, "sqlite_driver": True,
                           "network": True, "tls_backend": backend, "feed_episodes": len(feed["guids"]),

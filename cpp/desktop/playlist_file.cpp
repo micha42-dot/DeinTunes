@@ -162,13 +162,15 @@ std::size_t drive_in_text(std::string_view text) {
 // _file_uri_path_part + _strip_windows_uri_drive_slash from the reference.
 std::optional<std::string> file_uri_path(std::string_view rest) {
     std::string path_part;
-    if (!rest.empty() && rest.front() == '/' && (rest.size() < 2 || rest[1] != '/')) {
+    // Both callers have already removed "file://". Some Windows exporters
+    // put the drive immediately after that prefix, with either separator.
+    if (rest.starts_with('/') || (rest.size() >= 3 && drive_in_text(rest) == 0 &&
+                                  (rest[2] == '/' || rest[2] == '\\'))) {
         path_part = std::string(rest);
     } else {
-        const auto authority = rest.substr(std::min<std::size_t>(2, rest.size()));
-        const auto slash = authority.find('/');
-        const auto netloc = std::string(authority.substr(0, slash));
-        const auto path = slash == std::string_view::npos ? std::string{} : std::string(authority.substr(slash));
+        const auto slash = rest.find('/');
+        const auto netloc = std::string(rest.substr(0, slash));
+        const auto path = slash == std::string_view::npos ? std::string{} : std::string(rest.substr(slash));
         if (!path.empty()) {
             path_part = path;
         } else if (starts_with_ci(netloc, "localhost") && netloc.size() > 9) {

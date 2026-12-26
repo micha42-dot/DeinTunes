@@ -109,6 +109,24 @@ void decode_checks() {
 
     // deflate tolerates trailing bytes, like zlib.decompress().
     require(decode_feed_bytes(zlib + "junk", "deflate") == kRss, "deflate trailing bytes were not ignored");
+
+    // Apply the limit as bytes arrive from the decoder, including across gzip members.
+    const std::string body(80000, 'a');
+    const auto member = compress(body, 15 + 16);
+    const auto check_limit = [](const std::string& input, const char* encoding, std::int64_t limit) {
+        require(input.size() < static_cast<std::size_t>(limit), "The wire payload must fit");
+        bool refused = false;
+        try {
+            decode_feed_bytes(input, encoding, limit);
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        require(refused, "A compressed feed exceeded the decoded size limit");
+    };
+    check_limit(member, "gzip", 79999);
+    check_limit(member + member, "gzip", 159999);
+    check_limit(compress(body, 15), "deflate", 79999);
+    require(decode_feed_bytes(member, "gzip", 80000) == body, "A feed at the limit was refused");
 }
 
 void body_checks() {

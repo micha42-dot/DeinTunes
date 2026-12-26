@@ -92,6 +92,11 @@ void checks() {
         const auto finished = store.playback_state(second);
         require(finished.position == 0 && finished.listened == 0.0, "Finish must clear the checkpoint");
         require(store.facts().at(PlaybackStore::key(second)).first == 1, "The finished play was not counted");
+        resumed.stop();
+        store.save_playback(second, 60000, 60000, 55000.0);
+        require(resumed.start(second, true) == 0, "Opening an EOF checkpoint must restart the file");
+        require(!resumed.finish() && store.facts().at(PlaybackStore::key(second)).first == 1,
+                "The stale checkpoint counted as another completed play");
     }
     // ── the state survives reopening the database ──
     PlaybackStore reopened(database);

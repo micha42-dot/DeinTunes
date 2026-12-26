@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QHostAddress>
 #include <QImage>
+#include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
@@ -132,7 +133,7 @@ void checks(const fs::path& base) {
 
     PodcastCatalog catalog;
     std::string error;
-    require(catalog.open(root, error), "Opening an empty device folder failed: " + error);
+    require(catalog.open(root, error, directory), "Opening an empty device folder failed: " + error);
     require(catalog.opened() && catalog.feeds().empty(), "An empty device must have no subscriptions");
 
     // ── subscribe ────────────────────────────────────────────────────────
@@ -350,6 +351,67 @@ void checks(const fs::path& base) {
 
 } // namespace
 
+void removal_checks(const fs::path& base) {
+    const auto library = base / "removal";
+    const auto downloads = local_podcast_directory(library) / "downloads";
+    fs::create_directories(downloads);
+    const auto original = library / "itunes.mp3";
+    const auto shared = downloads / "shared.mp3";
+    const auto managed = downloads / "episode.mp3";
+    std::ofstream(original) << "original";
+    std::ofstream(shared) << "shared";
+    std::ofstream(managed) << "managed";
+
+    PodcastFeed feed;
+    feed.feed_url = "https://example.invalid/first";
+    for (const auto& file : {original, shared, shared, managed}) {
+        PodcastEpisode episode;
+        episode.guid = std::to_string(feed.episodes.size());
+        episode.status = podcast_status_downloaded;
+        episode.downloaded_path = QString::fromStdU16String(file.u16string()).toStdString();
+        feed.episodes.push_back(episode);
+    }
+    auto kept = feed;
+    kept.feed_url = "https://example.invalid/kept";
+    kept.subscribed = false;
+    kept.episodes = {feed.episodes[1]};
+    save_local_subscriptions(library, std::vector<PodcastFeed>{feed, kept});
+
+    PodcastCatalog catalog;
+    std::string error;
+    require(catalog.open_local(library, error), "Cannot open the removal fixture");
+    catalog.change_episodes({{0, 0}, {0, 1}, {0, 3}}, EpisodeChange::remove_download);
+    const auto removed = wait_for(catalog);
+    require(removed && removed->task == PodcastTask::done && removed->completed == 3 &&
+                catalog.open_local(library, error), "Cannot remove the selected downloads and reopen the library");
+    const auto remaining = catalog.feeds();
+    require(read_all(original) == "original" && read_all(shared) == "shared" && !fs::exists(managed),
+            "Removing episodes must keep imports and shared files and delete unshared downloads");
+    require(remaining[0].episodes[0].downloaded_path.empty() &&
+                remaining[0].episodes[0].status == podcast_status_not_downloaded &&
+                remaining[0].episodes[1].downloaded_path.empty() &&
+                podcast_episode_has_download(remaining[0].episodes[2]),
+            "Removed downloads returned on reopen or another episode lost its file");
+    catalog.remove_download(1, 0);
+    const auto last_kept = wait_for(catalog);
+    require(last_kept && last_kept->task == PodcastTask::done &&
+                load_local_subscriptions(library).size() == 1 && read_all(shared) == "shared",
+            "The last retained episode left an empty podcast or deleted a shared file");
+    catalog.remove_download(0, 2);
+    const auto last_shared = wait_for(catalog);
+    require(last_shared && last_shared->task == PodcastTask::done && !fs::exists(shared),
+            "The last remaining reference did not remove the download");
+
+    const auto device = base / "removal-ipod";
+    save_subscriptions(device, std::vector<PodcastFeed>{feed});
+    require(catalog.open(device, error, downloads), "Cannot open the device removal fixture");
+    catalog.remove_download(0, 0);
+    const auto detached = wait_for(catalog);
+    require(detached && detached->task == PodcastTask::done && read_all(original) == "original" &&
+                catalog.episode({0, 0})->downloaded_path.empty(),
+            "A device subscription must never delete an imported original");
+}
+
 void settings_checks(const fs::path& base) {
     const auto root = base / "settings-ipod";
     fs::create_directories(root / "iPod_Control");
@@ -360,6 +422,12 @@ void settings_checks(const fs::path& base) {
     PodcastCatalog catalog;
     std::string error;
     require(catalog.open(root, error), "Opening the saved subscriptions failed: " + error);
+    catalog.set_favorite(0, true);
+    require(!catalog.update_settings(0, 5, "next", true, "1_week", "replace"),
+            "A pending catalogue task must not be overwritten by a settings change");
+    const auto favorite = wait_for(catalog);
+    require(favorite && favorite->task == PodcastTask::done && catalog.feed(0)->favorite &&
+                catalog.feed(0)->episode_slots == 3, "The pending catalogue update was lost");
     require(catalog.update_settings(0, 12, "next", true, "1_week", "replace"),
             "Valid storage settings were refused");
     const auto saved = load_subscriptions(root);
@@ -377,15 +445,32 @@ void settings_checks(const fs::path& base) {
                 after[0].clear_older_than == "1_week" && after[0].clear_method == "replace" &&
                 !after[0].clear_when_listened,
             "Invalid values overwrote the stored rules");
+    const auto file = podcast_subscriptions_path(root);
+    fs::rename(file, file.parent_path() / "backup.json");
+    fs::create_directory(file);
+    bool failed = false;
+    try {
+        catalog.update_settings(0, 8, "newest", true, "never", "remove");
+    } catch (const std::exception&) {
+        failed = true;
+    }
+    require(failed && catalog.feed(0)->episode_slots == 3 && catalog.feed(0)->fill_mode == "next",
+            "A failed save replaced the in-memory settings");
+    catalog.set_favorite(0, false);
+    const auto rejected = wait_for(catalog);
+    require(rejected && rejected->task == PodcastTask::failed && catalog.feed(0)->favorite,
+            "A failed asynchronous save replaced the in-memory favorite");
 }
 
 int main(int argc, char** argv) {
     QCoreApplication application(argc, argv);
+    QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
     try {
         const auto base = fs::temp_directory_path() /
                           ("deintunes-podcast-catalog-" + QUuid::createUuid().toString().toStdString());
         fs::create_directories(base);
         checks(base);
+        removal_checks(base);
         settings_checks(base);
         std::error_code ignored;
         fs::remove_all(base, ignored);

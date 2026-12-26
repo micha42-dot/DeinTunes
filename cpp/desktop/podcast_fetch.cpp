@@ -35,7 +35,7 @@ bool gzip_magic(std::string_view data) {
 
 // gzip.decompress() walks every member and rejects trailing garbage, which is
 // what makes the reference fall back to the raw bytes.
-std::optional<std::string> gunzip(std::string_view data) {
+std::optional<std::string> gunzip(std::string_view data, std::size_t max_bytes) {
     std::string out;
     std::array<char, 64 * 1024> buffer{};
     while (!data.empty()) {
@@ -50,7 +50,12 @@ std::optional<std::string> gunzip(std::string_view data) {
             stream.avail_out = static_cast<uInt>(buffer.size());
             status = inflate(&stream, Z_NO_FLUSH);
             if (status != Z_OK && status != Z_STREAM_END) break;
-            out.append(buffer.data(), buffer.size() - stream.avail_out);
+            const auto produced = buffer.size() - stream.avail_out;
+            if (produced > max_bytes - out.size()) {
+                inflateEnd(&stream);
+                throw std::runtime_error("Decoded podcast feed exceeds the size limit");
+            }
+            out.append(buffer.data(), produced);
         }
         const auto consumed = static_cast<std::size_t>(data.size() - stream.avail_in);
         inflateEnd(&stream);
@@ -61,7 +66,7 @@ std::optional<std::string> gunzip(std::string_view data) {
 }
 
 // zlib.decompress() expects a zlib header and ignores trailing bytes.
-std::optional<std::string> inflate_zlib(std::string_view data) {
+std::optional<std::string> inflate_zlib(std::string_view data, std::size_t max_bytes) {
     z_stream stream{};
     if (inflateInit(&stream) != Z_OK) return std::nullopt;
     stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
@@ -74,7 +79,12 @@ std::optional<std::string> inflate_zlib(std::string_view data) {
         stream.avail_out = static_cast<uInt>(buffer.size());
         status = inflate(&stream, Z_NO_FLUSH);
         if (status != Z_OK && status != Z_STREAM_END) break;
-        out.append(buffer.data(), buffer.size() - stream.avail_out);
+        const auto produced = buffer.size() - stream.avail_out;
+        if (produced > max_bytes - out.size()) {
+            inflateEnd(&stream);
+            throw std::runtime_error("Decoded podcast feed exceeds the size limit");
+        }
+        out.append(buffer.data(), produced);
     }
     inflateEnd(&stream);
     if (status != Z_STREAM_END) return std::nullopt;
@@ -150,13 +160,16 @@ ReplyOutcome read_reply(QNetworkReply* reply, const FeedFetchOptions& options) {
 
 } // namespace
 
-std::string decode_feed_bytes(std::string_view data, std::string_view content_encoding) {
+std::string decode_feed_bytes(std::string_view data, std::string_view content_encoding,
+                              std::int64_t max_bytes) {
+    if (max_bytes < 0 || data.size() > static_cast<std::size_t>(max_bytes))
+        throw std::runtime_error("Podcast feed exceeds the size limit");
     const auto encoding = lowered(content_encoding);
     if (data.empty()) return {};
     if (encoding.find("gzip") != std::string::npos)
-        if (auto decoded = gunzip(data)) return *decoded;
+        if (auto decoded = gunzip(data, max_bytes)) return std::move(*decoded);
     if (encoding.find("deflate") != std::string::npos)
-        if (auto decoded = inflate_zlib(data)) return *decoded;
+        if (auto decoded = inflate_zlib(data, max_bytes)) return std::move(*decoded);
     return std::string(data);
 }
 
@@ -185,7 +198,7 @@ FeedResponse fetch_feed_bytes(std::string_view url, const FeedFetchOptions& opti
 
     FeedResponse response;
     response.content_encoding = outcome.content_encoding;
-    response.body = decode_feed_bytes(outcome.body, response.content_encoding);
+    response.body = decode_feed_bytes(outcome.body, response.content_encoding, options.max_bytes);
     response.final_url = outcome.final_url.empty() ? target.toString().toStdString() : outcome.final_url;
     return response;
 }

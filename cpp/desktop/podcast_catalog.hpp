@@ -59,7 +59,10 @@ public:
 
     // Loads <root>/iPod_Control/iOpenPodPodcasts/subscriptions.json. A malformed
     // file is reported and left untouched instead of being overwritten.
-    bool open(const std::filesystem::path& device_root, std::string& error);
+    // Only the PC's configured download folder is trusted for file removal.
+    // A device's own subscriptions.json cannot grant access to local files.
+    bool open(const std::filesystem::path& device_root, std::string& error,
+              const std::filesystem::path& download_directory = {});
     // The same catalog for the PC side (podcasts/local_store.py): stored under
     // <library_directory>/podcasts/subscriptions.json, so subscribing, refreshing,
     // removing and downloading work without a device.
@@ -110,8 +113,8 @@ public:
     // of the podcast context menu, stored like the listening override.
     void set_favorite(int feed_index, bool favorite);
     void set_disliked(int feed_index, int episode_index, bool disliked);
-    // "Download entfernen…" (podcastTree.py:212): deletes the local file and clears the
-    // episode's local state. A track already on the iPod keeps its device entry.
+    // "Download entfernen…" clears the episode's local state. Delete only the last
+    // reference to a managed download, preserving imports and iPod entries.
     void remove_download(int feed_index, int episode_index);
 
     // Applies the per-feed storage rules (slot count, fill mode, clearing) and
@@ -141,9 +144,11 @@ private:
     void publish(PodcastTask task);
     std::vector<PodcastFeed> snapshot_feeds() const;
     void store(const std::vector<PodcastFeed>& feeds);
+    void commit_feeds(std::vector<PodcastFeed> updated);
 
     mutable std::mutex mutex_;
     std::filesystem::path root_;
+    std::filesystem::path download_directory_;
     bool opened_ = false;
     // True when the file belongs to the PC (local_store.py) instead of a device.
     bool local_ = false;

@@ -251,6 +251,37 @@ QByteArray metadata_json(const std::filesystem::path& file, const std::filesyste
     return QJsonDocument(row).toJson(QJsonDocument::Compact);
 }
 
+void open_import_index(Connection& connection, const std::filesystem::path& index) {
+    connection.database.setDatabaseName(QString::fromStdString(utf8(index)));
+    if (!connection.database.open())
+        fail("Cannot open PC index for writing: " + connection.database.lastError().text().toStdString());
+    QSqlQuery query(connection.database);
+    exec(query, "PRAGMA journal_mode=WAL");
+    exec(query, "CREATE TABLE IF NOT EXISTS tracks (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, "
+                "stamp TEXT NOT NULL, metadata TEXT NOT NULL, added REAL NOT NULL, "
+                "plays INTEGER NOT NULL DEFAULT 0)");
+    exec(query, "CREATE TABLE IF NOT EXISTS snapshots (configuration TEXT PRIMARY KEY, paths TEXT NOT NULL)");
+    exec(query, "PRAGMA table_info(tracks)");
+    std::set<QString> columns;
+    while (query.next()) columns.insert(query.value(1).toString());
+    for (const auto& name : {QStringLiteral("last_played"), QStringLiteral("unchecked")})
+        if (!columns.contains(name))
+            exec(query, "ALTER TABLE tracks ADD COLUMN " + name + " INTEGER NOT NULL DEFAULT 0");
+}
+
+// The original iTunes path belongs to the confirmed location, not the file
+// tags. Keep it when a folder scan or an explicit import refreshes those tags.
+void prepare_track_upsert(QSqlQuery& upsert) {
+    if (!upsert.prepare("INSERT INTO tracks(path,stamp,metadata,added) VALUES(?,?,?,?) "
+                        "ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,metadata=CASE "
+                        "WHEN NOT json_valid(tracks.metadata) THEN excluded.metadata "
+                        "WHEN json_type(tracks.metadata,'$.itunes_original_key')='text' "
+                        "THEN json_set(excluded.metadata,'$.itunes_original_key',"
+                        "json_extract(tracks.metadata,'$.itunes_original_key')) "
+                        "ELSE excluded.metadata END"))
+        fail("Cannot prepare the PC track statement: " + upsert.lastError().text().toStdString());
+}
+
 // An unreadable source can be skipped. A failed index write must roll back the scan.
 bool import_track(QSqlQuery& upsert, const std::filesystem::path& file,
                   const std::filesystem::path& folder, const QString& key,
@@ -314,30 +345,12 @@ HostImportResult import_media_folder(const std::filesystem::path& index, const s
     result.configuration = configuration_key(folder, recurse, media_types);
 
     Connection connection;
-    connection.database.setDatabaseName(QString::fromStdString(utf8(index)));
-    if (!connection.database.open())
-        fail("Cannot open PC index for writing: " + connection.database.lastError().text().toStdString());
-    {
-        QSqlQuery query(connection.database);
-        exec(query, "PRAGMA journal_mode=WAL");
-        exec(query, "CREATE TABLE IF NOT EXISTS tracks (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, "
-                    "stamp TEXT NOT NULL, metadata TEXT NOT NULL, added REAL NOT NULL, "
-                    "plays INTEGER NOT NULL DEFAULT 0)");
-        exec(query, "CREATE TABLE IF NOT EXISTS snapshots (configuration TEXT PRIMARY KEY, paths TEXT NOT NULL)");
-        exec(query, "PRAGMA table_info(tracks)");
-        std::set<QString> columns;
-        while (query.next()) columns.insert(query.value(1).toString());
-        for (const auto& name : {QStringLiteral("last_played"), QStringLiteral("unchecked")})
-            if (!columns.contains(name))
-                exec(query, "ALTER TABLE tracks ADD COLUMN " + name + " INTEGER NOT NULL DEFAULT 0");
-    }
+    open_import_index(connection, index);
     if (!connection.database.transaction()) fail("Cannot start the PC index transaction");
     try {
         const auto now = static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0;
         QSqlQuery upsert(connection.database);
-        if (!upsert.prepare("INSERT INTO tracks(path,stamp,metadata,added) VALUES(?,?,?,?) "
-                            "ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,metadata=excluded.metadata"))
-            fail("Cannot prepare the PC track statement");
+        prepare_track_upsert(upsert);
         QJsonArray paths;
         for (const auto& file : files) {
             if (stop.stop_requested())
@@ -386,39 +399,19 @@ HostImportResult import_media_files(const std::filesystem::path& index,
     }
     if (by_folder.empty()) fail("The selection holds no supported media file");
 
+    // Keep separate folder snapshots but commit a single user selection atomically.
     HostImportResult total;
-    for (auto& [folder, list] : by_folder) {
-        std::sort(list.begin(), list.end());
-        // The schema setup mirrors import_media_folder: both writers share these
-        // tables, so the two must stay identical.
-        Connection connection;
-        connection.database.setDatabaseName(QString::fromStdString(utf8(index)));
-        if (!connection.database.open())
-            fail("Cannot open PC index for writing: " +
-                 connection.database.lastError().text().toStdString());
-        {
-            QSqlQuery query(connection.database);
-            exec(query, "PRAGMA journal_mode=WAL");
-            exec(query, "CREATE TABLE IF NOT EXISTS tracks (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, "
-                        "stamp TEXT NOT NULL, metadata TEXT NOT NULL, added REAL NOT NULL, "
-                        "plays INTEGER NOT NULL DEFAULT 0)");
-            exec(query, "CREATE TABLE IF NOT EXISTS snapshots (configuration TEXT PRIMARY KEY, paths TEXT NOT NULL)");
-            exec(query, "PRAGMA table_info(tracks)");
-            std::set<QString> columns;
-            while (query.next()) columns.insert(query.value(1).toString());
-            for (const auto& name : {QStringLiteral("last_played"), QStringLiteral("unchecked")})
-                if (!columns.contains(name))
-                    exec(query, "ALTER TABLE tracks ADD COLUMN " + name + " INTEGER NOT NULL DEFAULT 0");
-        }
-        const auto configuration = configuration_key(folder, false, media_types);
-        if (total.configuration.empty()) total.configuration = configuration;
-        if (!connection.database.transaction()) fail("Cannot start the PC index transaction");
-        try {
-            const auto now = static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0;
-            QSqlQuery upsert(connection.database);
-            if (!upsert.prepare("INSERT INTO tracks(path,stamp,metadata,added) VALUES(?,?,?,?) "
-                                "ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,metadata=excluded.metadata"))
-                fail("Cannot prepare the PC track statement");
+    Connection connection;
+    open_import_index(connection, index);
+    if (!connection.database.transaction()) fail("Cannot start the PC index transaction");
+    try {
+        const auto now = static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0;
+        QSqlQuery upsert(connection.database);
+        prepare_track_upsert(upsert);
+        for (auto& [folder, list] : by_folder) {
+            std::sort(list.begin(), list.end());
+            const auto configuration = configuration_key(folder, false, media_types);
+            if (total.configuration.empty()) total.configuration = configuration;
             // The collection keeps what it had: adding files never shrinks it.
             QJsonArray paths;
             QSet<QString> known_paths;
@@ -456,11 +449,13 @@ HostImportResult import_media_files(const std::filesystem::path& index,
             snapshot.addBindValue(QString::fromStdString(configuration));
             snapshot.addBindValue(QString::fromUtf8(QJsonDocument(paths).toJson(QJsonDocument::Compact)));
             if (!snapshot.exec()) fail("Cannot write the PC snapshot: " + snapshot.lastError().text().toStdString());
-            if (!connection.database.commit()) fail("Cannot commit the PC index import");
-        } catch (...) {
-            connection.database.rollback();
-            throw;
         }
+        if (stop.stop_requested())
+            throw ipod::DatabaseError(ipod::DatabaseErrorCode::cancelled, 0, "Import cancelled");
+        if (!connection.database.commit()) fail("Cannot commit the PC index import");
+    } catch (...) {
+        connection.database.rollback();
+        throw;
     }
     return total;
 }

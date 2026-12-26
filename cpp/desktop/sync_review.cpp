@@ -192,7 +192,9 @@ SyncReview build_library_review(std::vector<PcTrackFacts> pc, std::vector<Device
         int best_score = 0;
         const auto name = file_name(track.path).toCaseFolded();
         for (std::size_t index = 0; index < device.size(); ++index) {
-            if (used[index]) continue;
+            // A file update removes the matched device row. Even a perfect
+            // filename match must never replace a different kind of media.
+            if (used[index] || device[index].mediaType != track.mediaType) continue;
             auto score = score_pc_to_ipod_track(track, device[index]);
             // existing_track_matcher.py:214 — the same file name on the device wins.
             if (!name.isEmpty() &&
@@ -205,6 +207,7 @@ SyncReview build_library_review(std::vector<PcTrackFacts> pc, std::vector<Device
         if (best < 0 || best_score < minimumScore) {
             SyncReviewItem item;
             item.action = SyncAction::add;
+            item.media = classify_media_type(track.mediaType);
             item.label = display_label(track.artist, track.title, track.path);
             item.detail = file_name(track.path);
             item.bytes = track.bytes;
@@ -232,6 +235,7 @@ SyncReview build_library_review(std::vector<PcTrackFacts> pc, std::vector<Device
         if (!changes.isEmpty()) {
             SyncReviewItem item;
             item.action = SyncAction::update_metadata;
+            item.media = classify_media_type(track.mediaType);
             item.label = display_label(track.artist, track.title, track.path);
             item.detail = changes.join(QStringLiteral("; "));
             item.bytes = row.bytes;
@@ -242,6 +246,7 @@ SyncReview build_library_review(std::vector<PcTrackFacts> pc, std::vector<Device
         if (track.bytes != row.bytes) {
             SyncReviewItem item;
             item.action = SyncAction::update_file;
+            item.media = classify_media_type(track.mediaType);
             item.label = display_label(track.artist, track.title, track.path);
             item.detail = size_text(row.bytes) + QStringLiteral(" → ") + size_text(track.bytes);
             item.bytes = track.bytes;

@@ -113,12 +113,14 @@ if(DEINTUNES_BUILD_DESKTOP)
             set_tests_properties(qt-playback-queue PROPERTIES ENVIRONMENT "${_deintunes_offscreen}" TIMEOUT 60)
         endif()
         add_test(NAME qt-smart-playlist-window COMMAND qt-window-tests --smart-playlist)
+        add_test(NAME qt-mixed-playlist-window COMMAND qt-window-tests --mixed-playlist)
         add_test(NAME qt-library-cover-window COMMAND qt-window-tests --local-cover)
         add_test(NAME qt-podcast-series-window COMMAND qt-window-tests --podcast-series)
         add_test(NAME qt-podcast-batch-download COMMAND qt-window-tests --podcast-batch)
+        add_test(NAME qt-podcast-import-selection COMMAND qt-window-tests --podcast-import)
         add_test(NAME qt-itunes-location-preview COMMAND qt-window-tests --itunes-locations)
-        set_tests_properties(qt-viewer-state-and-models qt-playlist-sync-review qt-smart-playlist-window
-                             qt-library-cover-window qt-podcast-series-window qt-podcast-batch-download qt-itunes-location-preview
+        set_tests_properties(qt-viewer-state-and-models qt-playlist-sync-review qt-smart-playlist-window qt-mixed-playlist-window
+                             qt-library-cover-window qt-podcast-series-window qt-podcast-batch-download qt-podcast-import-selection qt-itunes-location-preview
                              PROPERTIES ENVIRONMENT "${_deintunes_offscreen}")
         add_executable(sidebar-tests tests/sidebar_test.cpp)
         add_executable(device-playlist-edit-tests tests/device_playlist_edit_test.cpp)

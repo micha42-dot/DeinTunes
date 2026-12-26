@@ -18,6 +18,12 @@ using Bytes = std::vector<std::uint8_t>;
 void check(std::stop_token stop) {
     if (stop.stop_requested()) throw DatabaseError(DatabaseErrorCode::cancelled, 0, "Media transfer cancelled");
 }
+void check_space(const TransferPlan& plan) {
+    if (plan.available_bytes == std::numeric_limits<std::uintmax_t>::max())
+        throw std::runtime_error("Cannot read the free space of the device");
+    if (plan.reserve_bytes > plan.available_bytes || plan.required_bytes > plan.available_bytes - plan.reserve_bytes)
+        throw std::runtime_error("Not enough free space on the device");
+}
 std::uint64_t be64(const std::uint8_t* bytes) {
     std::uint64_t value = 0;
     for (unsigned i = 0; i < 8; ++i) value = (value << 8) | bytes[i];
@@ -828,8 +834,21 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
             const auto stem = device_stem(index);
             if (reserved_stem(stem)) continue;
             const auto folder = limits.first_folder + static_cast<std::uint32_t>(index % limits.folder_count);
-            auto candidate = ":iPod_Control:Music:F" + two_digits(folder) + ":" + stem + "." + facts.filetype;
-            if (used.insert(fold_unicode_text(candidate)).second) { location = std::move(candidate); break; }
+            const auto directory = "F" + two_digits(folder);
+            const auto filename = stem + "." + facts.filetype;
+            auto candidate = ":iPod_Control:Music:" + directory + ":" + filename;
+            if (!used.insert(fold_unicode_text(candidate)).second) continue;
+            // A previous interrupted copy may have left an unindexed file.
+            // Keep it intact and find another slot. The writer also checks
+            // the target exclusively in case it changes after planning.
+            check(stop);
+            const auto path = device_root / "iPod_Control" / "Music" / directory / filename;
+            const auto status = std::filesystem::symlink_status(path, error);
+            if (error && error != std::errc::no_such_file_or_directory)
+                throw std::system_error(error, "Cannot check device media filename");
+            if (status.type() != std::filesystem::file_type::not_found) continue;
+            location = std::move(candidate);
+            break;
         }
         if (location.empty()) throw std::runtime_error("Device media filename space exhausted");
         track.device_location = location;
@@ -839,14 +858,14 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
     }
     if (plan.required_bytes > limits.max_total_bytes)
         throw std::runtime_error("Transfer exceeds the batch byte budget");
-    if (plan.required_bytes + plan.reserve_bytes > plan.available_bytes)
-        throw std::runtime_error("Not enough free space on the device");
+    if (!limits.defer_space_check_until_staging) check_space(plan);
     return plan;
 }
 StagedTransfer stage_transfer(const TransferPlan& plan, const std::filesystem::path& staging_root,
     std::stop_token stop, const TransferFileStarted& file_started) {
     check(stop);
     if (plan.entries.empty()) throw std::invalid_argument("Nothing to stage");
+    check_space(plan);
     std::error_code error;
     const bool existed = std::filesystem::exists(staging_root, error);
     if (error) throw std::runtime_error("Cannot inspect the staging directory");

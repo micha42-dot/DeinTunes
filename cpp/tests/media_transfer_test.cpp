@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <string>
 
@@ -242,6 +243,16 @@ void checks() {
     require(plan.required_bytes == facts.size_bytes + m4b_facts.size_bytes, "Required bytes are wrong");
     require(plan.available_bytes > 0 && plan.reserve_bytes == 64ULL * 1024 * 1024, "Space budget is wrong");
 
+    const auto unindexed = device / "iPod_Control" / "Music" / "F01" / "0001.mp3";
+    std::filesystem::create_directories(unindexed.parent_path());
+    std::filesystem::copy_file(mp3, unindexed);
+    const auto replanned = plan_transfer(source, device, requests);
+    require(replanned.entries[0].device_location == ":iPod_Control:Music:F02:0002.mp3" &&
+            replanned.entries[0].track.device_location == replanned.entries[0].device_location &&
+            replanned.entries[1].device_location == ":iPod_Control:Music:F03:0003.m4b" &&
+            std::filesystem::file_size(unindexed) == facts.size_bytes,
+        "An unindexed device file was reused instead of taking the next free slot");
+
     rejects([&] { plan_transfer(source, temp.path / "missing-device", requests); },
         "Missing device root was accepted");
     const auto plain = temp.path / "plain";
@@ -250,6 +261,20 @@ void checks() {
     auto tight = TransferLimits{};
     tight.free_space_reserve = plan.available_bytes + 1;
     rejects([&] { plan_transfer(source, device, requests, tight); }, "Insufficient free space was accepted");
+    tight.free_space_reserve = std::numeric_limits<std::uintmax_t>::max();
+    rejects([&] { plan_transfer(source, device, requests, tight); }, "Free-space calculation overflowed");
+    tight.defer_space_check_until_staging = true;
+    auto reviewed = plan_transfer(source, device, requests, tight);
+    // Simulate a device that has room for only the second selection.
+    reviewed.reserve_bytes = plan.reserve_bytes;
+    reviewed.available_bytes = reviewed.reserve_bytes + m4b_facts.size_bytes;
+    const auto reviewed_dir = temp.path / "reviewed";
+    rejects([&] { stage_transfer(reviewed, reviewed_dir); }, "Deferred space check did not run");
+    require(!std::filesystem::exists(reviewed_dir), "Insufficient space allowed staging to begin");
+    reviewed.required_bytes -= reviewed.entries.front().facts.size_bytes;
+    reviewed.entries.erase(reviewed.entries.begin());
+    require(stage_transfer(reviewed, reviewed_dir).bytes == m4b_facts.size_bytes,
+            "A skipped duplicate still used space in the final transfer budget");
     auto limited = TransferLimits{};
     limited.max_files = 1;
     rejects([&] { plan_transfer(source, device, requests, limited); }, "File count limit was ignored");

@@ -157,6 +157,12 @@ std::int64_t PlaybackJournal::start(const std::filesystem::path& path, bool resu
     position_ = resume ? state.position : 0;
     listened_ = resume ? state.listened : 0.0;
     duration_ = state.duration;
+    // Closing just as the device reaches the end can save an EOF checkpoint
+    // before the next timer tick would have finished the track.
+    if (position_ < 0 || (duration_ > 0 && position_ >= duration_)) {
+        position_ = 0;
+        listened_ = 0.0;
+    }
     finished_ = false;
     last_tick_ = saved_at_ = now();
     return position_;
@@ -183,19 +189,20 @@ void PlaybackJournal::update(std::int64_t position, std::int64_t duration, bool 
 
 bool PlaybackJournal::finish() {
     if (path_.empty() || finished_) return false;
-    finished_ = true;
     const auto complete =
         duration_ > 0 && listened_ >= std::min(30000.0, static_cast<double>(duration_) / 2.0);
+    store_.save_playback(path_, 0, duration_, 0.0, complete);
+    finished_ = true;
     position_ = 0;
     listened_ = 0.0;
-    store_.save_playback(path_, 0, duration_, 0.0, complete);
     return complete;
 }
 
 void PlaybackJournal::flush() {
-    if (!path_.empty()) {
-        store_.save_playback(path_, position_, duration_, listened_);
+    if (!path_.empty() && !finished_) {
+        // A locked database should not stall every subsequent UI timer tick.
         saved_at_ = now();
+        store_.save_playback(path_, position_, duration_, listened_);
     }
 }
 

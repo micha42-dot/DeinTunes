@@ -13,7 +13,7 @@ namespace deintunes::desktop::qt {
 struct FeedFetchOptions {
     int timeout_ms = 20000;    // reference _TIMEOUT
     int max_redirects = 10;    // requests' default limit
-    std::int64_t max_bytes = 64 * 1024 * 1024; // safety guard, absent upstream
+    std::int64_t max_bytes = 64 * 1024 * 1024; // applies to both wire and decoded bytes
     // The retained client identifies as the reference app; servers that gate on
     // the agent keep answering identically.
     std::string user_agent = "iOpenPod (Podcast Manager)";
@@ -22,7 +22,8 @@ struct FeedFetchOptions {
 // Decodes a payload according to its Content-Encoding. Compressed data that
 // does not decode is returned untouched: some podcast CDNs advertise gzip while
 // sending plain XML, and the feed must still parse.
-std::string decode_feed_bytes(std::string_view data, std::string_view content_encoding);
+std::string decode_feed_bytes(std::string_view data, std::string_view content_encoding,
+                              std::int64_t max_bytes = FeedFetchOptions{}.max_bytes);
 
 struct FeedResponse {
     std::string body;       // already decoded

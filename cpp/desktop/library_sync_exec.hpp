@@ -20,6 +20,9 @@ struct LibrarySyncActions {
     // PC files that are copied (new titles and replacements), input order.
     QStringList add_files;
     quint64 bytes_add = 0, bytes_remove = 0;
+    // Parallel to add_files for a reviewed sync. A zero is an independent
+    // addition, otherwise the removal belongs to this particular update.
+    std::vector<std::uint32_t> update_track_ids;
     bool empty() const noexcept {
         return remove_track_ids.empty() && add_files.isEmpty();
     }
@@ -30,6 +33,9 @@ struct LibrarySyncActions {
 // the same way. UPDATE_METADATA and the count actions are ignored until the tag
 // writer exists.
 LibrarySyncActions plan_library_sync_actions(const SyncReview& review);
+
+// The preview and the actual copy must agree about the device media type.
+ipod::MediaKind library_sync_media_kind(const QString& file, const ipod::MediaFileTags& tags);
 
 // The transfer sources of the additions: the tags the file really carries, and
 // the file name as the title when it carries none (the reference's

@@ -342,6 +342,21 @@ void checks() {
         searched.showOnly(1); searched.search("b0"); require(searched.rowCount() == 1, "Search ignores the chosen subscription");
         searched.search("a0"); require(searched.rowCount() == 0, "Searching one subscription leaks another's episodes");
     }
+    {
+        auto feeds = catalogue();
+        feeds[0].episodes.resize(1);
+        feeds[0].episodes[0].play_count = 1;
+        PodcastTreeModel played;
+        played.replace(std::move(feeds));
+        const auto parent = played.index(0, 0);
+        played.fetchMore(parent);
+        require(parent.data(PodcastTreeModel::ShowSummaryRole).toString().contains("1 Folge · 1 gehört") &&
+                played.index(0, 0, parent).data(PodcastTreeModel::PlayCountRole).toString() == QStringLiteral(" · 1× gehört"),
+                "The podcast summary has an incorrect German play count");
+        played.language(true);
+        require(played.index(0, 0).data(PodcastTreeModel::ShowSummaryRole).toString() == QStringLiteral(" — 1 episode · 1 played · 1 play"),
+                "The podcast summary has an incorrect English play count");
+    }
     // ── An empty catalogue keeps the model quiet. ──
     model.replace({});
     require(model.rowCount() == 0, "an empty catalogue must not invent rows");

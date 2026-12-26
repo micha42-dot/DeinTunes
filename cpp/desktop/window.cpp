@@ -1149,7 +1149,7 @@ Window::Window(bool english) : english_(english) {
     auto language = view->addMenu(QString{}); language->setObjectName("languageMenu"); language_menu_ = language; auto languageGroup = new QActionGroup(this); // :85
     for (int i = 0; i < 2; ++i) {
         auto action = language->addAction(i ? "English" : "Deutsch"); action->setObjectName(QStringLiteral("language%1").arg(i)); action->setCheckable(true); languageGroup->addAction(action); action->setChecked(english == (i != 0));
-        connect(action, &QAction::triggered, this, [this, i] { setEnglish(i != 0); });
+        connect(action, &QAction::triggered, this, [this, i] { settings_language_->setCurrentIndex(i); });
     }
     auto playback = header_menus_->addMenu(QString{}); playback->setObjectName("playbackMenu"); playback_menu_ = playback;
     playback_play_ = playback->addAction(QString{}); playback_play_->setObjectName("playbackPlay");   // :92
@@ -2337,7 +2337,6 @@ Window::Window(bool english) : english_(english) {
     library_sync_mode_ = new QComboBox; library_sync_mode_->setObjectName(QStringLiteral("librarySyncMode"));
     for (int index = 0; index < 3; ++index) library_sync_mode_->addItem(QString{});
     library_sync_mode_->setEnabled(false);
-    library_sync_mode_->setToolTip(QStringLiteral("manual | mirror | session"));
     library_mode_label->setBuddy(library_sync_mode_);
     sync_options->addWidget(library_sync_mode_, 1, 0);
     // "Sync-Vorschau" of the reference: compare the folders with the device and
@@ -2604,10 +2603,6 @@ Window::Window(bool english) : english_(english) {
     { QSignalBlocker volume(playback_volume_); playback_volume_->setValue(settings_store_.playbackVolume()); }
     settings_path_label->setText(settings_store_.path());
     settings_path_label->setToolTip(settings_store_.path());
-    {
-        QSignalBlocker block(settings_language_);
-        settings_language_->setCurrentIndex(settings_store_.language() == QLatin1String("en") ? 1 : 0);
-    }
     {
         const auto mode = settings_store_.themeMode();
         QSignalBlocker block(settings_theme_);
@@ -3001,7 +2996,13 @@ void Window::applyTheme(int index) {
 void Window::setEnglish(bool english) {
     QCoreApplication::removeTranslator(&translation_);
     if (!english && (translation_.load("qtbase_de", QCoreApplication::applicationDirPath() + "/translations") || translation_.load("qtbase_de", QLibraryInfo::path(QLibraryInfo::TranslationsPath)))) QCoreApplication::installTranslator(&translation_);
-    english_ = english; retranslate();
+    english_ = english;
+    {
+        // A command-line language override applies to this session only.
+        QSignalBlocker block(settings_language_);
+        settings_language_->setCurrentIndex(english_ ? 1 : 0);
+    }
+    retranslate();
     QSignalBlocker block(tree_->selectionModel()), pc_block(pc_tree_->selectionModel());
     sources_->language(english); pc_sources_->language(english); tree_->expand(sources_->index(0, 0)); pc_tree_->expand(pc_sources_->index(0, 0));
     if (snapshot_) {
@@ -4038,13 +4039,8 @@ void Window::closeEvent(QCloseEvent* event) {
     if (normal.width() > 0 && normal.height() > 0)
         settings_store_.setWindowSize(normal.width(), normal.height());
     commitSettings();
+    closePlaybackTrack(false);
     try {
-        if (playback_journal_ && player_ && player_->active()) {
-            playback_journal_->update(player_->position_ms(), player_->duration_ms(), player_->playing());
-            playback_journal_->stop();
-            player_->stop();
-            playback_poll_.stop();
-        }
         saveQueue();
     } catch (const std::exception& error) {
         QMessageBox::warning(this, text("Warteschlange", "Play queue"), user_error_text(error, english_));
@@ -6651,7 +6647,7 @@ void Window::openPodcasts(bool device_source) {
     podcast_local_ = false;
     std::string error;
     podcast_icon_cache_.clear();
-    if (!podcasts_->open(*device, error)) {
+    if (!podcasts_->open(*device, error, local_podcast_directory(localLibraryDirectory()) / "downloads")) {
         // A malformed subscription file is reported, never replaced.
         setPodcastStatus(text("Die Abo-Datei konnte nicht gelesen werden: ",
                                       "The subscription file could not be read: ") +
@@ -7626,6 +7622,7 @@ void Window::importPodcastSubscriptions() {
     layout->addWidget(message);
     auto* table = new QTableWidget(0, 3);
     table->setObjectName(QStringLiteral("podcastImportTable"));
+    table->setSelectionMode(QAbstractItemView::NoSelection);
     table->setHorizontalHeaderLabels({text("Podcast", "Podcast"),
                                       text("Feed-Adresse", "Feed address"),
                                       text("Status", "Status")});
@@ -7642,6 +7639,8 @@ void Window::importPodcastSubscriptions() {
         auto* title = new QTableWidgetItem(reference.title.isEmpty() ? text("Podcast", "Podcast")
                                                                     : reference.title);
         title->setToolTip(reference.title);
+        if (present) title->setFlags(title->flags() & ~Qt::ItemIsUserCheckable);
+        else title->setCheckState(Qt::Checked);
         table->setItem(row, 0, title);
         table->setItem(row, 1, new QTableWidgetItem(reference.url));
         table->setItem(row, 2,
@@ -7661,6 +7660,15 @@ void Window::importPodcastSubscriptions() {
         QDialogButtonBox::ActionRole);
     start_button->setObjectName(QStringLiteral("podcastImportStart"));
     start_button->setEnabled(fresh > 0);
+    connect(table, &QTableWidget::itemChanged, &dialog, [table, start_button](QTableWidgetItem*) {
+        for (int row = 0; row < table->rowCount(); ++row) {
+            if (table->item(row, 0)->checkState() == Qt::Checked) {
+                start_button->setEnabled(true);
+                return;
+            }
+        }
+        start_button->setEnabled(false);
+    });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, [&dialog] { dialog.reject(); });
     connect(start_button, &QPushButton::clicked, &dialog, [&dialog] { dialog.accept(); });
     layout->addWidget(buttons);
@@ -7670,19 +7678,15 @@ void Window::importPodcastSubscriptions() {
                          .arg(fresh));
     if (dialog.exec() != QDialog::Accepted) return;
     podcast_import_queue_.clear();
-    for (const auto& reference : references)
-        if (!known.count(reference.url)) podcast_import_queue_ << reference.url;
+    for (int row = 0; row < table->rowCount(); ++row)
+        if (table->item(row, 0)->checkState() == Qt::Checked)
+            podcast_import_queue_ << references[row].url;
     podcast_import_total_ = static_cast<int>(podcast_import_queue_.size());
     podcast_import_added_ = 0;
     podcast_import_failed_ = 0;
     podcast_import_running_ = false;
     statusBar()->showMessage(text("%1 Abo(s) werden importiert…", "Importing %1 subscription(s)…")
                                  .arg(podcast_import_total_));
-    // The chain subscribes one address after another and every subscribe would rewrite
-    // the complete subscription document, so the stores wait for the end of the chain
-    // (the template's subscriptionImport writes its document after each row, but its
-    // store is small; this catalogue carries every episode description).
-    podcasts_->suspend_store(true);
     startNextPodcastImport();
 }
 
@@ -7698,10 +7702,8 @@ void Window::startNextPodcastImport() {
         podcast_progress_->hide();
         setPodcastStatus(message);
         statusBar()->showMessage(message);
-        // One store and one list rebuild for the whole import run (see the suspend in the
-        // import handler); the closing count names the result.
-        podcasts_->suspend_store(false);
-        podcasts_->flush_store();
+        // subscribe() already committed each successful entry on the worker.
+        // Do not write the whole catalogue again on the UI thread.
         refreshPodcastViews();
         updatePodcastActions();
         return;
@@ -8794,9 +8796,12 @@ void Window::refreshLibrarySyncControls() {
                           : (policy.music == SyncMode::session ? 2 : 0);
         library_sync_mode_->setCurrentIndex(index);
     }
+    const auto mode = policy.music == SyncMode::mirror ? text("Spiegeln", "mirror")
+                    : policy.music == SyncMode::session ? text("Sitzung", "session")
+                    : text("Manuell", "manual");
     hint->setText(text("Gerät: %1 · Modus: %2 · Ordner: %3",
                        "Device: %1 · mode: %2 · folders: %3")
-                      .arg(key, sync_mode_name(policy.music))
+                      .arg(key, mode)
                       .arg(static_cast<qulonglong>(policy.folders.size())));
 }
 
@@ -10336,7 +10341,7 @@ void Window::enqueueSelected(bool play_next) {
         playAtIndex(0);
         return;
     }
-    const auto where = play_next ? playback_queue_.begin() + playback_index_ + 1 : playback_queue_.end();
+    const auto where = play_next ? playback_queue_.begin() + (playback_index_ + 1) : playback_queue_.end();
     playback_queue_.insert(where, entries.begin(), entries.end());
     updateQueuePanel();
     updatePlaybackActions();
@@ -10394,6 +10399,7 @@ bool Window::playAtIndex(int index, QIcon cover, int direction) {
             return false;
         }
     } catch (const std::exception& error) {
+        playback_journal_.reset();
         player_->stop();
         playback_poll_.stop();
         playback_paused_ = false;
@@ -10427,27 +10433,36 @@ void Window::togglePlaybackPause() {
     playback_pause_->setText(playback_paused_ ? text("Fortsetzen", "Resume") : text("Pause", "Pause"));
     updatePlaybackActions();
 }
-void Window::stopPlayback() {
-    // Stops keep the resume position; only finish() counts the play.
-    if (playback_journal_) playback_journal_->stop();
-    if (player_) player_->stop();
+void Window::closePlaybackTrack(bool completed) {
     playback_poll_.stop();
+    QString failure;
+    try {
+        if (playback_journal_ && player_ && player_->active()) {
+            if (completed) playback_journal_->finish();
+            else playback_journal_->update(player_->position_ms(), player_->duration_ms(), player_->playing());
+            playback_journal_->stop();
+        }
+    } catch (const std::exception& error) {
+        // A failed checkpoint must not escape a Qt callback or prevent saving
+        // the independent queue file on shutdown.
+        playback_journal_.reset();
+        failure = user_error_text(error, english_);
+    }
+    if (player_) player_->stop();
     playback_paused_ = false;
     playback_pause_->setText(text("Pause", "Pause"));
+    if (!failure.isEmpty())
+        QMessageBox::warning(this, text("Wiedergabeposition nicht gespeichert", "Playback position could not be saved"), failure);
+}
+void Window::stopPlayback() {
+    closePlaybackTrack(false);
     playback_current_.reset(); playback_queue_.clear(); playback_index_ = -1;
     updateQueuePanel();
     updatePlaybackActions();
     statusBar()->showMessage(text("Wiedergabe gestoppt", "Playback stopped"), 4000);
 }
 void Window::finishPlayback() {
-    if (playback_journal_) {
-        playback_journal_->finish();
-        playback_journal_->stop();
-    }
-    if (player_) player_->stop();
-    playback_poll_.stop();
-    playback_paused_ = false;
-    playback_pause_->setText(text("Pause", "Pause"));
+    closePlaybackTrack(true);
     // app.py:1015-1018: the end of a title continues with the next one; the last
     // title ends the queue.
     if (playback_index_ >= 0 && playback_index_ + 1 < static_cast<int>(playback_queue_.size())) {
@@ -10469,7 +10484,12 @@ void Window::pollPlayback() {
     const auto position = player_->position_ms();
     const auto duration = player_->duration_ms();
     const bool playing = player_->playing();
-    playback_journal_->update(position, duration, playing);
+    try {
+        playback_journal_->update(position, duration, playing);
+    } catch (const std::exception& error) {
+        statusBar()->showMessage(text("Wiedergabeposition nicht gespeichert: ", "Could not save playback position: ") +
+                                 user_error_text(error, english_), 8000);
+    }
     refreshPlaybackBar();
     // The device reports "stopped" once the file reached its end.
     if (!playing && !playback_paused_ && duration > 0 && position + 750 >= duration) finishPlayback();
@@ -10586,23 +10606,26 @@ void Window::addToPlaylist() {
 }
 void Window::removeFromPlaylist() {
     const auto rows = selectedModelRows();
+    const auto* selected = library_playlists_ && library_playlists_->isVisible()
+                               ? library_playlists_->currentItem() : nullptr;
     std::vector<std::filesystem::path> files;
+    std::set<std::string> episodes;
     QString start = QDir::homePath();
     for (const auto row : rows) {
         const auto* track = tracks_->track(row);
-        if (!track || !track->local_path) continue;
+        if (!track) continue;
+        if (selected && !track->episode_key.empty()) episodes.insert(track->episode_key);
+        if (!track->local_path) continue;
         if (files.empty()) start = QFileInfo(path(*track->local_path)).absolutePath();
         files.push_back(*track->local_path);
     }
-    if (files.empty()) {
+    if (files.empty() && episodes.empty()) {
         statusBar()->showMessage(text("Die Auswahl enthält keine lokalen Dateien.",
                                       "The selection has no local files."), 5000);
         return;
     }
     // A stored local playlist is edited directly; the file chooser below is
     // reserved for an external M3U. Never redirect a local edit to another list.
-    const auto* selected = library_playlists_ && library_playlists_->isVisible()
-                               ? library_playlists_->currentItem() : nullptr;
     if (selected) {
         if (selected->data(Qt::UserRole + 2).toBool()) {
             editPlaylistRules(); return;
@@ -10617,10 +10640,20 @@ void Window::removeFromPlaylist() {
         for (const auto& file : files) removed.insert(PlaybackStore::key(file));
         for (const auto& playlist : store.all()) if (playlist.id == id) {
             auto document = QJsonDocument::fromJson(QByteArray::fromStdString(playlist.payload)).object();
-            QJsonArray kept;
-            for (const auto& file : document.value(QStringLiteral("local_paths")).toArray())
-                if (!removed.contains(PlaybackStore::key(fs_path(file.toString())))) kept.append(file);
-            document.insert(QStringLiteral("local_paths"), kept);
+            // Mixed iTunes playlists also contain archived episodes with no
+            // local file. Remove their identities while preserving member order.
+            for (const auto& field : {QStringLiteral("local_paths"), QStringLiteral("itunes_members")}) {
+                if (!document.value(field).isArray()) continue;
+                QJsonArray kept;
+                for (const auto& entry : document.value(field).toArray()) {
+                    const auto value = entry.toString();
+                    const bool drop = value.startsWith("itunes:episode:")
+                        ? episodes.contains(value.toStdString())
+                        : removed.contains(PlaybackStore::key(fs_path(value)));
+                    if (!drop) kept.append(entry);
+                }
+                document.insert(field, kept);
+            }
             document.insert(QStringLiteral("playlist_id"), static_cast<qint64>(id));
             if (!store.save(QJsonDocument(document).toJson(QJsonDocument::Compact).toStdString(), error))
                 QMessageBox::warning(this, text("Playlist", "Playlist"), QString::fromStdString(error));
@@ -11373,10 +11406,10 @@ void Window::showPodcastDownloads() {
     auto* hint = new QLabel;
     hint->setObjectName(QStringLiteral("podcastDownloadsHint"));
     hint->setWordWrap(true);
-    hint->setText(text("Heruntergeladene Folgen dieses Katalogs. „Download entfernen“ "
-                       "löscht nur die Datei auf dem PC; ein Titel auf dem iPod bleibt.",
-                       "Downloaded episodes of this catalogue. \"Remove download\" deletes the "
-                       "file on the PC only; a track on the iPod stays."));
+    hint->setText(text("„Download entfernen“ löscht nur Dateien aus dem Download-Ordner von DeinTunes. "
+                       "Importierte Originale, gemeinsam genutzte Dateien und iPod-Kopien bleiben erhalten.",
+                       "“Remove download” only deletes files from the DeinTunes download folder. "
+                       "Imported originals, shared files and iPod copies are kept."));
     layout->addWidget(hint);
     auto* table = new QTableWidget(0, 3);
     table->setObjectName(QStringLiteral("podcastDownloadsTable"));

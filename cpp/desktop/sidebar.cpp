@@ -1082,15 +1082,20 @@ void Sidebar::refreshDeviceImage() {
 QString Sidebar::summaryText() const {
     // sidebar.py:205: the summary line without a device.
     if (device_name_.isEmpty()) return text("— Titel · — Stunden", "— tracks · — hours");
-    // sidebar.py:832-846 converts the playtime into hours.
+    const auto songs = grouped(tracks_, english_);
+    const auto count = english_ && tracks_ == 1 ? QStringLiteral("1 track")
+                                                : songs + text(" Titel", " tracks");
+    if (duration_ms_ <= 0) return count;
+    if (duration_ms_ < 60000) return count + text(" · < 1 Min.", " · < 1 min");
+    if (duration_ms_ < 3600000)
+        return count + text(" · %1 Min.", " · %1 min").arg(duration_ms_ / 60000);
+    if (duration_ms_ == 3600000) return count + text(" · 1 Stunde", " · 1 hour");
     const double hours = static_cast<double>(duration_ms_) / 3600000.0;
     QString hours_text;
     if (hours >= 100.0) hours_text = grouped(static_cast<qint64>(std::llround(hours)), english_);
     else if (hours >= 10.0) hours_text = QString::number(static_cast<qint64>(std::llround(hours)));
-    else if (hours >= 1.0) hours_text = number_locale(english_).toString(hours, 'f', 1);
-    else hours_text = QStringLiteral("0");
-    const QString songs = tracks_ != 0 ? grouped(tracks_, english_) : QStringLiteral("0");
-    return fill(text("{v0} Titel · {v1} Stunden", "{v0} tracks · {v1} hours"), {songs, hours_text});
+    else hours_text = number_locale(english_).toString(hours, 'f', 1);
+    return count + text(" · %1 Stunden", " · %1 hours").arg(hours_text);
 }
 
 QString Sidebar::tagFixText() const {
