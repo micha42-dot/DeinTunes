@@ -5,17 +5,20 @@
 #include <algorithm>
 #include <cstddef>
 #include <ctime>
+#include <limits>
 
 namespace deintunes::desktop::qt {
 namespace {
 
 // A child index carries its feed and episode row in the internal pointer, so an
 // index describes a location in the catalogue and never a reference into it.
-constexpr quintptr k_child_marker = quintptr(1) << 32;
+// Qt row numbers are non-negative ints. Keep all 31 bits for each row so
+// episode 65536 cannot set a bit in the feed number.
+constexpr quintptr k_child_marker = quintptr(1) << 62;
 // The description row below an episode carries one more bit.
-constexpr quintptr k_description_marker = quintptr(1) << 33;
-constexpr int k_feed_shift = 16;
-constexpr quintptr k_row_mask = 0xFFFF;
+constexpr quintptr k_description_marker = quintptr(1) << 63;
+constexpr int k_feed_shift = 31;
+constexpr quintptr k_row_mask = (quintptr(1) << k_feed_shift) - 1;
 
 quintptr child_id(int feed_row, int episode_row) {
     return k_child_marker | (static_cast<quintptr>(feed_row) << k_feed_shift) |
@@ -29,14 +32,43 @@ quintptr description_id(int feed_row, int episode_row) {
 // The episode's file is available: downloaded on this PC or already transferred to the
 // device. "Geladene Podcasts" lists exactly these rows, and the play glyph starts them.
 bool loaded_episode(const PodcastEpisode& episode) {
-    return episode.status == std::string(podcast_status_downloaded) ||
-           episode.status == std::string(podcast_status_on_ipod) ||
+    return episode.status == podcast_status_downloaded ||
+           episode.status == podcast_status_on_ipod ||
            !episode.downloaded_path.empty();
 }
 
 } // namespace
 
 PodcastTreeModel::PodcastTreeModel(QObject* parent) : QAbstractItemModel(parent) {}
+
+void PodcastTreeModel::prepareSearch() {
+    episode_terms_.clear();
+    if (search_.isEmpty()) return;
+    const auto terms = search_.split(' ', Qt::SkipEmptyParts);
+    episode_terms_.reserve(feeds_.size());
+    for (const auto& show : feeds_) {
+        const auto text = QString::fromStdString(show.title + " " + show.author).toCaseFolded();
+        auto& remaining = episode_terms_.emplace_back();
+        for (const auto& term : terms)
+            if (!text.contains(term)) remaining.append(term);
+    }
+}
+
+bool PodcastTreeModel::matchesEpisode(int feed, int row) const {
+    const auto& episodes = feeds_[feed].episodes;
+    const auto& episode = episodes[row];
+    if ((unplayed_only_ || presentation_ == PodcastPresentation::unplayed) &&
+        podcast_episode_is_listened(episode)) return false;
+    if (presentation_ == PodcastPresentation::loaded && !loaded_episode(episode)) return false;
+    if (episode_terms_.empty() || episode_terms_[feed].isEmpty()) return true;
+    auto& titles = search_titles_[feed];
+    if (titles.empty()) titles.resize(episodes.size());
+    auto& title = titles[row];
+    if (title.isNull()) title = QString::fromStdString(episode.title).toCaseFolded();
+    for (const auto& term : episode_terms_[feed])
+        if (!title.contains(term)) return false;
+    return true;
+}
 
 const std::vector<int>& PodcastTreeModel::visibleEpisodes(int feed_row) const {
     static const std::vector<int> empty;
@@ -46,30 +78,17 @@ const std::vector<int>& PodcastTreeModel::visibleEpisodes(int feed_row) const {
     auto& rows = cached.emplace();
     const auto& episodes = feeds_[static_cast<std::size_t>(feed_row)].episodes;
     rows.reserve(episodes.size());
-    // The "unplayed" presentation filters by itself; the tree only when the
-    // "Nur ungespielte Folgen" checkbox is on. "Geladen" keeps the episodes whose file
-    // is available - downloaded on this PC or already on the device.
-    const bool only_unplayed =
-        unplayed_only_ || presentation_ == PodcastPresentation::unplayed;
-    const bool only_loaded = presentation_ == PodcastPresentation::loaded;
-    for (std::size_t index = 0; index < episodes.size(); ++index) {
-        if (only_unplayed && podcast_episode_is_listened(episodes[index])) continue;
-        if (only_loaded && !loaded_episode(episodes[index])) continue;
-        if (!search_terms_.isEmpty()) {
-            const auto& show = feeds_[static_cast<std::size_t>(feed_row)];
-            const auto haystack = QString::fromStdString(show.title + " " + show.author + " " + episodes[index].title).toCaseFolded();
-            if (std::any_of(search_terms_.begin(), search_terms_.end(), [&](const auto& term) { return !haystack.contains(term); })) continue;
-        }
-        rows.push_back(static_cast<int>(index));
-    }
+    for (int index = 0; index < static_cast<int>(episodes.size()); ++index)
+        if (matchesEpisode(feed_row, index)) rows.push_back(index);
     return rows;
 }
 
 void PodcastTreeModel::rebuildShows() {
     visible_shows_.clear();
+    if (presentation_ != PodcastPresentation::shows) return;
     for (int row = 0; row < static_cast<int>(feeds_.size()); ++row) {
         if (show_only_ >= 0 && row != show_only_) continue;
-        if (!search_terms_.isEmpty() && visibleEpisodes(row).empty()) continue;
+        if (!search_.isEmpty() && visibleEpisodes(row).empty()) continue;
         visible_shows_.push_back(row);
     }
 }
@@ -78,11 +97,18 @@ void PodcastTreeModel::search(const QString& text) {
     const auto next = text.simplified().toCaseFolded();
     if (next == search_) return;
     beginResetModel();
-    search_ = next; search_terms_ = search_.split(' ', Qt::SkipEmptyParts);
+    search_ = next;
+    prepareSearch();
     visible_.clear(); visible_.resize(feeds_.size());
     fetched_.assign(feeds_.size(), 0); description_fetched_.clear(); expanded_cards_.clear();
     rebuildShows(); rebuildLatest();
     endResetModel();
+}
+
+bool PodcastTreeModel::earlier(EpisodeKey left, EpisodeKey right) const {
+    const auto a = feeds_[left.first].episodes[left.second].pub_date;
+    const auto b = feeds_[right.first].episodes[right.second].pub_date;
+    return a == b ? left < right : a > b;
 }
 
 void PodcastTreeModel::rebuildLatest() {
@@ -90,31 +116,30 @@ void PodcastTreeModel::rebuildLatest() {
     // A grouped show never reads this flat order. Defer the catalogue-wide sort
     // until a flat presentation actually needs it.
     if (presentation_ == PodcastPresentation::shows) return;
-    // "Neueste Podcasts" range: the page offers 7/14/90/365 days or every episode.
-    const bool has_range = presentation_ == PodcastPresentation::latest && latest_days_ > 0;
-    const auto newest = has_range
-                            ? static_cast<double>(std::time(nullptr) - latest_days_ * 86400)
-                            : 0.0;
-    for (int feed = 0; feed < static_cast<int>(feeds_.size()); ++feed)
-        for (const auto episode : visibleEpisodes(feed)) {
-            if (has_range &&
-                feeds_[static_cast<std::size_t>(feed)]
-                        .episodes[static_cast<std::size_t>(episode)]
-                        .pub_date < newest)
-                continue;
-            latest_.emplace_back(feed, episode);
+    const auto sorted = [this](EpisodeKey a, EpisodeKey b) { return earlier(a, b); };
+    const std::int64_t cutoff = presentation_ == PodcastPresentation::latest && latest_days_ > 0
+        ? std::time(nullptr) - latest_days_ * 86400LL : std::numeric_limits<std::int64_t>::min();
+    if (!indexed_since_ || *indexed_since_ > cutoff) {
+        // A small download list should not require sorting the whole catalogue.
+        if (presentation_ == PodcastPresentation::loaded) {
+            for (int feed = 0; feed < static_cast<int>(feeds_.size()); ++feed)
+                for (const auto episode : visibleEpisodes(feed)) latest_.emplace_back(feed, episode);
+            std::sort(latest_.begin(), latest_.end(), sorted);
+            return;
         }
-    // Newest first - the reference's sort(1, DescendingOrder). Equal stamps keep
-    // the catalogue order, which stable_sort guarantees.
-    const auto date_of = [this](const std::pair<int, int>& row) {
-        return feeds_[static_cast<std::size_t>(row.first)]
-            .episodes[static_cast<std::size_t>(row.second)]
-            .pub_date;
-    };
-    std::stable_sort(latest_.begin(), latest_.end(),
-                     [&date_of](const auto& left, const auto& right) {
-                         return date_of(left) > date_of(right);
-                     });
+        chronological_.clear();
+        for (int feed = 0; feed < static_cast<int>(feeds_.size()); ++feed) {
+            const auto& episodes = feeds_[feed].episodes;
+            for (int row = 0; row < static_cast<int>(episodes.size()); ++row)
+                if (episodes[row].pub_date >= cutoff) chronological_.emplace_back(feed, row);
+        }
+        std::sort(chronological_.begin(), chronological_.end(), sorted);
+        indexed_since_ = cutoff;
+    }
+    for (const auto& [feed, row] : chronological_) {
+        if (feeds_[feed].episodes[row].pub_date < cutoff) break;
+        if (matchesEpisode(feed, row)) latest_.emplace_back(feed, row);
+    }
 }
 
 const QString& PodcastTreeModel::plainDescription(int feed_row, int episode_row) const {

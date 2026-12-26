@@ -145,6 +145,10 @@ public:
     const std::vector<int>& visibleEpisodes(int feed_row) const;
 
 private:
+    using EpisodeKey = std::pair<int, int>;
+    void prepareSearch();
+    bool matchesEpisode(int feed, int episode) const;
+    bool earlier(EpisodeKey left, EpisodeKey right) const;
     void rebuildLatest();
     void rebuildShows();
     QModelIndex showIndex(int feed_row) const;
@@ -159,19 +163,28 @@ private:
     std::vector<PodcastFeed> feeds_;
     std::vector<int> visible_shows_;
     QString search_;
-    QStringList search_terms_;
+    // Terms left over after matching the show and author once per feed.
+    std::vector<QStringList> episode_terms_;
+    mutable std::vector<std::vector<QString>> search_titles_;
     // Computed once per filter/catalogue, not once per index/parent/rowCount call.
     mutable std::vector<std::optional<std::vector<int>>> visible_;
     // All visible episodes across the subscriptions, newest first; the `latest`
     // presentation is exactly this list.
-    std::vector<std::pair<int, int>> latest_;
+    std::vector<EpisodeKey> latest_;
+    // Reuse publication order while typing or narrowing the date range.
+    std::vector<EpisodeKey> chronological_;
+    std::optional<std::int64_t> indexed_since_;
     // Shows whose children are announced; `replace` and a filter change clear it.
     // The value counts the episodes already materialised, so "mehr laden" can add the
     // next page without rebuilding the rows above.
     std::vector<int> fetched_;
-    // Converted notes per (feed, episode); an empty optional was not needed yet. Sized
-    // in replace(), so a catalogue reload starts from a clean cache.
-    mutable std::vector<std::vector<std::optional<QString>>> plain_;
+    struct Notes {
+        QString text;
+        bool has_details = false;
+    };
+    // Allocate each show's note slots only when one of its rows is displayed.
+    mutable std::vector<std::vector<std::optional<Notes>>> plain_;
+    mutable std::vector<std::optional<QString>> summaries_;
     // The (feed, episode) rows whose description was materialised.
     std::set<std::pair<int, int>> description_fetched_;
     // The card rows whose notes the user expanded ("mehr"/"weniger").

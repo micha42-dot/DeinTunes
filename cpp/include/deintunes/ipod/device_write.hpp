@@ -74,6 +74,9 @@ struct TransferCommitRequest {
     std::vector<ArtworkFile> artwork;                 // written before the database
     std::span<const std::uint8_t> expected_source;    // decoded database the draft was made from
     std::vector<std::string> remove_locations;       // unreferenced payloads, after the database swap
+    // For append-only cover batches, require unchanged ArtworkDB bytes and
+    // fresh shard names under the writer lock. An empty snapshot means absent.
+    std::optional<std::vector<std::uint8_t>> expected_artwork;
 };
 struct TransferCommitResult {
     std::filesystem::path backup, database;

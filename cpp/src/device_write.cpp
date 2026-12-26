@@ -462,9 +462,21 @@ TransferCommitResult commit_transfer(const DeviceInfo& device, const TransferCom
         check(stop);
         if (file.bytes.size() > 512ULL * 1024 * 1024)
             throw std::invalid_argument("Artwork file exceeds the size limit: " + file.filename);
-        const auto target = device.ipod_control / "Artwork" / artwork_basename(file.filename);
+        const auto name = artwork_basename(file.filename);
+        const auto target = device.ipod_control / "Artwork" / name;
+        check_media_path(device.root, std::filesystem::path("iPod_Control") / "Artwork" / name);
         if (!artwork_seen.insert(target).second)
             throw std::invalid_argument("Duplicate artwork filename: " + file.filename);
+        if (request.expected_artwork) {
+            if (name == "ArtworkDB") {
+                const auto& expected = *request.expected_artwork;
+                if (expected.empty() ? std::filesystem::exists(target)
+                                     : read_bytes(target, expected.size()) != expected)
+                    throw std::runtime_error("ArtworkDB changed. Reload the iPod and retry the transfer.");
+            } else if (std::filesystem::exists(target)) {
+                throw std::runtime_error("Refusing to overwrite an existing artwork shard: " + name);
+            }
+        }
         artwork_targets.push_back(target);
     }
 
