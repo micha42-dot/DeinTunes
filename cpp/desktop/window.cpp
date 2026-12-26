@@ -4079,22 +4079,14 @@ void Window::importItunesLibrary(const QString& file, bool podcasts_only) {
         return;
     }
     const auto source = fs_path(file), directory = localLibraryDirectory();
-    QProgressDialog progress(text("iTunes-Mediathek wird auf diesen PC importiert…", "Importing iTunes library to this PC…"),
-                             {}, 0, 0, this);
-    progress.setCancelButton(nullptr);
-    progress.setWindowModality(Qt::ApplicationModal);
+    const auto title = podcasts_only
+        ? text("iTunes-Podcasts werden importiert…", "Importing iTunes podcasts…")
+        : text("iTunes-Mediathek wird importiert…", "Importing iTunes library…");
     last_error_.clear();
     try {
-        auto job = std::async(std::launch::async, [source,directory,podcasts_only] {
-            return import_itunes_library(source,directory,podcasts_only);
+        const auto result = run_background_operation(this, title, [source, directory, podcasts_only] {
+            return import_itunes_library(source, directory, podcasts_only);
         });
-        QTimer ready;
-        connect(&ready, &QTimer::timeout, &progress, [&] {
-            if (job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) progress.accept();
-        });
-        ready.start(40);
-        progress.exec();
-        const auto result = job.get();
         if (result.feeds && podcast_local_) {
             std::string error;
             if (!podcasts_->open_local(directory,error)) throw std::runtime_error(error);
@@ -9164,6 +9156,7 @@ SyncPlaylistDiscovery Window::scanPlaylists(const std::vector<MediaFolderEntry>&
     QTimer::singleShot(400, &dialog, [&] { if (!stop.stop_requested()) dialog.show(); });
     poll.start(30);
     wait.exec();
+    poll.stop();
     auto discovery = task.get();
     if (stop.stop_requested()) {
         discovery.incomplete = true;
@@ -9471,6 +9464,7 @@ std::optional<LibrarySyncOutcome> Window::librarySyncPreview(QString* error) {
             });
             ready.start(25);
             if (progress.exec() != QDialog::Accepted) cancel.request_stop();
+            ready.stop();
             outcome = job.get();
             if (stop.stop_requested()) return std::nullopt;
             if (outcome.ok()) library_session_ = std::move(session);

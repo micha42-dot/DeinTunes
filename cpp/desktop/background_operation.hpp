@@ -2,10 +2,10 @@
 #pragma once
 #include <QDialog>
 #include <QProgressBar>
-#include <QTimer>
+#include <QThread>
 #include <QVBoxLayout>
-#include <chrono>
 #include <future>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -35,13 +35,15 @@ std::invoke_result_t<Operation> run_background_operation(
     bar->setRange(0, 0);
     bar->setTextVisible(false);
     layout->addWidget(bar);
-    auto task = std::async(std::launch::async, std::move(operation));
-    QTimer poll;
-    QObject::connect(&poll, &QTimer::timeout, &progress, [&] {
-        if (task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) progress.accept();
-    });
-    poll.start(25);
+    // Signal completion once. A later modal dialog must never poll a future
+    // after get() has consumed it.
+    std::packaged_task<std::invoke_result_t<Operation>()> task(std::move(operation));
+    auto result = task.get_future();
+    std::unique_ptr<QThread> worker(QThread::create(std::move(task)));
+    QObject::connect(worker.get(), &QThread::finished, &progress, &QDialog::accept, Qt::QueuedConnection);
+    worker->start();
     progress.exec();
-    return task.get();
+    worker->wait();
+    return result.get();
 }
 }

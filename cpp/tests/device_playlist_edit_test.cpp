@@ -10,10 +10,13 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QDateTime>
+#include <QTimer>
 #include <QTimeZone>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <chrono>
+#include <future>
 #include <iostream>
 #include <set>
 #include <thread>
@@ -152,6 +155,7 @@ void background_write_checks() {
 #endif
     const auto gui_thread = std::this_thread::get_id();
     bool heartbeat_seen = false, close_refused = false;
+    std::promise<void> dialog_checked;
     QTimer heartbeat;
     QObject::connect(&heartbeat, &QTimer::timeout, [&] {
         heartbeat_seen = std::this_thread::get_id() == gui_thread;
@@ -159,11 +163,17 @@ void background_write_checks() {
             if (modal->objectName() != QLatin1String("backgroundOperationDialog")) return;
             modal->reject();
             close_refused = modal->isVisible();
+            heartbeat.stop();
+            dialog_checked.set_value();
         }
     });
     heartbeat.start(0);
-    const auto result = run_background_operation(nullptr, "Saving playlist", [root, original, gui_thread] {
+    const auto result = run_background_operation(nullptr, "Saving playlist",
+            [root, original, gui_thread, checked = dialog_checked.get_future()] {
         require(std::this_thread::get_id() != gui_thread, "Playlist I/O still runs on the GUI thread");
+        // Even a fast write must leave time for the test to try closing the dialog.
+        require(checked.wait_for(std::chrono::seconds(5)) == std::future_status::ready,
+                "The progress dialog did not process events during the write");
         const auto db = ipod::read_database(original);
         auto payload = device_playlist_payload(db, 100);
         payload.insert("Title", "Saved on worker");

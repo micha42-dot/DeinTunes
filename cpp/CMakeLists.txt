@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(DeinTunesCore VERSION 0.2.0 LANGUAGES C CXX)
+project(DeinTunesCore VERSION 0.2.1 LANGUAGES C CXX)
 # No C++ module units are used; the portable Clang toolchain has no separate
 # clang-scan-deps binary. Ordinary header dependency tracking remains enabled.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
@@ -106,7 +106,7 @@ if(DEINTUNES_BUILD_DESKTOP)
         # find fonts. Use the same real glyphs for layout checks on every host.
         set(_deintunes_offscreen "QT_QPA_PLATFORM=offscreen;QT_QPA_FONTDIR=${CMAKE_CURRENT_SOURCE_DIR}/../native/src/iopenpod/assets/fonts")
         add_executable(qt-window-tests tests/qt_window_test.cpp)
-        target_link_libraries(qt-window-tests PRIVATE deintunes_qt_view Qt6::Test)
+        target_link_libraries(qt-window-tests PRIVATE deintunes_qt_view Qt6::Test deintunes_zlib)
         add_test(NAME qt-viewer-state-and-models COMMAND qt-window-tests --viewer)
         add_test(NAME qt-playlist-sync-review COMMAND qt-window-tests --playlist-sync)
         if(WIN32)
@@ -120,6 +120,8 @@ if(DEINTUNES_BUILD_DESKTOP)
         add_test(NAME qt-podcast-batch-download COMMAND qt-window-tests --podcast-batch)
         add_test(NAME qt-podcast-import-selection COMMAND qt-window-tests --podcast-import)
         add_test(NAME qt-itunes-location-preview COMMAND qt-window-tests --itunes-locations)
+        add_test(NAME qt-itunes-library-import COMMAND qt-window-tests --itunes)
+        set_tests_properties(qt-itunes-library-import PROPERTIES ENVIRONMENT "${_deintunes_offscreen}" TIMEOUT 60)
         set_tests_properties(qt-viewer-state-and-models qt-playlist-sync-review qt-smart-playlist-window qt-mixed-playlist-window
                              qt-library-cover-window qt-podcast-series-window qt-podcast-batch-download qt-podcast-import-selection qt-itunes-location-preview
                              PROPERTIES ENVIRONMENT "${_deintunes_offscreen}")

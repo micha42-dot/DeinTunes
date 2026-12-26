@@ -5,6 +5,7 @@
 #include "window.hpp"
 #include "album_fixture.hpp"
 #include "host_index_fixture.hpp"
+#include "itunes_fixture.hpp"
 #include "itunes_library.hpp"
 #include "playback_fixture.hpp"
 #include "library_sync_exec.hpp"
@@ -3933,6 +3934,113 @@ void podcast_batch_workflow() {
     for (const auto& ep : cleared.front().episodes)
         require(ep.downloaded_path.empty() && ep.listened_override == true, "Batch removal lost listening state");
 }
+
+void import_itunes_in_window(Window& window, const QString& source, bool podcasts_only) {
+    QString report, warning;
+    QPointer<QMessageBox> pending;
+    QTimer dismiss;
+    QObject::connect(&dismiss, &QTimer::timeout, &window, [&] {
+        auto* message = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (!message || message == pending) return;
+        pending = message;
+        if (message->icon() == QMessageBox::Information) report = message->text();
+        else warning = message->text();
+        // Keep the nested event loop alive for several worker polling intervals.
+        // Closing immediately would hide a timer accessing an already consumed future.
+        QTimer::singleShot(200, message, &QDialog::accept);
+    });
+    dismiss.start(15);
+    if (podcasts_only) window.importItunesLibrary(source, true);
+    else window.openDatabase(source);
+    settle(window);
+    if (!warning.isEmpty()) throw std::runtime_error(warning.toStdString());
+    if (!window.lastError().isEmpty()) throw std::runtime_error(window.lastError().toStdString());
+    require(!report.isEmpty(), "The library import produced no result");
+    std::cout << report.toStdString() << '\n';
+}
+
+void itunes_window_workflow(QString source) {
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create temporary library");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    const auto directory = fs_path(profile.filePath("data/library"));
+    const bool fixture = source.isEmpty();
+    if (fixture) {
+        source = profile.filePath("iTunes Library.itl");
+        const auto bytes = itunes_fixture::full_library(fs_path(profile.filePath("Artist/Song #1.mp3")));
+        QFile file(source);
+        require(file.open(QIODevice::WriteOnly) &&
+                file.write(bytes.data(), bytes.size()) == static_cast<qint64>(bytes.size()),
+                "Cannot create the iTunes library fixture");
+    }
+
+    std::size_t feed_count = 0, episode_count = 0;
+    int playlist_count = 0;
+    for (bool restart : {false, true}) {
+        Window window(false);
+        if (restart) {
+            require(window.busy(), "The imported PC collection was not restored on startup");
+            // Start the second import while the previous index is still opening.
+        } else {
+            window.show();
+            settle(window);
+        }
+        import_itunes_in_window(window, source, false);
+        const auto feeds = load_local_subscriptions(directory);
+        std::size_t episodes = 0;
+        for (const auto& feed : feeds) episodes += feed.episodes.size();
+        auto* playlists = window.findChild<QListWidget*>("libraryPlaylists");
+        window.findChild<QPushButton*>("libraryLocal6")->click();
+        settle(window);
+        auto* table = window.findChild<QTableView*>("libraryTable");
+        if (fixture) {
+            require(feeds.size() == 1 && episodes == 2 && playlists->count() == 1,
+                    "The ITL import lost or duplicated podcasts or playlists");
+            playlists->setCurrentRow(0);
+            settle(window);
+            const auto title = window.trackModel()->columnOf(TrackModel::Column::title);
+            require(table->model()->rowCount() == 2 &&
+                    table->model()->index(0, title).data().toString() == "Episode" &&
+                    table->model()->index(1, title).data().toString() == "Song",
+                    "The imported playlist lost its episode, song or ordering");
+        }
+        if (restart) {
+            require(episodes == episode_count && feeds.size() == feed_count && playlists->count() == playlist_count,
+                    "Importing the same ITL after restart changed library counts");
+        } else {
+            feed_count = feeds.size();
+            episode_count = episodes;
+            playlist_count = playlists->count();
+            int largest = 0;
+            for (int i = 0; i < playlist_count; ++i) {
+                playlists->setCurrentRow(i);
+                largest = std::max(largest, table->model()->rowCount());
+            }
+            std::cout << "Saved feeds: " << feed_count << ", saved episodes: " << episodes << '\n'
+                      << "Visible playlists: " << playlist_count << ", largest: " << largest << '\n';
+            window.findChild<QPushButton*>("headerBrand")->click();
+            settle(window);
+            require(window.currentPage() == kPageLibrary, "Home did not open the local music page");
+        }
+        window.close();
+    }
+
+    QTemporaryDir podcasts;
+    require(podcasts.isValid(), "Cannot create temporary podcast library");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", podcasts.path().toUtf8());
+    Window window(false);
+    window.show();
+    settle(window);
+    import_itunes_in_window(window, source, true);
+    const auto library = fs_path(podcasts.filePath("data/library"));
+    const auto feeds = load_local_subscriptions(library);
+    std::size_t episodes = 0;
+    for (const auto& feed : feeds) episodes += feed.episodes.size();
+    require(feeds.size() == feed_count && episodes == episode_count &&
+            !std::filesystem::exists(library / "media-index.sqlite3"),
+            "Podcast-only import changed podcast counts or created a music index");
+    window.close();
+}
 }
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
@@ -3955,53 +4063,8 @@ int main(int argc, char** argv) {
         {QStringLiteral("--podcast-batch"), podcast_batch_workflow},
     };
     try {
-        if (requested == "--itunes" && application.arguments().size() == 3) {
-            QTemporaryDir profile;
-            require(profile.isValid(),"Cannot create temporary library");
-            qputenv("PODSYNC_NATIVE_DATA_DIR",profile.path().toUtf8());
-            Window window(false); window.show(); settle(window);
-            QString report;
-            QTimer dismiss;
-            QObject::connect(&dismiss,&QTimer::timeout,&window,[&] {
-                if (auto* message = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
-                    report = message->text();
-                    message->accept();
-                }
-            });
-            dismiss.start(30);
-            window.openDatabase(application.arguments().at(2)); settle(window);
-            if (!window.lastError().isEmpty()) throw std::runtime_error(window.lastError().toStdString());
-            require(!report.isEmpty(),"The library import produced no result");
-            std::cout << report.toStdString() << '\n';
-            const auto directory = fs_path(profile.filePath("data/library"));
-            const auto feeds = load_local_subscriptions(directory);
-            size_t episodes = 0;
-            for (const auto& feed : feeds) episodes += feed.episodes.size();
-            std::cout << "Saved feeds: " << feeds.size() << ", saved episodes: " << episodes << '\n';
-            auto* playlists = window.findChild<QListWidget*>("libraryPlaylists");
-            window.findChild<QPushButton*>("libraryLocal6")->click(); settle(window);
-            int largest = 0;
-            for (int i=0; i<playlists->count(); ++i) {
-                playlists->setCurrentRow(i);
-                largest = std::max(largest,window.findChild<QTableView*>("libraryTable")->model()->rowCount());
-            }
-            std::cout << "Visible playlists: " << playlists->count() << ", largest: " << largest << '\n';
-            window.findChild<QPushButton*>("headerBrand")->click(); settle(window);
-            require(window.currentPage()==kPageLibrary,"Home did not open the local music page");
-            window.close();
-            Window reopened(false);
-            require(reopened.busy(),"The imported PC collection was not restored on startup");
-            report.clear();
-            reopened.openDatabase(application.arguments().at(2));
-            settle(reopened);
-            require(!report.isEmpty() && reopened.lastError().isEmpty(),
-                    "Opening the ITL while restoring the previous PC collection failed");
-            const auto again = load_local_subscriptions(directory);
-            size_t repeated = 0;
-            for (const auto& feed : again) repeated += feed.episodes.size();
-            require(repeated == episodes && again.size()==feeds.size() &&
-                    reopened.findChild<QListWidget*>("libraryPlaylists")->count()==playlists->count(),
-                    "Importing the same ITL after restart duplicated library entries");
+        if (requested == "--itunes" && application.arguments().size() <= 3) {
+            itunes_window_workflow(application.arguments().value(2));
             return 0;
         }
         for (const auto& [name, run] : workflows) {
