@@ -303,6 +303,20 @@ void checks() {
         art_request.artwork[0].bytes = Bytes(8, 0x22);
         (void)commit_transfer(art_info, art_request);
         require(read_file(artwork_dir / "F1061_1.ithmb") == Bytes(8, 0x22), "Artwork shard was not replaced");
+
+        const auto db = read_file(art.database);
+        const auto previous = read_file(artwork_dir / "ArtworkDB");
+        art_request.artwork.back().bytes = Bytes{4, 3, 2, 1};
+        art_request.expected_artwork = previous;
+        rejects([&] { commit_transfer(art_info, art_request); }, "A batch overwrote an occupied shard");
+        art_request.artwork.front().filename = "F1061_2.ithmb";
+        art_request.expected_artwork = Bytes{};
+        rejects([&] { commit_transfer(art_info, art_request); }, "A newly created ArtworkDB was overwritten");
+        art_request.expected_artwork = Bytes{1, 2, 3, 5};
+        rejects([&] { commit_transfer(art_info, art_request); }, "A changed ArtworkDB was overwritten");
+        require(read_file(art.database) == db && read_file(artwork_dir / "ArtworkDB") == previous &&
+                !std::filesystem::exists(artwork_dir / "F1061_2.ithmb"),
+                "A stale artwork request modified the device");
     }
 
     // A failure after the artwork write restores the previous shard and drops

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "deintunes/ipod/artwork_authoring.hpp"
 #include "deintunes/ipod/ithmb_codec.hpp"
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -118,6 +119,42 @@ void checks() {
         rejected({wrong}, "Wrong frame size was accepted");
     }
     rejected({targets[0], targets[0]}, "Duplicate target format was accepted");
+
+    // Keep an opaque trailer and a private field, and allocate across an ID
+    // that is in use even though it lies ahead of the stored counter.
+    auto old = read_artwork_database(draft.files.back().bytes);
+    old.root.children.at(0).children.at(0).children.at(0).header.at(16) = 3;
+    old.root.header.at(73) = 0xa5;
+    old.trailing_bytes = {12, 34, 56};
+    const auto original = write_artwork_database(old);
+    const auto db_file = device.ipod_control / "Artwork" / "ArtworkDB";
+    write_bytes(db_file, original);
+    CoverArtBatch batch(device);
+    require(batch.add(targets, 123) == 2 && batch.repeat(0) == 4,
+            "A cover batch failed to skip an existing image ID");
+    const std::array<std::uint64_t, 2> owners{42, 43};
+    const auto multiple = std::move(batch).finish(owners);
+    const auto joined = read_artwork_database(multiple.files.back().bytes);
+    const auto images = artwork_catalog(joined);
+    require(multiple.expected_source == original && joined.root.header.at(73) == 0xa5 &&
+            joined.trailing_bytes == old.trailing_bytes, "The batch dropped private ArtworkDB data");
+    require(images.images.size() == 3 && images.next_image_id == 5 && multiple.frames.size() == 1 &&
+            images.images.at(1).track_persistent_id == 42 && images.images.at(2).track_persistent_id == 43 &&
+            images.images.at(2).source_size == 123, "Shared payload lost its track records");
+    std::stop_source stop;
+    CoverArtBatch cancelled(device, original.size(), stop.get_token());
+    cancelled.add(targets);
+    stop.request_stop();
+    try {
+        (void)std::move(cancelled).finish(std::span(owners).first(1));
+        throw std::runtime_error("A cancelled cover batch was finalized");
+    } catch (const DatabaseError& error) {
+        require(error.code() == DatabaseErrorCode::cancelled, "Wrong cover cancellation error");
+    }
+    bool refused = false;
+    try { (void)next_artwork_image_id(device, original.size() - 1); }
+    catch (const std::exception&) { refused = true; }
+    require(refused, "Oversized existing ArtworkDB was treated as absent");
 }
 } // namespace
 

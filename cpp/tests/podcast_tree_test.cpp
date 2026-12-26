@@ -128,6 +128,9 @@ void checks() {
     const auto description = model.index(0, 0, first);
     require(description.isValid(), "the description index is valid");
     require(model.parent(description) == first, "the description hangs below its episode");
+    require(!model.hasChildren(description) && model.rowCount(description) == 0 &&
+                !model.index(0, 0, description).isValid() && !model.index(0, 0, model.index(0, 1, show)).isValid(),
+            "A description cannot contain itself and only the title column may own children");
     require(model.data(description, Qt::DisplayRole).toString() == QStringLiteral("Hello & welcome"),
             "the description is plain text");
     const auto description_place = model.location(description);
@@ -364,11 +367,114 @@ void checks() {
     require(!model.index(0, 0).isValid(), "an empty catalogue has no first row");
 }
 
+void large_show_checks() {
+    std::vector<PodcastFeed> feeds(1);
+    auto& show = feeds.front();
+    show.title = "Nachrichten";
+    show.author = "Köln";
+    constexpr int last = 65536;
+    show.episodes.resize(last + 1);
+    auto& end = show.episodes.back();
+    end.title = "Letzte Ausgabe";
+    end.description = "<p>Ein langer Tag</p>";
+    end.guid = "last";
+    end.downloaded_path = "C:/Podcasts/last.mp3";
+    PodcastTreeModel model;
+    model.replace(std::move(feeds));
+    model.fetchAll(0);
+    const auto parent = model.index(0, 0);
+    const auto episode = model.index(last, 0, parent);
+    require(model.parent(episode) == parent && model.location(episode).feed == 0 &&
+                model.location(episode).episode == last && episode.data().toString() == "Letzte Ausgabe",
+            "An episode after 65535 addressed another show or episode");
+    model.fetchMore(episode);
+    const auto detail = model.index(0, 0, episode);
+    require(detail.data().toString() == "Ein langer Tag" && model.parent(detail) == episode,
+            "A large show's last description has the wrong parent");
+    std::unique_ptr<QMimeData> media(model.mimeData({episode}));
+    const auto* drag = dynamic_cast<const PodcastEpisodeDrag*>(media.get());
+    require(drag && drag->episodes.front().guid == "last" && drag->episodes.front().location.episode == last,
+            "Dragging a late episode selected a different recording");
+    model.search("Nachrichten KÖLN letzte");
+    model.fetchAll(0);
+    const auto filtered = model.index(0, 0, model.index(0, 0));
+    require(model.visibleCount(0) == 1 && model.location(filtered).episode == last,
+            "Terms from show, author and episode did not combine in the selected show");
+    model.setTransferProgress(0, last, 700);
+    require(filtered.data(PodcastTreeModel::ProgressRole).toInt() == 700, "A filtered episode lost its progress");
+}
+
+void filter_and_update_checks() {
+    auto feeds = catalogue();
+    // Equal dates must remain in catalogue order through filtering and insertions.
+    for (auto& show : feeds)
+        for (auto& episode : show.episodes) episode.pub_date = 100;
+    feeds[1].author = "Redaktion Köln";
+    PodcastTreeModel model;
+    model.replace(feeds);
+    model.presentation(PodcastPresentation::latest);
+    model.search("SHOW  köln b");
+    require(model.rowCount() == 2 && model.index(0, 0).data().toString() == "B0" &&
+                model.index(1, 0).data().toString() == "B1", "Author search or equal-date order failed");
+    model.search("show köln b1");
+    require(model.rowCount() == 1 && model.location(model.index(0, 0)).episode == 1,
+            "Refining a search returned the wrong episode");
+    int notifications = 0;
+    QObject::connect(&model, &QAbstractItemModel::dataChanged, &model, [&](const QModelIndex&) {
+        ++notifications;
+    });
+    model.setTransferProgress(1, 0, 100);
+    require(notifications == 0, "A filtered transfer repainted an unrelated row");
+    model.setTransferProgress(1, 1, 300);
+    require(notifications == 1 && model.index(0, 0).data(PodcastTreeModel::ProgressRole).toInt() == 300,
+            "The matching progress update did not reach the filtered list");
+    model.search("");
+    model.presentation(PodcastPresentation::loaded);
+    require(model.visibleCount(0) == 1, "The original loaded index was incorrect");
+    const QPersistentModelIndex previous(model.index(1, 0));
+    auto changed = feeds[0].episodes[1];
+    changed.downloaded_path = "C:/Podcasts/A1.mp3";
+    model.setTransferProgress(0, 1, -1, &changed);
+    require(model.rowCount() == 3 && model.visibleCount(0) == 2 && previous.row() == 2 &&
+                previous.data().toString() == "B0" && model.index(1, 0).data().toString() == "A1",
+            "A download with an equal date was inserted at the wrong position");
+    changed.downloaded_path.clear();
+    model.setTransferProgress(0, 1, -1, &changed);
+    require(model.rowCount() == 2 && model.visibleCount(0) == 1 && previous.row() == 1 &&
+                previous.data().toString() == "B0", "A removed download stayed in the loaded list");
+    model.presentation(PodcastPresentation::latest);
+    model.search("A1");
+    changed.title = "Updated";
+    changed.pub_date = 5000;
+    changed.play_count = 2;
+    model.setTransferProgress(0, 1, -1, &changed);
+    require(model.rowCount() == 0, "The old title stayed searchable after an episode update");
+    model.search("updated");
+    require(model.rowCount() == 1, "The new episode title was not searchable");
+    model.search("");
+    require(model.index(0, 0).data().toString() == "Updated", "A changed publication date was not reordered");
+    model.presentation(PodcastPresentation::shows);
+    const auto show = model.index(0, 0);
+    require(show.data(PodcastTreeModel::ShowSummaryRole).toString().contains("2× gespielt"),
+            "The updated listening count was ignored");
+    changed.play_count = 0;
+    model.setTransferProgress(0, 1, -1, &changed);
+    require(!show.data(PodcastTreeModel::ShowSummaryRole).isValid(), "A cached play count remained visible");
+    model.search("updated");
+    model.replace(catalogue());
+    require(model.rowCount() == 0, "Replacing a catalogue reused a previous search match");
+    model.search("");
+    model.presentation(PodcastPresentation::latest);
+    require(model.index(0, 0).data().toString() == "A1", "Replacing a catalogue kept a previous ordering");
+}
+
 } // namespace
 
 int main() {
     try {
         checks();
+        large_show_checks();
+        filter_and_update_checks();
         std::cout << "Validated the podcast tree: show grouping, lazy episode loading, the "
                      "latest list, the catalogue location of every row, the unplayed filter "
                      "and the language switch\n";
