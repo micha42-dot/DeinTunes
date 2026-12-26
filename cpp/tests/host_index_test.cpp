@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "host_index.hpp"
 #include "host_index_fixture.hpp"
+#include "deintunes/ipod/smart_evaluation.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
@@ -48,6 +49,23 @@ void checks() {
     LibraryFilter filter; filter.search = "STRASSE";
     require(select_library(*snapshot, filter).size() == 3, "PC Unicode search differs from device search");
     require(hash(file) == original, "Read-only PC adapter changed the index");
+    require(snapshot->tracks[0].smart_metadata == snapshot->tracks[1].smart_metadata,
+            "Equivalent sparse metadata was duplicated");
+    edit(file, "UPDATE tracks SET plays=id,metadata=json_set(metadata,'$.year',2000+id,'$.composer','Name '||id)");
+    const auto distinct = read_host_index(path(file));
+    for (const auto& track : distinct->tracks) {
+        const auto& facts = *track.smart_metadata;
+        require(facts.get(0x16) && std::get<std::uint64_t>(*facts.get(0x16)) == track.id &&
+                facts.get(0x07) && std::get<std::uint64_t>(*facts.get(0x07)) == 2000 + track.id &&
+                facts.get(0x12) && std::get<std::string>(*facts.get(0x12)) == "Name " + std::to_string(track.id),
+                "A track inherited another track's play count, year or composer");
+    }
+    edit(file, "UPDATE tracks SET metadata=json_set(metadata,'$.path',replace(json_extract(metadata,'$.path'),"
+               "'Straße 1.mp3','other/../Straße 1.mp3')) WHERE id=1");
+    require(read_host_index(path(file))->tracks.size() == 3, "Equivalent paths must still normalize to the same file");
+    edit(file, "UPDATE tracks SET metadata=json_set(metadata,'$.path',path||'.other') WHERE id=1");
+    rejects([&] { read_host_index(path(file)); }, "Mismatched metadata path was accepted");
+    edit(file, "UPDATE tracks SET metadata=json_set(metadata,'$.path',path) WHERE id=1");
     LibraryReader reader;
     auto loader = [](const auto& file, auto limits, auto stop) { return read_host_index(file, {}, limits, stop); };
     const auto ticket = reader.open_projected(path(file), loader);
@@ -64,6 +82,9 @@ void checks() {
     require(choice_notice.stage == LibraryLoadStage::failed && choice_notice.choices.size() == 2, "PC worker lost source choices");
     require(read_host_index(path(file), "two")->tracks.size() == 3, "Explicit PC collection failed");
     rejects([&] { read_host_index(path(file), "missing"); }, "Missing PC collection was silently replaced");
+    edit(file, "UPDATE snapshots SET paths=json_insert(paths,'$[#]',json_extract(paths,'$[0]')) WHERE configuration='two'");
+    rejects([&] { read_host_index(path(file), "two"); }, "Duplicate snapshot path was accepted");
+    rejects([&] { read_host_index(path(file), "one"); }, "Malformed unselected snapshot escaped validation");
     edit(file, "DELETE FROM snapshots WHERE configuration='two'");
     edit(file, "UPDATE tracks SET metadata='{}' WHERE id=4");
     require(read_host_index(path(file))->tracks.size() == 3, "Unreferenced stale metadata broke the active PC collection");

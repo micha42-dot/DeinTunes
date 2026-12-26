@@ -262,13 +262,70 @@ void large_catalogue() {
     require(model.visibleCount(0) == 10000, "Filtered episode cache was not invalidated");
     model.unplayedOnly(false);
     require(model.visibleCount(0) == 20000, "Episode cache retained an obsolete filter");
+    int covers = 0;
+    model.artwork_for = [&](const PodcastFeed&) { ++covers; return QIcon{}; };
+    model.fetchAll(0);
+    PodcastRowDelegate delegate;
+    QStyleOptionViewItem option;
+    option.font = QApplication::font();
+    const auto grouped = model.index(0, 0);
+    for (int row = 0; row < 1000; ++row)
+        require(delegate.sizeHint(option, model.index(row, 0, grouped)).height() > 0,
+                "A grouped episode measured as an empty row");
+    require(covers == 0, "Measuring title rows requested artwork before painting");
+
+    model.presentation(PodcastPresentation::latest);
+    timer.restart();
+    for (int pass = 0; pass < 5; ++pass) {
+        model.search("large catalogue episode 19");
+        require(model.rowCount() > 1000, "A broad search lost episodes");
+        model.search("large catalogue episode 19999");
+        require(model.rowCount() == 1 && model.location(model.index(0, 0)).episode == 19999,
+                "A narrower search selected the wrong episode");
+        model.search("");
+        require(model.rowCount() == 20000, "Clearing the filter did not restore every episode");
+    }
+    std::cout << "15 search changes over 20000 episodes: " << timer.elapsed() << " ms\n";
+    timer.restart();
+    for (int tick = 0; tick < 500; ++tick)
+        for (int row = 19980; row < 20000; ++row)
+            model.setTransferProgress(0, row, tick);
+    require(model.index(19999, 0).data(PodcastTreeModel::ProgressRole).toInt() == 499,
+            "The last transfer update went to the wrong row");
+    std::cout << "10000 transfer updates over 20000 episodes: " << timer.elapsed() << " ms\n";
+}
+
+void badge_updates() {
+    PodcastFeed feed;
+    feed.episodes.resize(3);
+    PodcastFeedModel model;
+    model.replace({feed});
+    const auto badge = [&] { return model.index(0, 4).data().toString(); };
+    require(badge() == "3 ungehörte Folgen", "Incorrect initial unplayed badge");
+    auto& changed = feed.episodes[0];
+    changed.play_count = 1;
+    model.updateEpisode(0, 0, changed);
+    require(badge() == "2 ungehörte Folgen", "An updated play count did not reach the badge");
+    changed.listened_override = false;
+    model.updateEpisode(0, 0, changed);
+    require(badge() == "3 ungehörte Folgen", "An explicit unplayed mark did not reach the badge");
+    model.language(true);
+    model.badgeMode(PodcastBadge::notTransferred);
+    require(badge() == "3 not on this iPod", "The badge retained a previous mode or language");
+    changed.ipod_db_track_id = 42;
+    model.updateEpisode(0, 0, changed);
+    model.updateEpisode(0, 0, changed);
+    require(badge() == "2 not on this iPod", "Repeated device updates changed the badge twice");
+    feed.episodes.resize(1);
+    model.replace({feed});
+    require(badge() == "0 not on this iPod", "A replacement catalogue inherited old badge counts");
 }
 }
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
     try {
         dates(); cover_icons(); paint_and_interaction(application.arguments().contains("--screenshots"));
-        latest_row_actions(); large_catalogue();
+        latest_row_actions(); large_catalogue(); badge_updates();
         std::cout << "Validated localized dates, chronological sorting, podcast selection, explicit notes, download hit areas and column painting\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

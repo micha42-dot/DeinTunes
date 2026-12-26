@@ -129,6 +129,7 @@ void checks() {
     const auto original = write_artwork_database(old);
     const auto db_file = device.ipod_control / "Artwork" / "ArtworkDB";
     write_bytes(db_file, original);
+    write_bytes(db_file.parent_path() / artwork_ithmb_filename(chosen->format_id, 2), Bytes{42});
     CoverArtBatch batch(device);
     require(batch.add(targets, 123) == 2 && batch.repeat(0) == 4,
             "A cover batch failed to skip an existing image ID");
@@ -138,6 +139,8 @@ void checks() {
     const auto images = artwork_catalog(joined);
     require(multiple.expected_source == original && joined.root.header.at(73) == 0xa5 &&
             joined.trailing_bytes == old.trailing_bytes, "The batch dropped private ArtworkDB data");
+    require(multiple.frames.at(0).filename == artwork_ithmb_filename(chosen->format_id, 3),
+            "The batch attempted to overwrite an unreferenced shard");
     require(images.images.size() == 3 && images.next_image_id == 5 && multiple.frames.size() == 1 &&
             images.images.at(1).track_persistent_id == 42 && images.images.at(2).track_persistent_id == 43 &&
             images.images.at(2).source_size == 123, "Shared payload lost its track records");

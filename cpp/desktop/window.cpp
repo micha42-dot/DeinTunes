@@ -471,58 +471,17 @@ public:
         endFilterChange(QSortFilterProxyModel::Direction::Rows);
     }
     bool hasSearch() const { return !search_.empty(); }
-    // A stored playlist's membership: only rows whose local file is listed stay
-    // (localPlaylists.py:294-330 previews the picked playlist's tracks).
-    void setLocalPaths(std::vector<std::string> paths) {
-        if (paths_ && order_ == paths) return;
-        order_ = std::move(paths); ranks_.clear(); paths_.emplace(order_.begin(), order_.end());
-        for (std::size_t rank = 0; rank < order_.size(); ++rank) ranks_.emplace(order_[rank], rank);
-        invalidate();
-        sort(0, Qt::AscendingOrder);
-    }
-    void clearLocalPaths() {
-        if (!paths_) return;
-        beginFilterChange(); paths_.reset(); order_.clear(); ranks_.clear();
-        endFilterChange(QSortFilterProxyModel::Direction::Rows);
-        sort(-1);
-    }
-    bool hasLocalPaths() const { return paths_.has_value(); }
-
 protected:
-    bool lessThan(const QModelIndex& left, const QModelIndex& right) const override {
-        if (paths_) {
-            const auto* model = static_cast<TrackModel*>(sourceModel());
-            const auto* a = model->track(left.row()); const auto* b = model->track(right.row());
-            if (a && b) {
-                const auto ai = ranks_.find(memberKey(*a));
-                const auto bi = ranks_.find(memberKey(*b));
-                if (ai != ranks_.end() && bi != ranks_.end()) return ai->second < bi->second;
-            }
-        }
-        return left.row() < right.row();
-    }
     bool filterAcceptsRow(int row, const QModelIndex&) const override {
         if (group_id_ >= 0 && !groups_.contains(group_id_, row)) return false;
         const auto* model = static_cast<const TrackModel*>(sourceModel());
-        if (hasSearch() && (!model || !model->matchesLibrarySearch(row, search_))) return false;
-        if (paths_) {
-            const auto* track = model ? model->track(row) : nullptr;
-            if (!track || !paths_->contains(memberKey(*track))) return false;
-        }
-        return true;
+        return !hasSearch() || (model && model->matchesLibrarySearch(row, search_));
     }
 
 private:
-    std::string memberKey(const LibraryTrack& row) const {
-        if (!row.episode_key.empty() && paths_->contains(row.episode_key)) return row.episode_key;
-        return row.local_path ? PlaybackStore::key(*row.local_path) : std::string{};
-    }
     const LibraryGroupModel& groups_;
     int group_id_ = -1;
     std::u32string search_;
-    std::optional<std::set<std::string>> paths_;
-    std::vector<std::string> order_;
-    std::map<std::string, std::size_t> ranks_;
 };
 
 // Subscription list of the library pane: cover, show title, author and the number of
@@ -737,7 +696,80 @@ void TrackModel::sort(int column, Qt::SortOrder order) {
     requestSort(key, order);
 }
 void TrackModel::replace(std::shared_ptr<const LibrarySnapshot> snapshot, std::shared_ptr<const std::vector<std::size_t>> rows) {
-    beginResetModel(); snapshot_ = std::move(snapshot); rows_ = std::move(rows); endResetModel();
+    beginResetModel();
+    playlist_base_.reset();
+    playlist_positions_.clear();
+    playlist_payload_ = QJsonObject{};
+    playlist_index_.clear();
+    snapshot_ = std::move(snapshot);
+    rows_ = std::move(rows);
+    endResetModel();
+}
+void TrackModel::clearLocalPlaylist() {
+    if (!playlist_base_) return;
+    beginResetModel();
+    rows_ = std::move(playlist_base_);
+    playlist_positions_.clear();
+    playlist_payload_ = QJsonObject{};
+    endResetModel();
+}
+std::pair<qsizetype, qsizetype> TrackModel::localPlaylistPosition(int row) const {
+    if (row < 0 || static_cast<std::size_t>(row) >= playlist_positions_.size()) return {-1, -1};
+    return playlist_positions_[row];
+}
+void TrackModel::setLocalPlaylist(const QJsonObject& payload) {
+    if (!snapshot_ || !snapshot_->host_playlist_projection || !rows_) return;
+    if (playlist_base_ && playlist_payload_ == payload) return;
+    // Index the complete PC selection once. Switching lists must not look up
+    // tracks in the previously selected playlist or copy the recordings.
+    if (playlist_index_.empty()) {
+        const auto& base = playlist_base_ ? *playlist_base_ : *rows_;
+        playlist_index_.reserve(base.size());
+        for (auto index : base) {
+            const auto& track = snapshot_->tracks.at(index);
+            if (track.local_path) playlist_index_.emplace(PlaybackStore::key(*track.local_path), index);
+            if (!track.episode_key.empty()) playlist_index_.emplace(track.episode_key, index);
+        }
+    }
+
+    const auto local = payload.value("local_paths").toArray();
+    const auto ordered = payload.value("itunes_members").toArray();
+    auto rows = std::make_shared<std::vector<std::size_t>>();
+    std::vector<std::pair<qsizetype, qsizetype>> positions;
+    const auto append = [&](const std::string& key, qsizetype file, qsizetype member) {
+        const auto found = playlist_index_.find(key);
+        if (found == playlist_index_.end()) return;
+        rows->push_back(found->second);
+        positions.emplace_back(file, member);
+    };
+    // Mixed imports keep episode IDs and file paths in itunes_members. Pair
+    // each file occurrence with its local_paths offset, in order. New local
+    // additions can exist only in local_paths and follow the imported members.
+    std::vector<bool> used(local.size());
+    if (!ordered.isEmpty()) {
+        QHash<QString, QList<qsizetype>> available;
+        for (qsizetype i = 0; i < local.size(); ++i) available[local.at(i).toString()].append(i);
+        for (qsizetype i = 0; i < ordered.size(); ++i) {
+            const auto value = ordered.at(i).toString();
+            if (value.startsWith("itunes:episode:")) {
+                append(value.toStdString(), -1, i);
+            } else if (auto match = available.find(value); match != available.end() && !match->isEmpty()) {
+                const auto file = match->takeFirst();
+                used[file] = true;
+                append(PlaybackStore::key(fs_path(value)), file, i);
+            }
+        }
+    }
+    for (qsizetype i = 0; i < local.size(); ++i) {
+        const auto file = local.at(i).toString();
+        if (!used[i] && !file.isEmpty()) append(PlaybackStore::key(fs_path(file)), i, -1);
+    }
+    beginResetModel();
+    if (!playlist_base_) playlist_base_ = rows_;
+    rows_ = std::move(rows);
+    playlist_positions_ = std::move(positions);
+    playlist_payload_ = payload;
+    endResetModel();
 }
 void TrackModel::language(bool english) {
     english_ = english;
@@ -1144,6 +1176,7 @@ Window::Window(bool english) : english_(english) {
     auto scheme = view->addMenu(QString{}); scheme->setObjectName("themeMenu"); theme_menu_ = scheme; auto themeGroup = new QActionGroup(this); // :84
     for (int i = 0; i < 3; ++i) {
         auto action = scheme->addAction(QString{}); action->setObjectName(QStringLiteral("theme%1").arg(i)); action->setCheckable(true); themeGroup->addAction(action); action->setChecked(i == 0);
+        theme_actions_[i] = action;
         connect(action, &QAction::triggered, this, [this, i] { applyTheme(i); });
     }
     auto language = view->addMenu(QString{}); language->setObjectName("languageMenu"); language_menu_ = language; auto languageGroup = new QActionGroup(this); // :85
@@ -1297,7 +1330,9 @@ Window::Window(bool english) : english_(english) {
     // sidebar) on the right.
     // ── style layer (design.hpp carries the tokens of gui/styles.py and
     // themes/podsync-dark.json; nothing paints itself in this port) ───────
-    setStyleSheet(style::style_sheet());
+    // Install the final palette before building the pages. Otherwise the first
+    // translation also restyles every control, even on a dark-mode launch.
+    applyTheme(themeIndex());
     auto* header = new QWidget(this);
     header->setObjectName(QStringLiteral("podsyncHeader"));
     header->setFixedHeight(style::design::HEADER_HEIGHT);   // podsyncHeader.py:19
@@ -2598,15 +2633,13 @@ Window::Window(bool english) : english_(english) {
     settings_path_label->setTextFormat(Qt::PlainText);
     settings_form->addRow(form_label("settingsPathLabel", nullptr), settings_path_label);
     central_->addWidget(settings_page); // kPageSettings
-    // The file is read once; the controls show what the port will apply.
-    settings_store_.load();
+    // Use the settings already read at the start of construction.
     { QSignalBlocker volume(playback_volume_); playback_volume_->setValue(settings_store_.playbackVolume()); }
     settings_path_label->setText(settings_store_.path());
     settings_path_label->setToolTip(settings_store_.path());
     {
-        const auto mode = settings_store_.themeMode();
         QSignalBlocker block(settings_theme_);
-        settings_theme_->setCurrentIndex(mode == QLatin1String("light") ? 1 : mode == QLatin1String("dark") ? 2 : 0);
+        settings_theme_->setCurrentIndex(themeIndex());
     }
     settings_log_->setText(settings_store_.logDirectory());
     settings_backup_dir_->setText(settings_store_.backupDirectory());
@@ -2624,14 +2657,7 @@ Window::Window(bool english) : english_(english) {
         commitSettings();
         setEnglish(index == 1);
     });
-    connect(settings_theme_, &QComboBox::currentIndexChanged, this, [this](int index) {
-        const auto mode = index == 1 ? QStringLiteral("light")
-                          : index == 2 ? QStringLiteral("dark")
-                                       : QStringLiteral("auto");
-        settings_store_.setThemeMode(mode);
-        commitSettings();
-        applyTheme(index);
-    });
+    connect(settings_theme_, &QComboBox::currentIndexChanged, this, &Window::applyTheme);
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
         if (settings_store_.themeMode() == QLatin1String("auto")) applyTheme(0);
     });
@@ -2901,6 +2927,7 @@ Window::Window(bool english) : english_(english) {
     sidebar_->backups_activated = [this] { showDeviceBackups(); };
     sidebar_->clearCategory();
     restore_category_ = kSidebarDeviceCategory;
+    refreshThemeIcons();
     setEnglish(english_);
     // The stored column layout of the template applies to the empty list as well, so the
     // first opened library does not jump from default widths to the stored ones.
@@ -2960,29 +2987,36 @@ void Window::applyTheme(int index) {
     if (settings_theme_) {
         QSignalBlocker block(settings_theme_); settings_theme_->setCurrentIndex(index);
     }
-    if (auto* action = findChild<QAction*>(QStringLiteral("theme%1").arg(index))) action->setChecked(true);
-    // \"auto\" follows the OS; explicit choices map to the muted palettes of design.hpp.
-    // The earlier port only flipped Qt's colour scheme here and left its hardcoded
-    // dark sheet in place, so \"Hell\" did nothing visible.
-    // Restore the OS preference for "System". A previous explicit dark/light
-    // override must not be mistaken for the actual system appearance.
-    if (!property("deintunesColorSchemeMode").isValid() ||
-        property("deintunesColorSchemeMode").toInt() != index) {
-        setProperty("deintunesColorSchemeMode", index);
+    theme_actions_[index]->setChecked(true);
+    // Reset an explicit override before looking up the system preference.
+    if (theme_mode_ != index) {
+        theme_mode_ = index;
         QGuiApplication::styleHints()->setColorScheme(index == 0 ? Qt::ColorScheme::Unknown :
             index == 1 ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
     }
     const bool light = index == 1 || (index == 0 && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light);
-    const bool repaint = updatesEnabled();
-    if (repaint) setUpdatesEnabled(false);
-    style::apply_theme(this, light ? style::Theme::light : style::Theme::dark);
+    const auto theme = light ? style::Theme::light : style::Theme::dark;
+    if (!style::apply_theme(this, theme) || !header_connection_) return;
+    refreshThemeIcons();
+    updateConnectionLabel();
+    refreshPlaybackBar();
+}
+void Window::refreshThemeIcons() {
     if (auto* brand = findChild<QPushButton*>("headerBrand")) brand->setIcon(style::symbol_icon(style::Symbol::brand));
     for (int category = 0; category < kMediaCategoryCount; ++category) {
-        for (const auto& prefix : {QStringLiteral("libraryLocal"), QStringLiteral("sidebarCategory")})
-            if (auto* button = findChild<QPushButton*>(prefix + QString::number(category)))
-                button->setIcon(style::category_icon(category));
+        const auto icon = style::category_icon(category);
+        if (auto* button = findChild<QPushButton*>(QStringLiteral("libraryLocal%1").arg(category)))
+            button->setIcon(icon);
+        if (auto* button = sidebar_->categoryButton(category)) button->setIcon(icon);
     }
-    show_queue_->setIcon(style::symbol_icon(style::Symbol::playlist));
+    // Existing rows retain their identity and selection during a theme change.
+    const auto playlist = style::symbol_icon(style::Symbol::playlist);
+    for (auto* list : {library_playlists_, device_playlists_}) {
+        if (!list) continue;
+        for (int row = 0; row < list->count(); ++row)
+            if (auto* item = list->item(row); !item->icon().isNull()) item->setIcon(playlist);
+    }
+    show_queue_->setIcon(playlist);
     if (playback_previous_) playback_previous_->setIcon(style::symbol_icon(style::Symbol::previous));
     if (album_back_) album_back_->setIcon(style::symbol_icon(style::Symbol::back));
     if (auto* back = findChild<QPushButton*>("photoBack")) back->setIcon(style::symbol_icon(style::Symbol::back));
@@ -2990,8 +3024,30 @@ void Window::applyTheme(int index) {
     if (library_podcast_back_) library_podcast_back_->setIcon(style::symbol_icon(style::Symbol::back));
     refresh_series_cover(findChild<QLabel*>("podcastSeriesCover"), library_podcast_shows_);
     if (playback_next_) playback_next_->setIcon(style::symbol_icon(style::Symbol::next));
-    refreshPlaybackBar();
-    if (repaint) setUpdatesEnabled(true);
+    // Painted menu fallbacks use the foreground colour of the current theme.
+    const auto icon = [](QAction* action, const char* theme, QChar glyph) {
+        if (action) action->setIcon(style::theme_icon(theme, glyph));
+    };
+    icon(new_playlist_, "document-new", QChar(0x2B));
+    icon(new_smart_playlist_, "document-new", QChar(0x2B));
+    icon(add_files_, "document-open", QChar(0x2B));
+    icon(import_, "folder-open", QChar(0x2B));
+    icon(music_folders_, "folder-music", QChar(0x266B));
+    icon(open_, "document-open", QChar(0x2B));
+    icon(open_pc_, "computer", QChar(0x1F4BB));
+    icon(podcast_subscribe_, "list-add", QChar(0x2B));
+    icon(copy_, "edit-copy", QChar(0x2398));
+    icon(delete_selection_, "edit-delete", QChar(0x2013));
+    icon(playlist_rules_, "document-properties", QChar(0x2699));
+    icon(playlist_delete_, "edit-delete", QChar(0x2013));
+    icon(settings_, "preferences-system", QChar(0x2699));
+    icon(select_device_, "drive-removable-media", QChar(0x1F4BD));
+    icon(rescan_device_, "view-refresh", QChar(0x27F3));
+    icon(manual_transfer_, "go-next", QChar(0x25B6));
+    icon(sync_plan_, "system-run", QChar(0x21C4));
+    icon(backups_, "document-save", QChar(0x1F4BE));
+    icon(eject_, "media-eject", QChar(0x23CF));
+    icon(about_, "help-about", QChar(0x003F));
 }
 void Window::setEnglish(bool english) {
     QCoreApplication::removeTranslator(&translation_);
@@ -3066,19 +3122,7 @@ void Window::retranslate() {
         podcast_badge_not_transferred_->setText(text("Noch nicht auf diesem iPod", "Not on this iPod"));
     theme_menu_->setTitle(text("Erscheinungsbild", "Appearance"));
     const char* de[]{"System", "Hell", "Dunkel"}, *en[]{"System", "Light", "Dark"};
-    for (int i = 0; i < 3; ++i) findChild<QAction*>(QStringLiteral("theme%1").arg(i))->setText(QString::fromUtf8(english_ ? en[i] : de[i]));
-    {
-        // The menu group and the settings box mirror the stored mode; the sheet
-        // itself follows one line below.
-        const int index = themeIndex();
-        if (auto* action = findChild<QAction*>(QStringLiteral("theme%1").arg(index)))
-            action->setChecked(true);
-        if (settings_theme_) {
-            QSignalBlocker block(settings_theme_);
-            settings_theme_->setCurrentIndex(index);
-        }
-        applyTheme(index);
-    }
+    for (int i = 0; i < 3; ++i) theme_actions_[i]->setText(QString::fromUtf8(english_ ? en[i] : de[i]));
     language_menu_->setTitle(text("Sprache / Language", "Sprache / Language"));
     findChild<QAction*>(QStringLiteral("language%1").arg(english_ ? 1 : 0))->setChecked(true);
     podcast_menu_->setTitle(text("&Podcast", "&Podcast"));
@@ -3157,31 +3201,7 @@ void Window::retranslate() {
     copy_->setText(text("Kopieren", "Copy")); cancel_->setText(text("Abbrechen", "Cancel"));
     if (transfer_cancel_) transfer_cancel_->setText(text("Abbrechen", "Cancel"));
     about_->setText(text("Über DeinTunes…", "About DeinTunes…"));
-    // ── menu icons (Bild 1): theme first, painted glyph fallback ──────────
-    // Fresh on every retranslate so no language switch leaves a blank slot.
-    const auto icon = [](QAction* action, const char* theme, QChar glyph) {
-        if (action) action->setIcon(style::theme_icon(theme, glyph));
-    };
-    icon(new_playlist_, "document-new", QChar(0x2B));
-    icon(new_smart_playlist_, "document-new", QChar(0x2B));
-    icon(add_files_, "document-open", QChar(0x2B));
-    icon(import_, "folder-open", QChar(0x2B));
-    icon(music_folders_, "folder-music", QChar(0x266B));
-    icon(open_, "document-open", QChar(0x2B));
-    icon(open_pc_, "computer", QChar(0x1F4BB));
-    icon(podcast_subscribe_, "list-add", QChar(0x2B));
-    icon(copy_, "edit-copy", QChar(0x2398));
-    icon(delete_selection_, "edit-delete", QChar(0x2013));
-    icon(playlist_rules_, "document-properties", QChar(0x2699));
-    icon(playlist_delete_, "edit-delete", QChar(0x2013));
-    icon(settings_, "preferences-system", QChar(0x2699));
-    icon(select_device_, "drive-removable-media", QChar(0x1F4BD));
-    icon(rescan_device_, "view-refresh", QChar(0x27F3));
-    icon(manual_transfer_, "go-next", QChar(0x25B6));
-    icon(sync_plan_, "system-run", QChar(0x21C4));
-    icon(backups_, "document-save", QChar(0x1F4BE));
-    icon(eject_, "media-eject", QChar(0x23CF));
-    icon(about_, "help-about", QChar(0x003F));
+    refreshPlaybackBar();
     // Header connection indicator (podsyncHeader.py:129, :313-317).
     updateConnectionLabel();
     search_->setPlaceholderText(text("Suchen", "Search")); search_->setAccessibleName(text("Auf dem iPod suchen", "Search this iPod")); tracks_->language(english_);
@@ -3257,7 +3277,6 @@ void Window::retranslate() {
         album_no_matches_->setText(text("Keine passenden Alben", "No matching albums"));
         album_back_->setText(text("Alle Alben", "All albums"));
         album_back_->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Left));
-        album_back_->setIcon(style::symbol_icon(style::Symbol::back));
         library_group_model_->setEnglish(english_);
         refreshAlbumHeader();
         // localMusicBrowser.py:143: Titel, Alben, Künstler, Genres.
@@ -3283,7 +3302,6 @@ void Window::retranslate() {
     // tooltip (a clipped button fails the layout walk).
     if (library_podcast_back_) {
         library_podcast_back_->setText(text("Übersicht", "Overview"));
-        library_podcast_back_->setIcon(style::symbol_icon(style::Symbol::back));
         library_podcast_back_->setToolTip(text("Bibliotheksübersicht", "Library overview"));
     }
     page_label("libraryPodcastSection", "PODCASTS", "PODCASTS");
@@ -3340,7 +3358,6 @@ void Window::retranslate() {
     auto* photo_back = findChild<QPushButton*>("photoBack");
     photo_back->setText(text("Zur Fotoübersicht", "Back to photos"));
     photo_back->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Left));
-    photo_back->setIcon(style::symbol_icon(style::Symbol::back));
     if (auto* button = findChild<QPushButton*>(QStringLiteral("photoNewAlbum")))
         button->setText(text("Neues Album…", "New Album…"));
     if (auto* button = findChild<QPushButton*>(QStringLiteral("photoAdd")))
@@ -3605,9 +3622,7 @@ void Window::resetLibraryFilter() {
     if (library_playlists_) library_playlists_->setCurrentRow(-1);
     if (library_groups_) library_groups_->setCurrentIndex({});
     if (auto* search = findChild<QLineEdit*>(QStringLiteral("libraryFilter"))) search->clear();
-    if (auto* paths = static_cast<LibraryProxy*>(library_proxy_);
-        paths && paths->hasLocalPaths())
-        paths->clearLocalPaths();
+    tracks_->clearLocalPlaylist();
     updateLibraryStatus();
 }
 
@@ -3769,7 +3784,7 @@ void Window::applyLibraryGroup() {
     if (!library_proxy_ || !library_group_ || !library_groups_) return;
     auto* filter = static_cast<LibraryProxy*>(library_proxy_);
     const int group = library_group_model_->groupId(library_groups_->currentIndex());
-    if (group >= 0 && filter->hasLocalPaths()) filter->clearLocalPaths();
+    if (group >= 0) tracks_->clearLocalPlaylist();
     filter->setGroup(group);
     // The selected group already supplies this information beside the songs.
     // Leave the device table and the source model's column indices intact.
@@ -3852,9 +3867,6 @@ void Window::refreshLocalPlaylists(std::int64_t select_id) {
                 const auto object = document.object();
                 const auto title = playlist.title.empty() ? QString::number(playlist.id)
                                                           : QString::fromStdString(playlist.title);
-                QStringList paths;
-                for (const auto& value : object.value(QStringLiteral("local_paths")).toArray())
-                    paths << value.toString();
                 // :311-314 names the kind in the tooltip.
                 const bool smart = object.contains(QStringLiteral("smart_playlist_rules"));
                 auto* item = new QListWidgetItem(title);
@@ -3862,7 +3874,6 @@ void Window::refreshLocalPlaylists(std::int64_t select_id) {
                                         : text("Playlist", "Playlist")) +
                                  QStringLiteral(" · ") + title);
                 item->setData(Qt::UserRole, static_cast<qlonglong>(playlist.id));
-                item->setData(Qt::UserRole + 1, paths);
                 item->setData(Qt::UserRole + 2, smart);
                 item->setData(Qt::UserRole + 3, object);
                 item->setIcon(style::category_icon(6));
@@ -3944,7 +3955,7 @@ void Window::applyLocalPlaylist() {
     if (!filter) return;
     auto* item = library_playlists_ ? library_playlists_->currentItem() : nullptr;
     if (!item) {
-        if (filter->hasLocalPaths()) filter->clearLocalPaths();
+        tracks_->clearLocalPlaylist();
         updateLibraryStatus();
         return;
     }
@@ -3961,17 +3972,16 @@ void Window::applyLocalPlaylist() {
                 QJsonDocument::fromJson(QByteArray::fromStdString(saved.payload)).object());
             const auto selected = evaluate_smart_library(payload, snapshot_->tracks, lookup, std::time(nullptr), playback_store_->facts());
             if (!selected.error.isEmpty()) throw std::runtime_error(selected.error.toUtf8().toStdString());
-            QStringList paths; QJsonArray encoded;
-            for (const auto& path : selected.paths) { const auto value = QString::fromStdString(path); paths << value; encoded.append(value); }
+            QJsonArray encoded;
+            for (const auto& path : selected.paths) encoded.append(QString::fromStdString(path));
             if (payload.value("local_paths").toArray() != encoded) {
                 payload.insert("local_paths", encoded);
                 payload.insert("playlist_id", item->data(Qt::UserRole).toLongLong());
                 if (!store.save(QJsonDocument(payload).toJson(QJsonDocument::Compact).toStdString(), error)) throw std::runtime_error(error);
                 item->setData(Qt::UserRole + 3, payload);
             }
-            item->setData(Qt::UserRole + 1, paths);
         } catch (const std::exception& failure) {
-            filter->setLocalPaths({});
+            tracks_->setLocalPlaylist({});
             updateLibraryStatus();
             statusBar()->showMessage(text("Playlist konnte nicht ausgewertet werden: ", "Cannot evaluate playlist: ") + QString::fromUtf8(failure.what()));
             return;
@@ -3985,18 +3995,7 @@ void Window::applyLocalPlaylist() {
         library_groups_->setCurrentIndex({});
     }
     filter->setGroup(-1);
-    std::vector<std::string> paths;
-    const auto ordered = payload.value("itunes_members").toArray();
-    const auto local = item->data(Qt::UserRole + 1).toStringList();
-    QSet<QString> remaining(local.begin(),local.end());
-    for (const auto& entry : ordered) {
-        const auto value = entry.toString();
-        if (value.startsWith("itunes:episode:")) paths.push_back(value.toStdString());
-        else if (remaining.remove(value)) paths.push_back(PlaybackStore::key(fs_path(value)));
-    }
-    for (const auto& path : item->data(Qt::UserRole + 1).toStringList())
-        if (!path.isEmpty() && remaining.contains(path)) paths.push_back(PlaybackStore::key(fs_path(path)));
-    filter->setLocalPaths(std::move(paths));
+    tracks_->setLocalPlaylist(payload);
     updateLibraryStatus();
 }
 
@@ -4789,7 +4788,7 @@ void Window::openLibraryCategory(int category) {
             if (library_playlists_ && !library_playlists_->currentItem() && library_playlists_->count())
                 library_playlists_->setCurrentRow(0);
         } catch (const std::exception& failure) {
-            static_cast<LibraryProxy*>(library_proxy_)->setLocalPaths({});
+            tracks_->setLocalPlaylist({});
             statusBar()->showMessage(QString::fromUtf8(failure.what()));
         }
         updateLibraryStatus();
@@ -4801,9 +4800,7 @@ void Window::openLibraryCategory(int category) {
         QSignalBlocker block(library_playlists_);
         library_playlists_->setCurrentRow(-1);
     }
-    if (auto* paths = static_cast<LibraryProxy*>(library_proxy_);
-        paths && paths->hasLocalPaths())
-        paths->clearLocalPaths();
+    tracks_->clearLocalPlaylist();
     // The shared track model may currently show the iPod. The PC navigation
     // belongs to its cached host snapshot, not whichever source was shown last.
     if (!host_snapshot_) {
@@ -6859,9 +6856,19 @@ void Window::restorePodcastTreeExpansion(const std::set<int>& feed_rows) {
 
 void Window::setPodcastPresentation(PodcastPresentation mode) {
     if (!podcast_tree_) return;
-    if (podcast_tree_view_)
+    const bool card = mode != PodcastPresentation::shows;
+    if (podcast_tree_view_) {
         static_cast<PodcastRowDelegate*>(podcast_tree_view_->itemDelegate())->latest_list =
             mode == PodcastPresentation::latest;
+        // Qt measures ResizeToContents columns synchronously on model reset.
+        // Hide them while the small grouped view is still active, before
+        // exposing thousands of cards with their own date and duration.
+        if (card && !podcast_tree_view_->isHeaderHidden()) {
+            podcast_tree_view_->setHeaderHidden(true);
+            for (int column = 1; column < 4; ++column)
+                podcast_tree_view_->setColumnHidden(column, true);
+        }
+    }
     podcast_tree_->presentation(mode);
     // The two page buttons and the View entries are the same switch.
     if (podcast_mode_shows_) {
@@ -6890,16 +6897,11 @@ void Window::setPodcastPresentation(PodcastPresentation mode) {
         podcast_latest_->setChecked(true);
     }
     if (!podcast_tree_view_) return;
-    // "Ungespielt", "Geladene Podcasts" and "Neueste Podcasts" are card lists:
-    // the row paints the show, the date/length line and the two-line preview
-    // itself, so the three table columns would repeat the card. Only
-    // "Podcastreihen" keeps the table columns.
-    const bool card = mode == PodcastPresentation::unplayed ||
-                      mode == PodcastPresentation::loaded ||
-                      mode == PodcastPresentation::latest;
-    podcast_tree_view_->setHeaderHidden(card);
-    for (int column = 1; column < 4; ++column)
-        podcast_tree_view_->setColumnHidden(column, card);
+    if (!card && podcast_tree_view_->isHeaderHidden()) {
+        podcast_tree_view_->setHeaderHidden(false);
+        for (int column = 1; column < 4; ++column)
+            podcast_tree_view_->setColumnHidden(column, false);
+    }
     // "Neueste Podcasts" owns the range box; the flat lists have no episode page.
     if (podcast_latest_range_) podcast_latest_range_->setVisible(mode == PodcastPresentation::latest);
     syncPodcastPageMode();
@@ -10606,59 +10608,70 @@ void Window::addToPlaylist() {
 }
 void Window::removeFromPlaylist() {
     const auto rows = selectedModelRows();
+    if (rows.empty()) return;
     const auto* selected = library_playlists_ && library_playlists_->isVisible()
                                ? library_playlists_->currentItem() : nullptr;
-    std::vector<std::filesystem::path> files;
-    std::set<std::string> episodes;
-    QString start = QDir::homePath();
-    for (const auto row : rows) {
-        const auto* track = tracks_->track(row);
-        if (!track) continue;
-        if (selected && !track->episode_key.empty()) episodes.insert(track->episode_key);
-        if (!track->local_path) continue;
-        if (files.empty()) start = QFileInfo(path(*track->local_path)).absolutePath();
-        files.push_back(*track->local_path);
-    }
-    if (files.empty() && episodes.empty()) {
-        statusBar()->showMessage(text("Die Auswahl enthält keine lokalen Dateien.",
-                                      "The selection has no local files."), 5000);
-        return;
-    }
     // A stored local playlist is edited directly; the file chooser below is
     // reserved for an external M3U. Never redirect a local edit to another list.
     if (selected) {
         if (selected->data(Qt::UserRole + 2).toBool()) {
             editPlaylistRules(); return;
         }
+        // The proxy has already mapped the filtered selection to source rows.
+        // Keep positions rather than identities so another play of the same
+        // track or episode stays in its original place.
+        QSet<qsizetype> files, members;
+        for (const auto row : rows) {
+            const auto [file, member] = tracks_->localPlaylistPosition(row);
+            if (file < 0 && member < 0) return;
+            if (file >= 0) files.insert(file);
+            if (member >= 0) members.insert(member);
+        }
         const auto id = selected->data(Qt::UserRole).toLongLong();
+        const auto expected = selected->data(Qt::UserRole + 3).toJsonObject();
         if (QMessageBox::question(this, text("Playlist", "Playlist"),
                 text("Ausgewählte Titel aus „%1“ entfernen?", "Remove selected tracks from “%1”?").arg(selected->text()),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
         PlaylistStore store; std::string error;
         if (!store.open(error)) { QMessageBox::warning(this, text("Playlist", "Playlist"), QString::fromStdString(error)); return; }
-        std::set<std::string> removed;
-        for (const auto& file : files) removed.insert(PlaybackStore::key(file));
         for (const auto& playlist : store.all()) if (playlist.id == id) {
             auto document = QJsonDocument::fromJson(QByteArray::fromStdString(playlist.payload)).object();
-            // Mixed iTunes playlists also contain archived episodes with no
-            // local file. Remove their identities while preserving member order.
-            for (const auto& field : {QStringLiteral("local_paths"), QStringLiteral("itunes_members")}) {
-                if (!document.value(field).isArray()) continue;
-                QJsonArray kept;
-                for (const auto& entry : document.value(field).toArray()) {
-                    const auto value = entry.toString();
-                    const bool drop = value.startsWith("itunes:episode:")
-                        ? episodes.contains(value.toStdString())
-                        : removed.contains(PlaybackStore::key(fs_path(value)));
-                    if (!drop) kept.append(entry);
-                }
-                document.insert(field, kept);
+            if (document.value("local_paths") != expected.value("local_paths") ||
+                document.value("itunes_members") != expected.value("itunes_members") ||
+                document.contains("smart_playlist_rules")) {
+                refreshLocalPlaylists();
+                statusBar()->showMessage(text("Die Playlist wurde geändert. Bitte erneut auswählen.",
+                                              "The playlist changed. Please select the entries again."), 5000);
+                return;
             }
+            const auto erase = [&](const QString& field, const QSet<qsizetype>& removed) {
+                if (removed.isEmpty()) return;
+                const auto entries = document.value(field).toArray();
+                QJsonArray kept;
+                for (qsizetype i = 0; i < entries.size(); ++i)
+                    if (!removed.contains(i)) kept.append(entries.at(i));
+                document.insert(field, kept);
+            };
+            erase(QStringLiteral("local_paths"), files);
+            erase(QStringLiteral("itunes_members"), members);
             document.insert(QStringLiteral("playlist_id"), static_cast<qint64>(id));
             if (!store.save(QJsonDocument(document).toJson(QJsonDocument::Compact).toStdString(), error))
                 QMessageBox::warning(this, text("Playlist", "Playlist"), QString::fromStdString(error));
             refreshLocalPlaylists(); return;
         }
+        return;
+    }
+    std::vector<std::filesystem::path> files;
+    QString start = QDir::homePath();
+    for (const auto row : rows) {
+        const auto* track = tracks_->track(row);
+        if (!track || !track->local_path) continue;
+        if (files.empty()) start = QFileInfo(path(*track->local_path)).absolutePath();
+        files.push_back(*track->local_path);
+    }
+    if (files.empty()) {
+        statusBar()->showMessage(text("Die Auswahl enthält keine lokalen Dateien.",
+                                      "The selection has no local files."), 5000);
         return;
     }
     const auto chosen = QFileDialog::getOpenFileName(this, text("Playlist wählen", "Choose playlist"), start,

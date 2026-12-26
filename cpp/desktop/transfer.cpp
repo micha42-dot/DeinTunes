@@ -339,6 +339,8 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
             }
             tracks.push_back(std::move(track));
         }
+        pictures.clear();
+        for (auto& entry : plan.entries) std::vector<std::uint8_t>().swap(entry.cover_art);
         const auto now = std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         ipod::MediaAdditionOptions options(now);
@@ -381,6 +383,14 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
             owners.reserve(cover_tracks.size());
             for (const auto index : cover_tracks) owners.push_back(draft.tracks.at(index).track_persistent_id);
             auto cover = std::move(*artwork).finish(owners);
+            // Staging verified the audio budget and reserve. Add only the new
+            // shard bytes and the new ArtworkDB, counting shared frames once.
+            auto remaining = plan.available_bytes - plan.reserve_bytes - plan.required_bytes;
+            for (const auto& file : cover.files) {
+                if (file.bytes.size() > remaining)
+                    throw std::runtime_error("Not enough free space on the device for artwork");
+                remaining -= file.bytes.size();
+            }
             request.artwork = std::move(cover.files);
             request.expected_artwork = std::move(cover.expected_source);
             cover_note = " (mit Cover)" + cover_note;

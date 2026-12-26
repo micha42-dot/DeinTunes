@@ -1504,6 +1504,21 @@ void checks() {
     // A change is written to the settings file of the data directory.
     settings_theme->setCurrentIndex(1); settle(window);
     {
+        const auto* connection = window.findChild<QLabel*>("headerConnection");
+        auto* menu_item = window.findChild<QAction*>("addLibraryFiles");
+        auto* brand = window.findChild<QPushButton*>("headerBrand");
+        require(style::active_theme == style::Theme::light &&
+                    window.findChild<QAction*>("theme1")->isChecked() &&
+                    (connection->styleSheet() == style::connection_style(true) ||
+                     connection->styleSheet() == style::connection_style(false)) &&
+                    brand->icon().cacheKey() == style::symbol_icon(style::Symbol::brand).cacheKey(),
+                "The header or appearance menu kept the previous colour scheme");
+        const auto icon = menu_item->icon().cacheKey();
+        window.applyTheme(1);
+        require(menu_item->icon().cacheKey() == icon,
+                "Reapplying the current theme regenerated the menu icons");
+    }
+    {
         QFile stored(window.findChild<QLabel*>("settingsPath")->text());
         require(stored.open(QIODevice::ReadOnly), "The settings file was not written");
         const auto document = QJsonDocument::fromJson(stored.readAll()).object();
@@ -2898,8 +2913,9 @@ void mixed_playlist_window_workflow() {
     const auto download_key = QString::fromStdString(itunes_episode_key(feed, downloaded));
     const auto song = profile.filePath(QStringLiteral("Straße 1.mp3"));
     const auto book = profile.filePath(QStringLiteral("Straße 3.mp3"));
-    QJsonArray expected{book, key, download_key, song};
-    const QJsonObject payload{{"Title", "Mixed"}, {"local_paths", QJsonArray{book, song}},
+    QJsonArray expected{book, key, download_key, song, book, key};
+    QJsonArray local{book, song, book};
+    const QJsonObject payload{{"Title", "Mixed"}, {"local_paths", local},
                               {"itunes_members", expected}};
     PlaylistStore store;
     std::string error;
@@ -2916,12 +2932,12 @@ void mixed_playlist_window_workflow() {
             result << table->model()->index(row, title).data().toString();
         return result;
     };
-    require(titles() == QStringList{"PC Track 3", "Archive", "Download", "PC Track 1"},
-            "The playlist did not retain the episode in its original position");
+    require(titles() == QStringList{"PC Track 3", "Archive", "Download", "PC Track 1", "PC Track 3", "Archive"},
+            "The playlist did not retain repeated music or podcast entries in order");
     auto* remove = window.findChild<QAction*>("playlistRemove");
-    for (const auto answer : {QMessageBox::No, QMessageBox::Yes, QMessageBox::Yes}) {
-        table->selectRow(1);
-        require(remove && remove->isEnabled(), "Cannot remove an archived episode from a local playlist");
+    const auto remove_row = [&](int row, QMessageBox::StandardButton answer) {
+        table->selectRow(row);
+        require(remove && remove->isEnabled(), "Cannot remove an entry from a local playlist");
         bool confirmed = false;
         QTimer driver;
         QObject::connect(&driver, &QTimer::timeout, &window, [&] {
@@ -2935,7 +2951,25 @@ void mixed_playlist_window_workflow() {
         driver.start(15);
         remove->trigger();
         driver.stop(); settle(window);
-        require(confirmed, "Removing an archived playlist member skipped confirmation");
+        require(confirmed, "Removing a playlist member skipped confirmation");
+    };
+    auto* filter = window.findChild<QLineEdit*>("libraryFilter");
+    for (const auto& query : {QStringLiteral("PC Track 3"), QStringLiteral("Archive")}) {
+        filter->setText(query);
+        require(titles() == QStringList{query, query}, "Search hid a repeated playlist member");
+        remove_row(1, QMessageBox::Yes);
+        expected.removeAt(4);
+        if (query == "PC Track 3") local.removeAt(2);
+        const auto saved = QJsonDocument::fromJson(QByteArray::fromStdString(store.all().at(0).payload)).object();
+        require(saved.value("itunes_members").toArray() == expected && saved.value("local_paths").toArray() == local &&
+                    titles() == QStringList{query},
+                "Removing a filtered duplicate changed a different occurrence");
+        filter->clear();
+    }
+    require(titles() == QStringList{"PC Track 3", "Archive", "Download", "PC Track 1"},
+            "Removing duplicates changed the order of the remaining entries");
+    for (const auto answer : {QMessageBox::No, QMessageBox::Yes, QMessageBox::Yes}) {
+        remove_row(1, answer);
         if (answer == QMessageBox::Yes) expected.removeAt(1);
         const auto saved = QJsonDocument::fromJson(QByteArray::fromStdString(store.all().at(0).payload)).object();
         require(saved.value("itunes_members").toArray() == expected &&
@@ -2946,6 +2980,27 @@ void mixed_playlist_window_workflow() {
     require(titles() == QStringList{"PC Track 3", "PC Track 1"} &&
             load_local_subscriptions(library).at(0).episodes.size() == 2 && file.exists(),
             "Removing a playlist member changed track order or removed the episode from the library");
+    // A plain playlist has only local_paths. An unavailable member still
+    // occupies its stored position even though the table cannot display it.
+    const auto missing = profile.filePath("missing.mp3");
+    const QJsonObject plain{{"Title", "Plain"}, {"local_paths", QJsonArray{song, missing, book, song}}};
+    const auto plain_id = store.save(QJsonDocument(plain).toJson().toStdString(), error);
+    require(plain_id != 0, "Cannot store the plain playlist with repeated entries");
+    window.findChild<QPushButton*>("libraryLocal6")->click(); settle(window);
+    auto* list = window.findChild<QListWidget*>("libraryPlaylists");
+    list->setCurrentRow(1); settle(window);
+    require(titles() == QStringList{"PC Track 1", "PC Track 3", "PC Track 1"},
+            "A plain playlist lost a repeated file on switching lists");
+    remove_row(2, QMessageBox::Yes);
+    require(titles() == QStringList{"PC Track 1", "PC Track 3"},
+            "Removing a repeated file changed the first occurrence");
+    for (const auto& playlist : store.all()) if (playlist.id == plain_id) {
+        const auto saved = QJsonDocument::fromJson(QByteArray::fromStdString(playlist.payload)).object();
+        require(saved.value("local_paths").toArray() == QJsonArray{song, missing, book} &&
+                    !saved.contains("itunes_members"), "An unavailable playlist member was incorrectly removed");
+    }
+    list->setCurrentRow(-1);
+    require(table->model()->rowCount() == 5, "Clearing a repeated playlist did not restore all source rows");
     window.close();
 }
 

@@ -65,6 +65,15 @@ PodSync.
 
 ## Running on Windows
 
+Download the **Windows-x64.zip** package from the
+[latest release](https://github.com/micha42-dot/DeinTunes/releases/latest).
+Extract the entire archive into a writable folder and run `DeinTunes.exe`.
+The portable package includes Qt. Your library and settings live in
+`runtime/native-state`. If you are upgrading, back up your existing folder
+and keep its `runtime` directory.
+
+## Building from source on Windows
+
 1. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_cpp_desktop.ps1 -Deploy`.
 2. Open `Start-DeinTunes-CPP.vbs`. The launcher starts
    `cpp/build-Qt-Release/app/DeinTunes.exe` without a terminal.

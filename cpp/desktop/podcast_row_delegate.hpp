@@ -68,7 +68,10 @@ public:
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         // Date, duration and status use ResizeToContents. Measuring those
         // columns must not fetch the episode description again.
-        if (index.column() != 0) return QStyledItemDelegate::sizeHint(option, index);
+        if (index.column() != 0) {
+            if (latest_list || index.data(ShowTitleRole).isValid()) return QSize(0, 0);
+            return QStyledItemDelegate::sizeHint(option, index);
+        }
         // The description row below an episode grows with its wrapped text.
         if (index.data(DetailRole).toBool())
             return QSize(0, detailHeight(option, index));

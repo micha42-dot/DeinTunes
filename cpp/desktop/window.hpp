@@ -37,6 +37,7 @@
 #include <set>
 #include <stop_token>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 
 class QLineEdit;
@@ -108,6 +109,10 @@ public:
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
     void sort(int column, Qt::SortOrder order) override;
     void replace(std::shared_ptr<const LibrarySnapshot> snapshot, std::shared_ptr<const std::vector<std::size_t>> rows);
+    // One source row per occurrence, even if a playlist repeats a recording.
+    void setLocalPlaylist(const QJsonObject& payload);
+    void clearLocalPlaylist();
+    std::pair<qsizetype, qsizetype> localPlaylistPosition(int row) const;
     void language(bool english);
     // Picks the template's column set for the content the window shows.
     void content(Content value);
@@ -134,6 +139,11 @@ private:
     std::vector<ColumnInfo> columns_;
     std::shared_ptr<const LibrarySnapshot> snapshot_;
     std::shared_ptr<const std::vector<std::size_t>> rows_;
+    std::shared_ptr<const std::vector<std::size_t>> playlist_base_;
+    std::unordered_map<std::string, std::size_t> playlist_index_;
+    QJsonObject playlist_payload_;
+    // Original offsets into local_paths and itunes_members. Either can be absent.
+    std::vector<std::pair<qsizetype, qsizetype>> playlist_positions_;
 };
 class SourceModel final : public QAbstractItemModel {
 public:
@@ -254,6 +264,7 @@ private:
     void setBusy(bool busy);
     void copySelection();
     void retranslate();
+    void refreshThemeIcons();
     void updateHeading();
     // Only the heading label: the publish path also syncs the podcast catalogue, the
     // photo page and every text of the window; a filter change of the same source must
@@ -851,6 +862,8 @@ private:
     QLabel* header_connection_ = nullptr;
     // Settings file of the port (settings_store.hpp) and the page's controls.
     SettingsStore settings_store_;
+    std::array<QAction*, 3> theme_actions_{};
+    int theme_mode_ = -1;
     QComboBox* settings_language_ = nullptr, *settings_theme_ = nullptr;
     QLineEdit* settings_log_ = nullptr;
     // Ported options of the reference's settings page: artwork column, quick buttons,

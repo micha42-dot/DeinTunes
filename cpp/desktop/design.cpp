@@ -84,6 +84,33 @@ QIcon cover_icon(const QPixmap& source) {
     return source.isNull() ? QIcon{} : QIcon(new CoverIconEngine(source));
 }
 
+bool apply_theme(QWidget* window, Theme theme) {
+    active_theme = theme;
+    if (!window) return false;
+    const auto previous = window->property("deintunesTheme");
+    if (previous.isValid() && previous.toInt() == static_cast<int>(theme)) return false;
+
+    auto palette = window->palette();
+    palette.setColor(QPalette::Window, QColor(canvas()));
+    palette.setColor(QPalette::WindowText, QColor(text_primary()));
+    palette.setColor(QPalette::Base, QColor(surface()));
+    palette.setColor(QPalette::Text, QColor(text_primary()));
+    palette.setColor(QPalette::Button, QColor(surface()));
+    palette.setColor(QPalette::ButtonText, QColor(text_primary()));
+    palette.setColor(QPalette::Highlight, QColor(selection()));
+    palette.setColor(QPalette::HighlightedText, QColor(text_primary()));
+    palette.setColor(QPalette::Link, QColor(accent()));
+    palette.setColor(QPalette::LinkVisited, QColor(accent()));
+    palette.setColor(QPalette::ToolTipBase, QColor(surface()));
+    palette.setColor(QPalette::ToolTipText, QColor(text_primary()));
+    for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        palette.setColor(QPalette::Disabled, role, QColor(text_disabled()));
+    window->setPalette(palette);
+    window->setStyleSheet(style_sheet());
+    window->setProperty("deintunesTheme", static_cast<int>(theme));
+    return true;
+}
+
 QString style_sheet() {
     static const auto resources = ::qInitResources_deintunes_controls();
     (void)resources;
@@ -93,10 +120,17 @@ QString style_sheet() {
         return filter;
     }();
     (void)insets;
-    return expand_tokens(QStringLiteral(R"qss(
+    // Restrict typography to text controls. A QWidget rule also restyles
+    // every internal viewport and container on each switch.
+    static QString sheets[2];
+    auto& sheet = sheets[active_theme == Theme::light ? 1 : 0];
+    if (!sheet.isEmpty()) return sheet;
+    sheet = expand_tokens(QStringLiteral(R"qss(
 QMainWindow, QDialog { background: {canvas}; }
-QWidget { color: {text_primary}; font-size: 10pt; }
-QWidget:disabled { color: {text_disabled}; }
+QAbstractItemView, QAbstractButton, QLabel, QLineEdit, QComboBox, QAbstractSpinBox,
+QMenuBar, QMenu, QGroupBox, QTabBar, QPlainTextEdit, QTextEdit { font-size: {font_md}pt; }
+QLabel, QCheckBox, QRadioButton, QGroupBox, QTabBar, QPlainTextEdit, QTextEdit { color: {text_primary}; }
+QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled, QGroupBox:disabled, QTabBar:disabled { color: {text_disabled}; }
 #podsyncHeader { background: {surface_raised}; border-bottom: 1px solid {border_subtle}; }
 #headerBrand { font-size: 13pt; font-weight: 400; background: transparent; border: none; padding: 2px 6px; min-height: 24px; max-height: 24px; }
 #headerBrand:enabled:hover, #headerBrand:focus { color: {accent}; }
@@ -245,5 +279,6 @@ QTabBar::tab:selected { background: {selection}; color: {text_primary}; }
  min-width: 24px; max-width: 24px; min-height: 24px; max-height: 24px; padding: 1px; }
 QToolTip { background: {surface}; color: {text_primary}; border: 1px solid {border_default}; padding: 2px 6px; }
 )qss"));
+    return sheet;
 }
 } // namespace deintunes::desktop::qt::style

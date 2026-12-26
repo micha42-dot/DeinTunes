@@ -278,6 +278,18 @@ void checks() {
     auto limited = TransferLimits{};
     limited.max_files = 1;
     rejects([&] { plan_transfer(source, device, requests, limited); }, "File count limit was ignored");
+    auto byte_limit = TransferLimits{};
+    byte_limit.max_total_bytes = plan.required_bytes;
+    require(plan_transfer(source, device, requests, byte_limit).entries.size() == 2,
+            "An exact fit was rejected");
+    auto too_large = requests;
+    too_large.push_back(requests.front());
+    --byte_limit.max_total_bytes;
+    started.clear();
+    rejects([&] { plan_transfer(source, device, too_large, byte_limit, {}, report); },
+            "Cumulative byte limit was ignored");
+    require(started == std::vector<std::size_t>{0, 1},
+            "Probing continued past the batch byte limit");
     // Without a title the plan falls back to the filename stem; explicit caller
     // values are never replaced by tag or filename data.
     auto untitled = requests;

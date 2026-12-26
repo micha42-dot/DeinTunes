@@ -8,6 +8,7 @@
 #include "podcast_store.hpp"
 #include "subscription_import.hpp"
 #include "deintunes/ipod/media_transfer.hpp"
+#include <QByteArrayView>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -221,10 +222,9 @@ QByteArray metadata_json(const std::filesystem::path& file, const std::filesyste
     row.insert("art_hash",
         tags.cover_art.empty() || is_video
             ? QJsonValue(QJsonValue::Null)
-            : QJsonValue(QString::fromStdString(
-                  QCryptographicHash::hash(QByteArray(reinterpret_cast<const char*>(tags.cover_art.data()),
-                                                      static_cast<qsizetype>(tags.cover_art.size())),
-                                           QCryptographicHash::Md5).toHex().toStdString())));
+            : QJsonValue(QString::fromLatin1(QCryptographicHash::hash(
+                  QByteArrayView(tags.cover_art.data(), static_cast<qsizetype>(tags.cover_art.size())),
+                  QCryptographicHash::Md5).toHex())));
     row.insert("is_video", is_video);
     row.insert("video_kind", is_video ? QString::fromStdString(tags.video_kind.empty() ? "movie" : tags.video_kind)
                                        : QString());

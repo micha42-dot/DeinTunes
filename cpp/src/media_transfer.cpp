@@ -747,6 +747,7 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
                 used.insert(fold_unicode_text(*object.text));
     }
     TransferPlan plan;
+    plan.entries.reserve(sources.size());
     plan.available_bytes = static_cast<std::uintmax_t>(space.available);
     plan.reserve_bytes = limits.free_space_reserve;
     std::uint64_t counter = 0;
@@ -765,6 +766,10 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
         } else if (facts.filetype == "mp4" || facts.filetype == "m4v") {
             throw std::runtime_error("Video files belong in Movies or TV Shows");
         }
+        // Stop as soon as the batch is too large, before retaining another
+        // embedded picture or opening any of the remaining files.
+        if (facts.size_bytes > limits.max_total_bytes - plan.required_bytes)
+            throw std::runtime_error("Transfer exceeds the batch byte budget");
         auto track = source.metadata;
         track.kind = source.kind;
         track.filetype = facts.filetype;
@@ -778,9 +783,9 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
         std::string cover_mime;
         std::vector<std::uint8_t> cover;
         {
-            const auto tags = read_media_tags(source.file, probe_limits.max_bytes);
-            cover_mime = tags.cover_art_mime;
-            cover = tags.cover_art;
+            auto tags = read_media_tags(source.file, probe_limits.max_bytes);
+            cover_mime = std::move(tags.cover_art_mime);
+            cover = std::move(tags.cover_art);
             // The author requires normalized text, and tags frequently carry
             // stray surrounding whitespace.
             const auto fill = [](std::string& target, const std::string& value) {
@@ -818,7 +823,7 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
             if (track.total_discs <= 1 && tags.total_discs) track.total_discs = tags.total_discs;
             // Explicit caller chapter lists win; otherwise the timeline that
             // the file itself carries is used.
-            if (track.chapters.empty() && !tags.chapters.empty()) track.chapters = tags.chapters;
+            if (track.chapters.empty()) track.chapters = std::move(tags.chapters);
         }
         if (track.title.empty()) {
             const auto stem = source.file.stem().u8string();
@@ -856,8 +861,6 @@ TransferPlan plan_transfer(const DatabaseContent& database, const std::filesyste
         plan.entries.push_back({source.file, std::move(location), facts, std::move(track),
                                 std::move(cover_mime), std::move(cover)});
     }
-    if (plan.required_bytes > limits.max_total_bytes)
-        throw std::runtime_error("Transfer exceeds the batch byte budget");
     if (!limits.defer_space_check_until_staging) check_space(plan);
     return plan;
 }

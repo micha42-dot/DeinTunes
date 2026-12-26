@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
     const auto build_stamp = QStringLiteral("build %1 %2")
                                  .arg(QString::fromLatin1(__DATE__),
                                       QString::fromLatin1(__TIME__));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0-preview.3 ") + build_stamp);
+    QCoreApplication::setApplicationVersion(QStringLiteral(DEINTUNES_VERSION " ") + build_stamp);
     // Windows blendet Menü-Icons standardmäßig aus; der Port malt seine eigenen
     // (theme_icon mit Glyphen-Fallback), also erzwingen wir ihre Anzeige.
     application.setAttribute(Qt::AA_DontShowIconsInMenus, false);
@@ -57,7 +57,7 @@ int main(int argc, char** argv) {
     parser.addOption({"fetch-feed", "Fetch a podcast feed and print the summary as JSON", "url"});
     // The template keeps settings, the PC index and the podcast catalogue below one
     // portable data directory (<dir>/settings and <dir>/data/library). Naming it here
-    // lets the preview work on the same data as the Python application.
+    // lets the desktop app work on the same data as the Python application.
     parser.addOption({"data-dir", "Use this portable data directory (settings and library)", "path"});
     parser.process(application);
     if (parser.isSet("pc-index") && !parser.positionalArguments().isEmpty()) parser.showHelp(2);
@@ -110,8 +110,8 @@ int main(int argc, char** argv) {
     if (language != "de" && language != "en") parser.showHelp(2);
     {
         // settings_schema.py:29-31: auto leaves the scheme to the operating system.
-        // The window repaints itself from the stored mode on construction
-        // (Window::retranslate calls applyTheme), so main only seeds Qt's scheme.
+        // Seed Qt before creating any native controls. The window installs
+        // its corresponding palette and icons during construction.
         const auto mode = settings.themeMode();
         QGuiApplication::styleHints()->setColorScheme(
             mode == QLatin1String("light") ? Qt::ColorScheme::Light

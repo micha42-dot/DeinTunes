@@ -333,33 +333,8 @@ inline QString connection_style(bool connected) {
         .arg(design::CONNECTION_PADDING_H);
 }
 
-// The theme switch: pick the palette, then repaint the whole window from it.
-inline void apply_theme(QWidget* window, Theme theme) {
-    active_theme = theme;
-    // Catalogue/language refreshes must not repolish the entire widget tree.
-    if (window && window->property("deintunesTheme").isValid() &&
-        window->property("deintunesTheme").toInt() == static_cast<int>(theme)) return;
-    if (window) {
-        auto palette = window->palette();
-        palette.setColor(QPalette::Window, QColor(canvas()));
-        palette.setColor(QPalette::WindowText, QColor(text_primary()));
-        palette.setColor(QPalette::Base, QColor(surface()));
-        palette.setColor(QPalette::Text, QColor(text_primary()));
-        palette.setColor(QPalette::Button, QColor(surface()));
-        palette.setColor(QPalette::ButtonText, QColor(text_primary()));
-        palette.setColor(QPalette::Highlight, QColor(selection()));
-        palette.setColor(QPalette::HighlightedText, QColor(text_primary()));
-        palette.setColor(QPalette::Link, QColor(accent()));
-        palette.setColor(QPalette::LinkVisited, QColor(accent()));
-        palette.setColor(QPalette::ToolTipBase, QColor(surface()));
-        palette.setColor(QPalette::ToolTipText, QColor(text_primary()));
-        window->setPalette(palette);
-        window->setStyleSheet(style_sheet());
-        window->setProperty("deintunesTheme", static_cast<int>(theme));
-    }
-    // Palette/style changes already invalidate affected widgets. Updating every
-    // descendant again also schedules repaints for hidden stack pages.
-}
+// Returns true when the window needs new theme-dependent icons.
+bool apply_theme(QWidget* window, Theme theme);
 
 } // namespace deintunes::desktop::qt::style
 

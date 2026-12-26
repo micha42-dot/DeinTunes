@@ -4,6 +4,7 @@
 #include "deintunes/ipod/ithmb_codec.hpp"
 #include "binary.hpp"
 #include <algorithm>
+#include <charconv>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -87,7 +88,25 @@ CoverArtDraft prepare_cover_art(const DeviceInfo& device, std::uint64_t track_pe
 CoverArtBatch::CoverArtBatch(const DeviceInfo& device, std::uintmax_t max_bytes, std::stop_token stop)
     : stop_(stop), max_bytes_(max_bytes) {
     check(stop_);
-    source_ = read_limited(device.ipod_control / "Artwork" / "ArtworkDB", max_bytes_);
+    const auto directory = device.ipod_control / "Artwork";
+    if (!std::filesystem::exists(directory)) return;
+    // Unreferenced files from an earlier interrupted sync must not be reused.
+    // The writer also rejects a shard that appears after this snapshot.
+    for (const auto& file : std::filesystem::directory_iterator(directory)) {
+        check(stop_);
+        const auto raw = file.path().filename().u8string();
+        if (raw.empty() || (raw[0] != 'F' && raw[0] != 'f')) continue;
+        std::string name(raw.begin(), raw.end());
+        std::uint32_t format = 0;
+        const auto end = name.data() + name.size();
+        const auto parsed = std::from_chars(name.data() + 1, end, format);
+        if (parsed.ec != std::errc{} || parsed.ptr == end || *parsed.ptr != '_') continue;
+        for (auto& ch : name)
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+        name[0] = 'F';
+        if (artwork_ithmb_file_index(name, format)) protected_[format].insert(std::move(name));
+    }
+    source_ = read_limited(directory / "ArtworkDB", max_bytes_);
     if (source_.empty()) return;
     original_ = read_artwork_database(source_, stop_);
     const auto catalog = artwork_catalog(original_, stop_);
