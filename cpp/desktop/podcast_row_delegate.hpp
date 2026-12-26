@@ -66,18 +66,21 @@ public:
     bool single_series = false;
 
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        // Date, duration and status use ResizeToContents. Measuring those
+        // columns must not fetch the episode description again.
+        if (index.column() != 0) return QStyledItemDelegate::sizeHint(option, index);
         // The description row below an episode grows with its wrapped text.
         if (index.data(DetailRole).toBool())
             return QSize(0, detailHeight(option, index));
         // A flat row carries the show's name; it gets the card layout below.
         if (latest_list || index.data(ShowTitleRole).isValid())
             return QSize(0, cardHeight(option, index));
-        auto size = QStyledItemDelegate::sizeHint(option, index);
+        // The title column stretches to the viewport. Only its height
+        // matters here, so measuring it need not request or decode artwork.
         const auto line = option.fontMetrics.height();
         const int minimum = single_series ? 30 : style::design::PODCAST_ROW_ICON + 4;
         const int content = plain(index).isEmpty() ? line + 8 : line + QFontMetrics(detailFont(option.font)).height() + 11;
-        size.setHeight(std::max(minimum, content));
-        return size;
+        return QSize(0, std::max(minimum, content));
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option,
@@ -177,7 +180,7 @@ public:
             painter->setPen(muted);
             painter->drawText(QRect(left, top + title_height + 2, text_width, notes.height()),
                               Qt::AlignLeft | Qt::AlignVCenter,
-                              notes.elidedText(description, Qt::ElideRight, text_width));
+                              notes.elidedText(description.left(preview_limit), Qt::ElideRight, text_width));
         }
         painter->restore();
         if (transferring)
@@ -351,10 +354,6 @@ private:
     }
     void paintDetail(QPainter* painter, const QStyleOptionViewItem& option,
                      const QModelIndex& index) const {
-        QStyleOptionViewItem background(option);
-        initStyleOption(&background, index);
-        // The row keeps the view's background and selection; only the text is ours.
-        (void)take_item_decoration(background);
         paint_item_background(painter, option, index);
         const auto notes = index.data(Qt::DisplayRole).toString();
         if (notes.isEmpty()) return;
@@ -498,7 +497,7 @@ private:
             return geometry;
         }
 
-        const auto preview = notes.left(preview_limit).simplified();
+        const auto preview = notes.left(preview_limit);
         QTextLayout layout(preview, small);
         QTextOption wrapping;
         wrapping.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
@@ -709,7 +708,8 @@ private:
     // The notes as one line: the row shows a preview, the row below the episode the
     // whole text (podcastTree.py:159-166).
     static QString plain(const QModelIndex& index) {
-        return index.data(DescriptionRole).toString().simplified();
+        // PodcastTreeModel already strips tags and collapses whitespace.
+        return index.data(DescriptionRole).toString();
     }
 };
 

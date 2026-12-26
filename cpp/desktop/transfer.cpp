@@ -10,7 +10,9 @@
 #include "podcast_sync.hpp"
 #include "deintunes/ipod/database_compression.hpp"
 #include "deintunes/ipod/media_removal.hpp"
+#include <QByteArrayView>
 #include <QDir>
+#include <QHash>
 #include <QTemporaryDir>
 #include <algorithm>
 #include <fstream>
@@ -280,48 +282,60 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
                 progress_.item_label = job.display_names[index];
             });
         }
-        // Cover art: only when the device model is known and a file carries a
-        // picture. Decoding problems never block the media transfer; the tracks
-        // then simply keep no artwork link.
-        std::uint32_t artwork_id = 0, artwork_size = 0;
-        std::vector<ipod::CoverArtTarget> cover_targets;
+        publish(TransferStage::authoring);
+        std::optional<ipod::CoverArtBatch> artwork;
+        std::span<const std::uint32_t> formats;
         std::string cover_note;
-        const auto with_cover = std::find_if(plan.entries.begin(), plan.entries.end(),
-            [](const ipod::TransferEntry& entry) { return !entry.cover_art.empty(); });
-        if (with_cover != plan.entries.end()) {
+        if (std::ranges::any_of(plan.entries, [](const auto& entry) { return !entry.cover_art.empty(); })) {
             if (!device.model) {
                 cover_note = " (Gerätemodell unbekannt, kein Cover)";
+            } else if (database->index.version <= 0x19) {
+                cover_note = " (Datenbank unterstützt keine Cover-Verknüpfungen)";
             } else {
-                const auto formats = ipod::device_cover_art_formats(device.model->family, device.model->generation);
-                const auto targets = make_cover_targets(with_cover->cover_art, formats);
-                if (!targets.error.empty()) {
-                    cover_note = " (" + targets.error + ")";
-                } else {
-                    try {
-                        artwork_id = ipod::next_artwork_image_id(device, 64ULL * 1024 * 1024, stop);
-                        artwork_size = static_cast<std::uint32_t>(with_cover->cover_art.size());
-                        cover_targets = targets.targets;
-                    } catch (const std::exception& error) {
-                        cover_note = std::string(" (Cover übersprungen: ") + error.what() + ")";
-                    }
+                formats = ipod::device_cover_art_formats(device.model->family, device.model->generation);
+                try {
+                    if (!formats.empty()) artwork.emplace(device, 64ULL * 1024 * 1024, stop);
+                    else cover_note = " (Für dieses Gerät sind keine Cover-Formate bekannt.)";
+                } catch (const std::exception& error) {
+                    if (stop.stop_requested()) throw;
+                    cover_note = std::string(" (Cover übersprungen: ") + error.what() + ")";
                 }
             }
         }
-        publish(TransferStage::authoring);
         std::vector<NewMediaTrack> tracks;
         tracks.reserve(plan.entries.size());
-        std::size_t cover_index = 0;
+        // These views refer to the unchanged picture buffers in plan.entries.
+        // Repeated album art is scaled and encoded only once per batch.
+        QHash<QByteArrayView, std::size_t> pictures;
+        std::vector<std::size_t> cover_tracks;
         for (std::size_t i = 0; i < plan.entries.size(); ++i) {
+            if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
             auto& entry = plan.entries[i];
             if (targets[i]) {
                 replacements.emplace(targets[i], std::move(entry.track));
                 continue;
             }
             auto track = std::move(entry.track);
-            if (artwork_id && &entry == &*with_cover) {
-                cover_index = tracks.size();
-                track.artwork_id = artwork_id;
-                track.artwork_size = artwork_size;
+            if (artwork && !entry.cover_art.empty()) {
+                const QByteArrayView bytes(entry.cover_art.data(), static_cast<qsizetype>(entry.cover_art.size()));
+                const auto prior = pictures.constFind(bytes);
+                const auto size = static_cast<std::uint32_t>(entry.cover_art.size());
+                if (prior != pictures.cend()) {
+                    track.artwork_id = artwork->repeat(prior.value());
+                } else {
+                    const auto picture = make_cover_targets(entry.cover_art, formats);
+                    if (picture.error.empty()) {
+                        track.artwork_id = artwork->add(picture.targets, size);
+                        pictures.insert(bytes, cover_tracks.size());
+                    } else {
+                        // A broken picture must not suppress the next title's cover.
+                        cover_note = " (" + picture.error + ")";
+                    }
+                }
+                if (track.artwork_id) {
+                    track.artwork_size = size;
+                    cover_tracks.push_back(tracks.size());
+                }
             }
             tracks.push_back(std::move(track));
         }
@@ -360,17 +374,16 @@ void TransferController::run(std::filesystem::path device_root, Job job) {
         if (!final_database) throw std::invalid_argument("Nothing to transfer");
         request.expected_source = database->bytes();
         request.database.assign(final_database->bytes().begin(), final_database->bytes().end());
-        if (artwork_id) {
-            // The database already links this ID, so a failure here must abort
-            // the commit instead of leaving a dangling artwork reference.
-            if (draft.tracks.empty()) throw UserError("transfer/artwork-unassigned", "Artwork ohne zugeordneten Titel");
-            auto cover = ipod::prepare_cover_art(device, draft.tracks.at(cover_index).track_persistent_id,
-                                                 cover_targets, 64ULL * 1024 * 1024, stop);
-            if (cover.image_id != artwork_id)
-                throw UserError("transfer/artwork-changed",
-                             "Die Artwork-Nummer änderte sich während der Übertragung");
-            for (auto& file : cover.files) request.artwork.push_back(std::move(file));
-            cover_note = " (mit Cover)";
+        if (!cover_tracks.empty()) {
+            // Index the additions, not the original selection, which can also
+            // contain skipped and overwritten tracks. Commit both DBs together.
+            std::vector<std::uint64_t> owners;
+            owners.reserve(cover_tracks.size());
+            for (const auto index : cover_tracks) owners.push_back(draft.tracks.at(index).track_persistent_id);
+            auto cover = std::move(*artwork).finish(owners);
+            request.artwork = std::move(cover.files);
+            request.expected_artwork = std::move(cover.expected_source);
+            cover_note = " (mit Cover)" + cover_note;
         }
         {
             std::lock_guard lock(mutex_);

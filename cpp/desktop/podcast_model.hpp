@@ -57,6 +57,8 @@ private:
     bool english_ = false;
     PodcastBadge badge_ = PodcastBadge::unplayed;
     std::vector<PodcastFeed> feeds_;
+    // Computed on first display, then adjusted for single-episode changes.
+    mutable std::vector<int> badge_counts_;
 };
 
 class PodcastEpisodeModel final : public QAbstractTableModel {

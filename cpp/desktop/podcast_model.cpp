@@ -12,6 +12,19 @@ QString text_of(const std::string& value) {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
 }
 
+bool counted_for_badge(const PodcastEpisode& episode, PodcastBadge mode) {
+    return mode == PodcastBadge::notTransferred ? episode.ipod_db_track_id == 0
+                                               : !podcast_episode_is_listened(episode);
+}
+
+QString badge_text(int count, PodcastBadge mode, bool english) {
+    if (mode == PodcastBadge::notTransferred)
+        return english ? QStringLiteral("%1 not on this iPod").arg(count)
+                       : QStringLiteral("%1 noch nicht auf diesem iPod").arg(count);
+    return english ? QStringLiteral("%1 unplayed episodes").arg(count)
+                   : QStringLiteral("%1 ungehörte Folgen").arg(count);
+}
+
 } // namespace
 
 QString podcast_status_label(const std::string& status, bool english) {
@@ -38,6 +51,7 @@ QString podcast_plain_description(const std::string& html) {
     // A feed description is small HTML: drop the tags, decode the entities that
     // actually appear and collapse the whitespace (podcasts/text.py).
     const auto raw = QString::fromStdString(html);
+    if (html.find_first_of("<>&") == std::string::npos) return raw.simplified();
     QString text;
     text.reserve(raw.size());
     bool in_tag = false;
@@ -100,23 +114,13 @@ int podcast_feed_badge_count(const PodcastFeed& feed, PodcastBadge mode) {
     // localPodcastBrowser.py:581-585: unheard episodes, or episodes without a
     // device track id.
     int count = 0;
-    for (const auto& episode : feed.episodes) {
-        if (mode == PodcastBadge::notTransferred) {
-            if (episode.ipod_db_track_id == 0) ++count;
-        } else if (!podcast_episode_is_listened(episode)) {
-            ++count;
-        }
-    }
+    for (const auto& episode : feed.episodes)
+        if (counted_for_badge(episode, mode)) ++count;
     return count;
 }
 
 QString podcast_feed_badge_label(const PodcastFeed& feed, PodcastBadge mode, bool english) {
-    const auto count = podcast_feed_badge_count(feed, mode);
-    if (mode == PodcastBadge::notTransferred)
-        return english ? QStringLiteral("%1 not on this iPod").arg(count)
-                       : QStringLiteral("%1 noch nicht auf diesem iPod").arg(count);
-    return english ? QStringLiteral("%1 unplayed episodes").arg(count)
-                   : QStringLiteral("%1 ungehörte Folgen").arg(count);
+    return badge_text(podcast_feed_badge_count(feed, mode), mode, english);
 }
 
 PodcastFeedModel::PodcastFeedModel(QObject* parent) : QAbstractTableModel(parent) {}
@@ -141,7 +145,11 @@ QVariant PodcastFeedModel::data(const QModelIndex& index, int role) const {
             if (feed.clear_when_listened) summary += QStringLiteral(" · ") + (english_ ? QStringLiteral("after listening") : QStringLiteral("nach Hören"));
             return summary;
         }
-        case 4: return podcast_feed_badge_label(feed, badge_, english_);
+        case 4: {
+            auto& count = badge_counts_[index.row()];
+            if (count < 0) count = podcast_feed_badge_count(feed, badge_);
+            return badge_text(count, badge_, english_);
+        }
         default: return {};
         }
     }
@@ -174,23 +182,30 @@ void PodcastFeedModel::badgeMode(PodcastBadge mode) {
     if (badge_ == mode) return;
     beginResetModel();
     badge_ = mode;
+    badge_counts_.assign(feeds_.size(), -1);
     endResetModel();
 }
 
 void PodcastFeedModel::replace(std::vector<PodcastFeed> feeds) {
     beginResetModel();
     feeds_ = std::move(feeds);
+    badge_counts_.assign(feeds_.size(), -1);
     endResetModel();
 }
 
 void PodcastFeedModel::language(bool english) {
+    if (english_ == english) return;
     beginResetModel();
     english_ = english;
     endResetModel();
 }
 
 void PodcastFeedModel::updateEpisode(int feed_row, int row, const PodcastEpisode& episode) {
-    feeds_.at(feed_row).episodes.at(row) = episode;
+    auto& previous = feeds_.at(feed_row).episodes.at(row);
+    auto& count = badge_counts_[feed_row];
+    if (count >= 0)
+        count += counted_for_badge(episode, badge_) - counted_for_badge(previous, badge_);
+    previous = episode;
     emit dataChanged(index(feed_row, 0), index(feed_row, columnCount() - 1));
 }
 
@@ -244,6 +259,7 @@ void PodcastEpisodeModel::replace(std::vector<PodcastEpisode> episodes) {
 }
 
 void PodcastEpisodeModel::language(bool english) {
+    if (english_ == english) return;
     beginResetModel();
     english_ = english;
     endResetModel();

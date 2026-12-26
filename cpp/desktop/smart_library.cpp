@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace deintunes::desktop::qt {
 namespace {
@@ -29,11 +30,22 @@ std::shared_ptr<const LibrarySnapshot> playlist_library_snapshot(
     auto result = indexed ? std::make_shared<LibrarySnapshot>(*indexed) : std::make_shared<LibrarySnapshot>();
     result->host_index = true; result->host_playlist_projection = true;
     if (!indexed) result->source_path = directory / "podcasts" / "subscriptions.json";
+    // Building the duplicate and ID tables for the entire music collection is
+    // only necessary if an episode could actually join it.
+    const bool has_candidates = std::any_of(feeds.begin(), feeds.end(), [&](const auto& feed) {
+        return std::any_of(feed.episodes.begin(), feed.episodes.end(), [&](const auto& episode) {
+            return !episode.downloaded_path.empty() || (include_archived && episode.archived);
+        });
+    });
     std::unordered_map<std::string, std::size_t> paths;
-    std::set<std::uint32_t> ids;
-    for (std::size_t i = 0; i < result->tracks.size(); ++i) {
-        auto& row = result->tracks[i]; ids.insert(row.id);
-        if (row.local_path) paths.emplace(PlaybackStore::key(*row.local_path), i);
+    std::unordered_set<std::uint32_t> ids;
+    if (has_candidates) {
+        paths.reserve(result->tracks.size());
+        ids.reserve(result->tracks.size());
+        for (std::size_t i = 0; i < result->tracks.size(); ++i) {
+            const auto& row = result->tracks[i]; ids.insert(row.id);
+            if (row.local_path) paths.emplace(PlaybackStore::key(*row.local_path), i);
+        }
     }
     std::uint32_t next = 1;
     for (const auto& feed : feeds) for (const auto& episode : feed.episodes) {
@@ -96,8 +108,7 @@ SmartSelection evaluate_smart_library(const QJsonObject& payload,
     std::span<const LibraryTrack> tracks, const QJsonObject& lookup, std::int64_t now, const PlaybackFacts& playback) {
     ipod::SmartMemberships memberships;
     std::unordered_map<std::string, std::uint64_t> paths;
-    std::uint64_t row_id = 0, evaluations = 0;
-    for (const auto& row : tracks) if (row.local_path) paths.emplace(PlaybackStore::key(*row.local_path), ++row_id);
+    std::uint64_t evaluations = 0;
     std::set<std::uint64_t> active;
     const auto root_id = static_cast<std::uint64_t>(payload.value("playlist_id").toInteger());
     if (root_id) active.insert(root_id);
@@ -134,6 +145,12 @@ SmartSelection evaluate_smart_library(const QJsonObject& payload,
         std::set<std::uint64_t> dependencies;
         if (parse_smart_preferences(payload.value("smart_playlist_data").toObject()).check_rules)
             references(parse_smart_rules(payload.value("smart_playlist_rules").toObject()), dependencies);
+        if (!dependencies.empty()) {
+            paths.reserve(tracks.size());
+            std::uint64_t row_id = 0;
+            for (const auto& row : tracks)
+                if (row.local_path) paths.emplace(PlaybackStore::key(*row.local_path), ++row_id);
+        }
         for (const auto id : dependencies) resolve(id);
         auto result = select_smart_playlist(payload, tracks, now, memberships, {}, playback);
         result.rule_evaluations += evaluations;

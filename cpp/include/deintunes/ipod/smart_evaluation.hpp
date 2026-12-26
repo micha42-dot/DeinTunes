@@ -22,8 +22,13 @@ public:
     void mark_unavailable(std::uint32_t field);
     const SmartValue* get(std::uint32_t field) const;
     bool unavailable(std::uint32_t field) const;
+    bool operator==(const SmartTrack&) const = default;
 private:
-    struct Field { std::uint32_t id; SmartValue value; };
+    struct Field {
+        std::uint32_t id;
+        SmartValue value;
+        bool operator==(const Field&) const = default;
+    };
     std::vector<Field> fields_;
     std::vector<std::uint32_t> unavailable_;
     void assign(std::uint32_t field, SmartValue value);

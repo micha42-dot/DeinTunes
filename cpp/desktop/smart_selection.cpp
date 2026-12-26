@@ -3,7 +3,6 @@
 #include "playback_store.hpp"
 
 #include <algorithm>
-#include <set>
 #include <stdexcept>
 #include <limits>
 
@@ -92,37 +91,27 @@ ipod::SmartTrack track_of(const LibraryTrack& track, std::uint64_t id, const Pla
     ipod::SmartTrack smart = track.smart_metadata ? *track.smart_metadata : ipod::SmartTrack{};
     smart.track_id = id;
     smart.persistent_id = track.id;
-    std::set<std::uint32_t> provided;
-    for (const auto& info : smart_fields()) if (smart.get(info.id)) provided.insert(info.id);
-
     const auto set_text = [&](std::uint32_t field, const std::optional<std::string>& value) {
         smart.set_text(field, value.value_or(std::string{}));
-        provided.insert(field);
     };
     set_text(0x02, track.title);
     set_text(0x03, track.album);
     set_text(0x04, track.artist);
     set_text(0x08, track.genre);
-    smart.set_number(0x85, 1); provided.insert(0x85); // Actual local file, no cloud placeholder.
-    if (track.duration_ms) {
-        smart.set_number(0x0D, *track.duration_ms);
-        provided.insert(0x0D);
-    }
+    smart.set_number(0x85, 1); // Actual local file, no cloud placeholder.
+    if (track.duration_ms) smart.set_number(0x0D, *track.duration_ms);
     if (track.media_type) {
         smart.set_number(0x3C, *track.media_type);
-        provided.insert(0x3C);
         smart.set_number(0x39, (*track.media_type & 4) != 0 ? 1 : 0);
-        provided.insert(0x39);
     }
     if (track.date_added_mac &&
         *track.date_added_mac > static_cast<std::uint64_t>(k_mac_epoch_offset)) {
         smart.set_date(0x10,
                        static_cast<std::int64_t>(*track.date_added_mac) - k_mac_epoch_offset);
-        provided.insert(0x10);
     }
     // Capture listening facts once per evaluation, including live references.
     // Do not bake journal counters into a snapshot and add them again later.
-    if (track.local_path) {
+    if (track.local_path && !playback.empty()) {
         const auto fact = playback.find(PlaybackStore::key(*track.local_path));
         if (fact != playback.end()) {
             const auto* base = smart.get(0x16);
@@ -132,16 +121,13 @@ ipod::SmartTrack track_of(const LibraryTrack& track, std::uint64_t id, const Pla
             smart.set_number(0x16, track.category == MediaCategory::podcasts ? std::max(imported, local) : imported + local);
             const auto* last = smart.get(0x17);
             smart.set_date(0x17, std::max(last ? std::get<std::int64_t>(*last) : 0, fact->second.second));
-            provided.insert(0x16); provided.insert(0x17);
         }
     }
     // The index carries an artwork reference, not the check box state; a host
     // track counts as checked, exactly like the reference's rows
     // (local_playlists.py sets checked_flag 0).
     if (!smart.get(0x25) && !smart.unavailable(0x25)) smart.set_boolean(0x25, track.artwork_id.has_value() && *track.artwork_id != 0);
-    provided.insert(0x25);
     if (!smart.get(0x1D)) smart.set_boolean(0x1D, true);
-    provided.insert(0x1D);
 
     for (const auto& info : smart_fields()) {
         // The playlist field is resolved by the evaluator itself.
@@ -149,7 +135,9 @@ ipod::SmartTrack track_of(const LibraryTrack& track, std::uint64_t id, const Pla
         // Fields outside the native evaluator's supported table are rejected
         // during compilation; they cannot be marked on a native SmartTrack.
         if (!info.authorable && info.id != 0x39 && info.id != 0x3E && info.id != 0x3F) continue;
-        if (provided.count(info.id) != 0) continue;
+        // The populated track already indexes these fields. A separate set
+        // per candidate would allocate and duplicate the same information.
+        if (smart.get(info.id) || smart.unavailable(info.id)) continue;
         smart.mark_unavailable(info.id);
     }
     return smart;
@@ -181,7 +169,7 @@ SmartSelection select_smart_playlist(const QJsonObject& payload,
     try {
         if (prefs.check_rules) validate_smart_rules_shape(rules_json.toObject());
         std::vector<ipod::SmartTrack> rows;
-        std::vector<std::string> paths;
+        std::vector<const std::filesystem::path*> paths;
         rows.reserve(tracks.size());
         paths.reserve(tracks.size());
         std::uint64_t id = 0;
@@ -190,11 +178,7 @@ SmartSelection select_smart_playlist(const QJsonObject& payload,
             if (!track.local_path) continue;
             ++id;
             rows.push_back(track_of(track, id, playback));
-            #ifdef _WIN32
-            paths.push_back(QString::fromStdWString(track.local_path->native()).toUtf8().toStdString());
-            #else
-            paths.push_back(track.local_path->generic_string());
-            #endif
+            paths.push_back(&*track.local_path);
         }
 
         ipod::SmartEvaluationOptions options(now_unix);
@@ -211,7 +195,12 @@ SmartSelection select_smart_playlist(const QJsonObject& payload,
         selection.paths.reserve(result.track_ids.size());
         for (const auto track_id : result.track_ids) {
             if (track_id < 1 || track_id > paths.size()) continue;
-            selection.paths.push_back(paths[static_cast<std::size_t>(track_id - 1)]);
+            const auto& file = *paths[static_cast<std::size_t>(track_id - 1)];
+#ifdef _WIN32
+            selection.paths.push_back(QString::fromStdWString(file.native()).toStdString());
+#else
+            selection.paths.push_back(file.generic_string());
+#endif
         }
     } catch (const std::exception& failure) {
         selection.error = QString::fromUtf8(failure.what());

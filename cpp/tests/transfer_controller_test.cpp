@@ -2,6 +2,7 @@
 // End-to-end check of the transfer controller against a simulated device.
 #include "transfer.hpp"
 #include "library_sync_exec.hpp"
+#include "deintunes/ipod/artwork_preview.hpp"
 #include "deintunes/ipod/hash58.hpp"
 #include "deintunes/ipod/mhod_codec.hpp"
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <random>
 #include <thread>
 
@@ -81,7 +83,7 @@ void write_mp3(const std::filesystem::path& file) {
     for (std::size_t i = 0; i < 120; ++i)
         out.write(reinterpret_cast<const char*>(frame.data()), static_cast<std::streamsize>(frame.size()));
 }
-Bytes cover_bitmap() {
+Bytes cover_bitmap(std::uint8_t red = 0xE0, std::uint8_t blue = 0x20) {
     // 2x2 24-bit BMP: Qt decodes this without any image plugin.
     Bytes bmp(54, 0);
     bmp[0] = 'B'; bmp[1] = 'M';
@@ -89,11 +91,17 @@ Bytes cover_bitmap() {
     put(bmp, 18, 2); put(bmp, 22, 2);
     put(bmp, 26, 1, 2); put(bmp, 28, 24, 2); put(bmp, 34, 16);
     Bytes pixels(16, 0);
-    for (std::size_t at = 0; at < pixels.size(); at += 4) {
-        pixels[at] = 0x20; pixels[at + 1] = 0x60; pixels[at + 2] = 0xE0;
+    for (const auto at : {0, 3, 8, 11}) {
+        pixels[at] = blue; pixels[at + 1] = 0x60; pixels[at + 2] = red;
     }
     bmp.insert(bmp.end(), pixels.begin(), pixels.end());
     return bmp;
+}
+std::map<std::filesystem::path, Bytes> directory_files(const std::filesystem::path& directory) {
+    std::map<std::filesystem::path, Bytes> files;
+    for (const auto& file : std::filesystem::recursive_directory_iterator(directory))
+        if (file.is_regular_file()) files.emplace(file.path(), read_bytes(file.path()));
+    return files;
 }
 Bytes id3_frame(const std::string& id, const Bytes& payload) {
     Bytes out(id.begin(), id.end());
@@ -430,6 +438,90 @@ int main() {
             require(count && std::holds_alternative<std::uint64_t>(*count) &&
                         std::get<std::uint64_t>(*count) == 1,
                 "artwork_count was not written");
+
+            using namespace deintunes::ipod;
+            const auto prior_artwork = directory_files(artwork_dir);
+            const auto database_path = cover_root / "iPod_Control" / "iTunes" / "iTunesDB";
+            const auto initial = read_bytes(database_path);
+            const auto make_item = [&](const char* title, MediaKind kind, const Bytes& picture) {
+                TransferSource source{temp.path / (std::string(title) + ".mp3"), kind, {}};
+                source.metadata.kind = kind;
+                source.metadata.title = title;
+                if (picture.empty()) write_mp3(source.file);
+                else write_mp3_with_cover(source.file, picture);
+                return source;
+            };
+            const auto red = cover_bitmap(), blue = cover_bitmap(0x20, 0xE0);
+            auto replacement = make_item("Episode 2", MediaKind::podcast, blue);
+            std::vector<TransferSource> items{
+                {mp3, MediaKind::podcast, {}}, // skipped
+                make_item("Broken", MediaKind::music, Bytes{1, 2, 3}),
+                make_item("Red", MediaKind::music, red),
+                replacement, // overwrite audio, retain previous artwork
+                make_item("Plain", MediaKind::music, {}),
+                make_item("Blue", MediaKind::podcast, blue),
+                make_item("Same album", MediaKind::music, red)};
+            TransferController mixed(true);
+            mixed.start(cover_root, std::move(items));
+            require(wait_for_duplicate(mixed).existing_label == "Episode 1", "Unexpected first conflict");
+            mixed.resolve_duplicate(false);
+            require(wait_for_duplicate(mixed).existing_label == "Episode 2", "Unexpected second conflict");
+            mixed.resolve_duplicate(true);
+            const auto done = wait_for_transfer(mixed);
+            require(done.stage == TransferStage::done, done.message.c_str());
+            require(done.files_done == 6 && done.skipped == 1 && done.replaced == 1 &&
+                    read_bytes(database_path.parent_path() / "iTunesDB.deintunes-backup") == initial,
+                    "The mixed cover batch did not commit in one transaction");
+            const auto db = read_database(read_bytes(database_path));
+            const auto catalog = read_artwork_catalog(cover_root);
+            require(db.tracks.size() == 7 && catalog && catalog->images.size() == 4 &&
+                    catalog->next_image_id == 5, "Incorrect number of new tracks or artwork entries");
+            const auto number = [&](std::size_t index, const char* field) {
+                return std::get<std::uint64_t>(*db.field(db.tracks.at(index).chunk, field));
+            };
+            const std::uint32_t expected_ids[]{0, 1, 0, 2, 0, 3, 4};
+            for (std::size_t i = 0; i < db.tracks.size(); ++i) {
+                const auto id = expected_ids[i];
+                require(number(i, "artwork_id_ref") == id && number(i, "artwork_count") == (id ? 1U : 0U),
+                        "A missing, invalid or replaced picture shifted another track's artwork link");
+                if (!id) continue;
+                const auto& image = catalog->images.at(id - 1);
+                require(image.image_id == id && image.track_persistent_id == number(i, "db_track_id"),
+                        "An artwork record points to the wrong persistent track");
+                const auto preview = read_artwork_preview(cover_root, *catalog, id);
+                require(preview && preview->rgb.size() >= 3 &&
+                        (id == 3 ? preview->rgb[0] < preview->rgb[2] : preview->rgb[0] > preview->rgb[2]),
+                        "The track resolves to a missing or incorrect cover");
+            }
+            const auto& first = catalog->images[1].thumbnails;
+            const auto& other = catalog->images[2].thumbnails;
+            const auto& same = catalog->images[3].thumbnails;
+            require(!first.empty() && first.size() == other.size() && first.size() == same.size(),
+                    "Cover batch lost a device format");
+            for (std::size_t i = 0; i < first.size(); ++i) {
+                require(first[i].filename == other[i].filename && first[i].offset != other[i].offset &&
+                        first[i].filename == same[i].filename && first[i].offset == same[i].offset,
+                        "The batch did not pack distinct images and share identical frames");
+            }
+            for (const auto& [path, bytes] : prior_artwork)
+                if (path.extension() == ".ithmb")
+                    require(read_bytes(path) == bytes, "The batch rewrote an existing thumbnail shard");
+
+            // Block only the final iTunesDB write, after the new ArtworkDB,
+            // shards and audio files have all reached the simulated device.
+            const auto old_db = read_bytes(database_path);
+            const auto old_art = directory_files(artwork_dir);
+            const auto music_dir = cover_root / "iPod_Control" / "Music";
+            const auto old_media = directory_files(music_dir);
+            const auto blocked = database_path.parent_path() / "iTunesDB.deintunes-tmp";
+            std::filesystem::create_directories(blocked);
+            write_bytes(blocked / "keep", Bytes{1});
+            second.start(cover_root, {make_item("Rollback 1", MediaKind::music, red),
+                                      make_item("Rollback 2", MediaKind::podcast, blue)});
+            require(wait_for_transfer(second).stage == TransferStage::failed &&
+                    read_bytes(database_path) == old_db &&
+                    directory_files(artwork_dir) == old_art && directory_files(music_dir) == old_media,
+                    "A failed final database write left a partial artwork batch");
         }
         {
             using namespace deintunes::ipod;
