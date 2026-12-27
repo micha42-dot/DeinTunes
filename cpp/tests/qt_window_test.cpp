@@ -3844,9 +3844,132 @@ void podcast_import_workflow() {
     window.close();
 }
 
+void podcast_refresh_download_workflow() {
+    QTemporaryDir profile;
+    require(profile.isValid(), "Cannot create isolated feed refresh profile");
+    qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());
+    QTcpServer server;
+    require(server.listen(QHostAddress::LocalHost), "Cannot start the delayed feed fixture");
+    const auto base = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    QPointer<QTcpSocket> refresh;
+    QStringList requests;
+    QObject::connect(&server, &QTcpServer::newConnection, [&] {
+        while (auto* socket = server.nextPendingConnection()) {
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const auto data = socket->property("request").toByteArray() + socket->readAll();
+                if (!data.contains("\r\n\r\n")) { socket->setProperty("request", data); return; }
+                const auto path = data.split(' ').value(1);
+                if (path == "/feed.xml") { refresh = socket; return; }
+                requests << QString::fromLatin1(path);
+                const auto body = QByteArray("audio:") + path;
+                socket->write("HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: " +
+                              QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    PodcastFeed feed;
+    feed.title = "Delayed";
+    feed.feed_url = (base + "/feed.xml").toStdString();
+    for (const auto* name : {"first", "second", "other", "expired"}) {
+        auto& ep = feed.episodes.emplace_back();
+        ep.guid = ep.title = name;
+        ep.audio_url = base.toStdString() + "/old/" + name + ".mp3";
+    }
+    const auto library = fs_path(profile.filePath("data/library"));
+    save_local_subscriptions(library, std::vector<PodcastFeed>{feed});
+    Window window(false);
+    window.resize(1250, 900);
+    window.show();
+    window.findChild<QPushButton*>("libraryLocal1")->click();
+    settle(window);
+    auto* tree = window.findChild<QTreeView*>("podcastPageTree");
+    auto* update = window.findChild<QAction*>("podcastRefreshAction");
+    auto* download = window.findChild<QAction*>("podcastDownloadAction");
+    auto* queue = window.findChild<QListWidget*>("sidebarDownloads");
+    require(tree && update && update->isEnabled() && download && queue, "Missing podcast refresh controls");
+    update->trigger();
+    require(QTest::qWaitFor([&] { return !refresh.isNull(); }, 10000), "The RSS request did not start");
+    const auto submit = [&](int row) {
+        tree->setCurrentIndex(tree->model()->index(row, 0, tree->rootIndex()));
+        download->trigger();
+    };
+    submit(0);
+    submit(0);
+    submit(1);
+    submit(3); // Leaves the feed and must not download whatever takes its old position.
+    const auto* counts = window.findChild<QLabel*>("sidebarDownloadCounts");
+    const bool queued = queue->isVisible() && queue->count() == 3 && counts &&
+                        counts->text() == "0 aktiv · 3 warten" && requests.isEmpty() &&
+                        tree->currentIndex().data(PodcastTreeModel::ProgressRole).toInt() == -3;
+
+    // Both surviving episodes change position and enclosure URL.
+    QString rss = QStringLiteral("<rss version='2.0'><channel><title>Delayed</title>");
+    for (const auto* name : {"other", "new", "second", "first"})
+        rss += QStringLiteral("<item><guid>%1</guid><title>Updated %1</title>"
+                              "<enclosure type='audio/mpeg' url='%2/current/%1.mp3'/></item>")
+                   .arg(QString::fromLatin1(name), base);
+    rss += "</channel></rss>";
+    const auto reply = [&] {
+        require(refresh && refresh->isOpen(), "Queuing a download interrupted the feed refresh");
+        refresh->write("HTTP/1.0 200 OK\r\nContent-Type: application/rss+xml\r\n\r\n" + rss.toUtf8());
+        refresh->disconnectFromHost();
+        refresh.clear();
+    };
+    reply();
+    require(queued, "Downloads submitted during a feed refresh were lost, started early or queued twice");
+    require(QTest::qWaitFor([&] { return requests.size() >= 2 && !queue->isVisible() && update->isEnabled(); },
+                            30000), "Queued downloads did not finish after the feed refresh");
+    requests.sort();
+    require(requests == QStringList{"/current/first.mp3", "/current/second.mp3"},
+            "The delayed queue downloaded a duplicate, a stale URL or the wrong episode");
+    const auto saved = load_local_subscriptions(library);
+    require(saved.size() == 1 && saved.front().episodes.size() == 4, "Refresh lost catalogue entries");
+    for (const auto& ep : saved.front().episodes) {
+        if (ep.guid != "first" && ep.guid != "second") {
+            require(ep.downloaded_path.empty(), "The queue attached a download to the old row number");
+            continue;
+        }
+        QFile audio(QString::fromStdString(ep.downloaded_path));
+        require(audio.open(QIODevice::ReadOnly) &&
+                audio.readAll() == QByteArray::fromStdString("audio:/current/" + ep.guid + ".mp3"),
+                "The refreshed episode did not receive its own audio file");
+    }
+
+    // Cancel a single-show refresh while the server is still holding the RSS
+    // request. Its delayed response must not start the pending episode, even
+    // when the user explicitly refreshes this show again afterwards.
+    auto* single = window.findChild<QPushButton*>("podcastRefresh");
+    QAction* escape = nullptr;
+    for (auto* action : window.actions())
+        if (action->shortcut() == QKeySequence(Qt::Key_Escape)) { escape = action; break; }
+    require(single && single->isEnabled() && escape, "Missing single-show refresh or Escape action");
+    requests.clear();
+    single->click();
+    require(QTest::qWaitFor([&] { return !refresh.isNull(); }, 10000), "Single-show refresh did not start");
+    submit(0); // Updated other
+    const bool waiting = queue->isVisible() && queue->count() == 1 && escape->isEnabled();
+    escape->trigger();
+    const bool cleared = !queue->isVisible() && queue->count() == 0;
+    reply();
+    require(waiting && cleared, "Escape did not clear the pending single-show download");
+    require(QTest::qWaitFor([&] { return single->isEnabled(); }, 15000) && requests.isEmpty(),
+            "The cancelled refresh started a download after its delayed reply");
+    single->click();
+    require(QTest::qWaitFor([&] { return !refresh.isNull(); }, 10000), "Could not refresh again after Escape");
+    submit(1); // Updated new
+    reply();
+    require(QTest::qWaitFor([&] { return !requests.isEmpty() && !queue->isVisible() && single->isEnabled(); },
+                            30000) && requests == QStringList{"/current/new.mp3"},
+            "A later single-show refresh lost its download or revived a cancelled request");
+    window.close();
+}
+
 void podcast_batch_workflow() {
     // Keep all 20 test connections on loopback, independent of OS proxy discovery.
     QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+    podcast_refresh_download_workflow();
     podcast_parallel_workflow();
     QTemporaryDir profile;
     qputenv("PODSYNC_NATIVE_DATA_DIR", profile.path().toUtf8());

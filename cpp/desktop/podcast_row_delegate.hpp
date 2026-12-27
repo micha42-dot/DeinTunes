@@ -29,9 +29,7 @@ class PodcastRowDelegate final : public TrackRowDelegate {
 public:
     // The reference's DESCRIPTION_ROLE (podcastShowDelegate.py:12).
     static constexpr int DescriptionRole = Qt::UserRole + 32;
-    // Card data of the flat rows ("Ungespielt", "Geladene", "Neueste Podcasts"):
-    // the show's own name above the episode, its publication date and its
-    // length (PodcastTreeModel roles).
+    // Flat rows display the show's name, publication date and episode length.
     static constexpr int ShowTitleRole = Qt::UserRole + 33;
     static constexpr int DateTextRole = Qt::UserRole + 34;
     static constexpr int DurationTextRole = Qt::UserRole + 35;
@@ -100,7 +98,7 @@ public:
             paintDetail(painter, option, index);
             return;
         }
-        // "Ungespielt"/"Neueste Podcasts": a card with the show above the episode.
+        // Cross-show lists use the card layout.
         if (latest_list || index.data(ShowTitleRole).isValid()) {
             paintCard(painter, option, index);
             return;
@@ -401,6 +399,11 @@ private:
         return progress.isValid() && progress.toInt() != -1;
     }
 
+    static QFont cardTitleFont(QFont font) {
+        font.setWeight(QFont::DemiBold);
+        return font;
+    }
+
     int collapsedHeight(const QFontMetrics& title, const QFontMetrics& notes) const {
         if (latest_list) return std::max(72, 2 * notes.height() + title.height() + 20);
         return std::max(84, 2 * card_inset + notes.height() + title.height() + 7 + 2 * notes.lineSpacing());
@@ -409,30 +412,40 @@ private:
     CardGeometry latestGeometry(const QStyleOptionViewItem& option, const QModelIndex& index) const {
         CardGeometry geometry;
         const QFontMetrics small(detailFont(option.font));
-        const QFontMetrics title(option.font);
+        const QFontMetrics title(cardTitleFont(option.font));
         const int center = option.rect.top() + collapsedHeight(title, small) / 2;
         const auto area = option.rect.adjusted(6, 0, -6, 0);
         geometry.icon = QRect(area.left(), center - 27, 54, 54);
         const int left = geometry.icon.right() + 10;
 
-        const int duration_width = std::max(small.horizontalAdvance(QStringLiteral("1 Std. 00 Min.")),
-                                            small.horizontalAdvance(index.data(DurationTextRole).toString()));
-        geometry.duration = QRect(area.right() - duration_width + 1, center - small.height() / 2,
-                                  duration_width, small.height());
-        int right = geometry.duration.left() - 10;
+        // Align the controls in a wide list. In a narrow one give the extra
+        // duration gutter back to the text, keeping room for the hover menu.
+        constexpr int button = 28;
+        const int menu_width = quick_actions ? button : 0;
+        const int room = area.right() + 1 - left - 10 - (quick_actions ? button + 6 : 0);
+        const int padded = small.horizontalAdvance(QStringLiteral("1 Std. 00 Min."));
+        const int actual = small.horizontalAdvance(index.data(DurationTextRole).toString());
+        int duration_width = std::max({menu_width, actual, std::min(padded, room - 20 * small.height())});
+        if (room - duration_width < 6 * small.height()) duration_width = menu_width;
+        const int duration_left = area.right() + 1 - duration_width;
+        if (actual > 0 && duration_width >= actual)
+            geometry.duration = QRect(duration_left, center - small.height() / 2, duration_width, small.height());
+        int right = duration_left - 10;
         if (quick_actions) {
-            geometry.menu = QRect(area.right() - 27, center - 14, 28, 28);
-            const QRect cloud(right - 28, center - 14, 28, 28);
+            geometry.menu = QRect(area.right() + 1 - button, center - button / 2, button, button);
+            const QRect cloud(right - button, center - button / 2, button, button);
             if (transferring(index) || index.data(DownloadableRole).toBool()) geometry.play = cloud;
             else if (index.data(PlayableRole).toBool()) geometry.play = geometry.icon;
             right = cloud.left() - 6;
         }
         const int width = std::max(0, right - left);
         const auto notes = index.data(DescriptionRole).toString();
-        const int block = small.height() + 2 + title.height() + (notes.isEmpty() ? 0 : 4 + small.height());
-        geometry.meta = QRect(left, center - block / 2, width, small.height());
-        geometry.title = QRect(left, geometry.meta.bottom() + 3, width, title.height());
-        geometry.notes = QRect(left, geometry.title.bottom() + 5, width, small.height());
+        // The episode leads in Latest. Keep the date with the show so it never
+        // shortens the title or moves the actions when a date changes.
+        const int block = title.height() + 2 + small.height() + (notes.isEmpty() ? 0 : 4 + small.height());
+        geometry.title = QRect(left, center - block / 2, width, title.height());
+        geometry.meta = QRect(left, geometry.title.bottom() + 3, width, small.height());
+        geometry.notes = QRect(left, geometry.meta.bottom() + 5, width, small.height());
         if (notes.isEmpty() || width <= 0) return geometry;
 
         const bool expanded = index.data(ExpandedRole).toBool();
@@ -538,7 +551,7 @@ private:
     }
 
     int cardHeight(const QStyleOptionViewItem& option, const QModelIndex& index) const {
-        const int collapsed = collapsedHeight(QFontMetrics(option.font),
+        const int collapsed = collapsedHeight(QFontMetrics(latest_list ? cardTitleFont(option.font) : option.font),
                                                QFontMetrics(detailFont(option.font)));
         if (!index.data(ExpandedRole).toBool()) return collapsed;
         auto measured = option;
@@ -550,11 +563,8 @@ private:
         return std::max(collapsed, geometry.more.bottom() - measured.rect.top() + 1 + card_inset);
     }
 
-    // Card of the flat "Ungespielt"/"Geladene"/"Neueste" list: artwork on the left,
-    // the show's name above the episode title, then date and a two-line preview,
-    // with the length and the play glyph right-aligned - the layout the
-    // reference's unplayed list shows. Only the explicit notes link expands the
-    // preview to the full notes.
+    // Latest leads with the episode and previews one line of notes. Unplayed
+    // and Downloaded lead with the show and preview two lines.
     void paintCard(QPainter* painter, const QStyleOptionViewItem& option,
                    const QModelIndex& index) const {
         QStyleOptionViewItem background(option);
@@ -579,44 +589,30 @@ private:
 
         const auto date = index.data(DateTextRole).toString();
         const auto show = index.data(ShowTitleRole).toString();
-        auto meta = geometry.meta;
-        auto title_font = option.font;
-        auto title = geometry.title;
-        if (latest_list) {
-            auto show_font = small;
-            show_font.setWeight(QFont::Bold);
-            painter->setPen(primary);
-            painter->setFont(show_font);
-            painter->drawText(meta, Qt::AlignLeft | Qt::AlignVCenter,
-                              QFontMetrics(show_font).elidedText(show, Qt::ElideRight, meta.width()));
-            if (!date.isEmpty()) {
-                const int date_width = metrics.horizontalAdvance(date);
-                const int available = std::max(0, title.width() - date_width - 9);
-                const QFontMetrics title_metrics(title_font);
-                const auto label = title_metrics.elidedText(index.data().toString(), Qt::ElideRight, available);
-                title.setWidth(std::min(available, title_metrics.horizontalAdvance(label) + 1));
-                const auto date_area = geometry.title.adjusted(title.width() + 8, 0, 0, 0);
-                painter->setPen(muted);
-                painter->setFont(small);
-                painter->drawText(date_area, Qt::AlignLeft | Qt::AlignVCenter, date);
-            }
-        } else {
-            const auto suffix = date.isEmpty() ? QString{} : QStringLiteral("  ·  ") + date;
-            const int available = std::max(0, meta.width() - metrics.horizontalAdvance(suffix));
-            const auto label = metrics.elidedText(show, Qt::ElideRight, available);
-            painter->setFont(small);
-            painter->setPen(muted);
-            painter->drawText(meta, Qt::AlignLeft | Qt::AlignVCenter,
-                              label.isEmpty() ? metrics.elidedText(date, Qt::ElideRight, meta.width()) : label + suffix);
-            title_font.setWeight(QFont::DemiBold);
+        const auto separator = latest_list ? QStringLiteral(" · ") : QStringLiteral("  ·  ");
+        const auto suffix = date.isEmpty() ? QString{} : separator + date;
+        const int available = std::max(0, geometry.meta.width() - metrics.horizontalAdvance(suffix));
+        // At the narrowest widths keep the show identifiable instead of
+        // displaying a bare date or a lone ellipsis in its place.
+        const bool show_only = latest_list && !show.isEmpty() && !date.isEmpty() &&
+                               available < metrics.horizontalAdvance(show.left(6));
+        auto label = metrics.elidedText(show, Qt::ElideRight, show_only ? geometry.meta.width() : available);
+        if (!show_only) {
+            if (label.isEmpty()) label = metrics.elidedText(date, Qt::ElideRight, geometry.meta.width());
+            else label += suffix;
         }
+        painter->setFont(small);
+        painter->setPen(muted);
+        painter->drawText(geometry.meta, Qt::AlignLeft | Qt::AlignVCenter, label);
+
+        const auto title_font = cardTitleFont(option.font);
         painter->setFont(title_font);
         painter->setPen(primary);
-        painter->drawText(title,
+        painter->drawText(geometry.title,
                           Qt::AlignLeft | Qt::AlignVCenter,
                           QFontMetrics(title_font).elidedText(
                               index.data(Qt::DisplayRole).toString(), Qt::ElideRight,
-                              title.width()));
+                              geometry.title.width()));
 
         painter->setFont(small);
         painter->setPen(muted);

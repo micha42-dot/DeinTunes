@@ -365,8 +365,11 @@ private:
     // selected_rows), and those commands act on the rows under the cursor instead of
     // the dock's selection (podcastTree.py:206-219, localPodcastBrowser.py:304-320).
     using PodcastRow = PodcastEpisodeIndex;
+    using PodcastKey = std::pair<std::string, std::string>; // feed URL, episode GUID (or audio URL)
     std::vector<PodcastRow> podcastRowsOfFeed(int feed_row) const;
     std::vector<PodcastRow> selectedPodcastEpisodes() const;
+    bool canQueuePodcastDownloads() const;
+    std::vector<PodcastRow> resolvePodcastDownloads(const std::vector<PodcastKey>& keys) const;
     void downloadPodcastRows(std::vector<PodcastRow> rows);
     void updatePodcastQueue(const PodcastProgress& progress);
     void clearPodcastQueue();
@@ -1010,9 +1013,9 @@ private:
     // The device folder the browser was last switched to, so mounting an iPod switches
     // the catalogue once and reading a music folder does not.
     std::optional<std::filesystem::path> podcast_device_seen_;
-    // True while the running task is the single "refresh all" worker run; its status
-    // names how many feeds could be updated (podcastBrowser.py:2644-2666).
-    bool podcast_refresh_running_ = false;
+    // Both refresh modes can accept downloads. Only the full run reports feed counts.
+    enum class PodcastRefresh { none, single, all };
+    PodcastRefresh podcast_refresh_run_ = PodcastRefresh::none;
     // Start of that run (ms since the epoch), so the button can name the running time.
     qint64 podcast_refresh_started_ = 0;
     // "Podcast-Abos importieren…": the addresses still to subscribe, the counts for
@@ -1032,7 +1035,9 @@ private:
     int podcast_import_added_ = 0;
     int podcast_import_failed_ = 0;
     bool podcast_import_running_ = false;
-    std::set<std::pair<std::string, std::string>> failed_downloads_;
+    std::set<PodcastKey> failed_downloads_;
+    // Row numbers and enclosure URLs can both change during an RSS refresh.
+    std::vector<PodcastKey> deferred_downloads_;
     std::vector<PodcastRow> download_rows_;
     std::set<std::string> download_keys_;
     int download_submitted_ = 0, download_offset_ = 0, download_completed_ = 0;

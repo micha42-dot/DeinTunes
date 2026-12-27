@@ -256,6 +256,10 @@ BackupOutcome run_backup(QWidget* parent, const QString& title, std::function<Ba
         return {false, QString::fromUtf8(error.what()), {}};
     }
 }
+const std::string& podcast_episode_id(const PodcastEpisode& episode) {
+    return episode.guid.empty() ? episode.audio_url : episode.guid;
+}
+
 QString podcast_page_title(PodcastPresentation mode, bool english) {
     switch (mode) {
     case PodcastPresentation::latest: return english ? QStringLiteral("Latest Podcasts") : QStringLiteral("Neueste Podcasts");
@@ -2307,16 +2311,7 @@ Window::Window(bool english) : english_(english) {
     retry_downloads_->hide();
     podcast_layout->addWidget(retry_downloads_, 0, Qt::AlignLeft);
     connect(retry_downloads_, &QPushButton::clicked, this, [this] {
-        std::vector<PodcastRow> rows;
-        for (int i = 0; i < podcast_feeds_->rowCount(); ++i) {
-            const auto& feed = *podcast_feeds_->feed(i);
-            for (int j = 0; j < static_cast<int>(feed.episodes.size()); ++j) {
-                const auto& ep = feed.episodes[j];
-                if (failed_downloads_.contains({feed.feed_url, ep.guid.empty() ? ep.audio_url : ep.guid}))
-                    rows.push_back({i, j});
-            }
-        }
-        downloadPodcastRows(std::move(rows));
+        downloadPodcastRows(resolvePodcastDownloads({failed_downloads_.begin(), failed_downloads_.end()}));
     });
     // One selection for both places: a tree row selects the same feed and episode
     // the dock and the actions read.
@@ -2841,7 +2836,11 @@ Window::Window(bool english) : english_(english) {
     cancel_ = new QAction(this); cancel_->setShortcut(QKeySequence(Qt::Key_Escape)); addAction(cancel_); connect(cancel_, &QAction::triggered, this, [this] {
         if (transfer_->progress().active()) { transfer_->cancel(); return; }
         if (podcasts_ && podcasts_->progress().active()) {
-            podcast_refresh_running_ = false;
+            if (podcast_refresh_run_ != PodcastRefresh::none) {
+                podcast_refresh_run_ = PodcastRefresh::none;
+                clearPodcastQueue();
+                podcast_tree_view_->viewport()->update();
+            }
             if (podcast_download_running_) download_cancelling_ = true;
             podcasts_->cancel();
             updatePodcastActions();
@@ -4419,7 +4418,9 @@ void Window::submit(LibraryFilter filter) {
 }
 void Window::setBusy(bool busy) {
     if (auto* brand = findChild<QPushButton*>("headerBrand")) brand->setEnabled(!busy);
-    busy_ = busy; cancel_->setEnabled(busy); progress_->setVisible(busy); search_->setEnabled(snapshot_ && !opening_); tree_->setEnabled(!opening_); pc_tree_->setEnabled(!opening_);
+    busy_ = busy;
+    cancel_->setEnabled(busy_ || podcast_refresh_run_ != PodcastRefresh::none || podcast_download_running_);
+    progress_->setVisible(busy); search_->setEnabled(snapshot_ && !opening_); tree_->setEnabled(!opening_); pc_tree_->setEnabled(!opening_);
     updateDeviceActions();
     updatePlaylistActions();
     updatePlaybackActions();
@@ -6596,7 +6597,7 @@ void Window::openPodcasts(bool device_source) {
         const auto library = localLibraryDirectory();
         if (podcast_local_ && podcasts_->opened()) return;
         podcast_poll_.stop();
-        podcast_refresh_running_ = false;
+        podcast_refresh_run_ = PodcastRefresh::none;
         podcast_progress_->hide();
         podcast_root_.clear();
         std::string error;
@@ -6793,6 +6794,7 @@ void Window::applyPodcastFeedSelection(int feed_row) {
 }
 
 void Window::updatePodcastActions() {
+    if (cancel_) cancel_->setEnabled(busy_ || podcast_refresh_run_ != PodcastRefresh::none || podcast_download_running_);
     const auto row = podcast_feed_table_ ? podcast_feed_table_->currentIndex().row() : -1;
     const bool opened = podcasts_ && podcasts_->opened();
     const bool active = podcasts_ && podcasts_->progress().active();
@@ -6818,8 +6820,7 @@ void Window::updatePodcastActions() {
                            snapshot_ && snapshot_->database && !snapshot_->host_index;
     podcast_apply_->setEnabled(can_apply);
     podcast_apply_button_->setEnabled(can_apply);
-    const bool can_download = opened && feed && feed->subscribed && has_episode && !download_cancelling_ &&
-                              (!active || podcast_download_running_);
+    const bool can_download = feed && feed->subscribed && has_episode && canQueuePodcastDownloads();
     podcast_download_->setEnabled(can_download);
     podcast_download_button_->setEnabled(can_download);
     // The downloads list and its folder only need an open catalogue (podsyncHeader.py:196-197).
@@ -7198,6 +7199,9 @@ void Window::refreshPodcastViews(bool library_files_changed) {
     // The tree reads the whole catalogue, the dock's episode table one show.
     if (podcast_tree_) {
         podcast_tree_->replace(std::move(feeds));
+        if (podcast_refresh_run_ != PodcastRefresh::none && !deferred_downloads_.empty())
+            for (const auto& pending : resolvePodcastDownloads(deferred_downloads_))
+                podcast_tree_->setTransferProgress(pending.feed, pending.episode, -3);
         restorePodcastTreeExpansion(expanded_now);
     }
     updatePodcastActions();
@@ -7223,15 +7227,14 @@ void Window::pollPodcasts() {
         resetFeedPollProgress();
         podcast_progress_->hide();
         podcast_progress_->setRange(0, 0);
-        const bool refresh_run = podcast_refresh_running_;
-        podcast_refresh_running_ = false;
+        const auto refresh_run = std::exchange(podcast_refresh_run_, PodcastRefresh::none);
         QString message;
         if (finished->task == PodcastTask::failed && finished->error == "Abgebrochen") {
             message = text("Abgebrochen.", "Cancelled.");
         } else if (finished->task == PodcastTask::failed) {
             message = QString::fromUtf8(finished->error.c_str());
             last_error_ = message;
-        } else if (refresh_run) {
+        } else if (refresh_run == PodcastRefresh::all) {
             // "Refreshed {v0} feed{v1}" and, with failures, "Refreshed {v0}; {v1}
             // feed{v2} could not update" (podcastBrowser.py:2644-2666); refresh_all()
             // reports "<refreshed>/<total>".
@@ -7279,7 +7282,7 @@ void Window::pollPodcasts() {
                 const auto* feed = podcast_feeds_->feed(row.feed);
                 if (!feed || row.episode < 0 || row.episode >= static_cast<int>(feed->episodes.size())) continue;
                 const auto& ep = feed->episodes[row.episode];
-                failed_downloads_.emplace(feed->feed_url, ep.guid.empty() ? ep.audio_url : ep.guid);
+                failed_downloads_.emplace(feed->feed_url, podcast_episode_id(ep));
             }
             // A click can arrive after the worker sealed its queue but before
             // this timer collected the result. Keep those rows in the same run.
@@ -7314,6 +7317,21 @@ void Window::pollPodcasts() {
         // One list rebuild for the run: the template calls _refresh_feed_list() after
         // its single worker finished (podcastBrowser.py:2651).
         refreshPodcastViews();
+        if (refresh_run != PodcastRefresh::none && !deferred_downloads_.empty()) {
+            // Only now is the catalogue idle and the UI showing its final feed order.
+            // A failed refresh leaves the previous, still usable catalogue in place.
+            const auto requested = deferred_downloads_.size();
+            auto rows = resolvePodcastDownloads(deferred_downloads_);
+            clearPodcastQueue();
+            const auto skipped = requested - rows.size();
+            if (!rows.empty()) downloadPodcastRows(std::move(rows));
+            if (skipped) {
+                const auto notice = text("Nicht mehr verfügbare Folgen übersprungen: %1",
+                                         "Unavailable episodes skipped: %1").arg(skipped);
+                statusBar()->showMessage(notice, 8000);
+                if (!podcast_download_running_) setPodcastStatus(notice);
+            }
+        }
         return;
     }
     const auto progress = podcasts_->progress();
@@ -7329,9 +7347,9 @@ void Window::pollPodcasts() {
         // A running "refresh all" keeps its own status ("Refreshing {v0} feeds…",
         // podcastBrowser.py:2600); the 120 ms poll must not overwrite it per feed - it
         // feeds the button's progress bar instead, which names the share and the time.
-        if (podcast_refresh_running_)
-            showFeedPollProgress(progress.received, progress.total);
-        else
+        if (podcast_refresh_run_ == PodcastRefresh::all) {
+            if (progress.total > 0) showFeedPollProgress(progress.received, progress.total);
+        } else
             setPodcastStatus(text("Feed wird geladen…", "Loading the feed…"));
     }
 }
@@ -7730,11 +7748,12 @@ void Window::refreshPodcast() {
         return;
     }
     podcasts_->refresh(row);
+    podcast_refresh_run_ = PodcastRefresh::single;
     setPodcastStatus(text("Feed wird geladen…", "Loading the feed…"));
     podcast_progress_->setRange(0, 0);
     podcast_progress_->show();
-    refreshPodcastViews();
     podcast_poll_.start();
+    updatePodcastActions();
 }
 
 void Window::refreshAllPodcasts() {
@@ -7752,8 +7771,8 @@ void Window::refreshAllPodcasts() {
         setPodcastStatus(text("Keine Abos zum Aktualisieren", "No subscriptions to refresh"));
         return;
     }
-    podcast_refresh_running_ = true;
     podcasts_->refresh_all();
+    podcast_refresh_run_ = PodcastRefresh::all;
     // The button becomes the run's progress bar: it names the share and the time so far.
     podcast_refresh_started_ = QDateTime::currentMSecsSinceEpoch();
     showFeedPollProgress(0, count);
@@ -7762,10 +7781,11 @@ void Window::refreshAllPodcasts() {
     podcast_progress_->setRange(0, 0);
     podcast_progress_->show();
     podcast_poll_.start();
+    updatePodcastActions();
 }
 
 void Window::downloadPodcast() {
-    if (!podcasts_ || (podcasts_->progress().active() && !podcast_download_running_)) return;
+    if (!canQueuePodcastDownloads()) return;
     if (currentPage() == kPagePodcasts && podcast_local_) {
         auto selection = selectedPodcastEpisodes();
         if (!selection.empty()) { downloadPodcastRows(std::move(selection)); return; }
@@ -8473,7 +8493,7 @@ void Window::closeDatabases() {
     // empties the lists and greys the podcast buttons and menu entries instead of
     // leaving them clickable.
     refreshPodcastViews();
-    podcast_refresh_running_ = false;
+    podcast_refresh_run_ = PodcastRefresh::none;
     podcast_feeds_->replace({}); podcast_episodes_->replace({}); setPodcastStatus(QString{});
     // A closed catalogue empties the pane's show list: the pane returns to the
     // "Auf diesem PC" categories instead of an empty subscription list.
@@ -11029,7 +11049,40 @@ std::vector<Window::PodcastRow> Window::selectedPodcastEpisodes() const {
     return rows;
 }
 
+bool Window::canQueuePodcastDownloads() const {
+    if (!podcasts_ || !podcasts_->opened() || download_cancelling_) return false;
+    return podcast_download_running_ || podcast_refresh_run_ != PodcastRefresh::none ||
+           (!podcast_poll_.isActive() && !podcasts_->progress().active());
+}
+
+std::vector<Window::PodcastRow> Window::resolvePodcastDownloads(const std::vector<PodcastKey>& keys) const {
+    // Index only the requests. Scan each relevant feed once, keeping the user's
+    // submission order even if the server reordered the episodes or rotated URLs.
+    std::map<std::string_view, std::map<std::string_view, std::size_t>> wanted;
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        wanted[keys[i].first].emplace(keys[i].second, i);
+    std::vector<PodcastRow> rows(keys.size());
+    for (int i = 0; i < podcast_feeds_->rowCount(); ++i) {
+        const auto* feed = podcast_feeds_->feed(i);
+        if (!feed || !feed->subscribed) continue;
+        const auto show = wanted.find(feed->feed_url);
+        if (show == wanted.end()) continue;
+        for (int j = 0; j < static_cast<int>(feed->episodes.size()); ++j) {
+            const auto& ep = feed->episodes[j];
+            const auto match = show->second.find(podcast_episode_id(ep));
+            if (match == show->second.end()) continue;
+            auto& row = rows[match->second];
+            // A repeated GUID is ambiguous. Never substitute a different episode.
+            if (row.feed != -1 || !podcast_episode_can_download(ep)) row = {-2, -1};
+            else row = {i, j};
+        }
+    }
+    std::erase_if(rows, [](PodcastRow row) { return row.feed < 0; });
+    return rows;
+}
+
 void Window::clearPodcastQueue() {
+    deferred_downloads_.clear();
     download_rows_.clear();
     download_keys_.clear();
     download_submitted_ = download_offset_ = download_completed_ = 0;
@@ -11081,14 +11134,14 @@ void Window::updatePodcastQueue(const PodcastProgress& progress) {
 }
 
 void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
-    if (!podcasts_ || !podcasts_->opened() || download_cancelling_) return;
-    if (!podcast_download_running_ && (podcast_poll_.isActive() || podcasts_->progress().active())) {
+    if (!canQueuePodcastDownloads()) {
         setPodcastStatus(text("Ein Vorgang läuft noch. Bitte gleich erneut versuchen.",
                               "A task is still running. Please try again shortly."));
         return;
     }
-    const auto directory = podcastDirectory();
-    if (!directory) return;
+    const bool defer = podcast_refresh_run_ != PodcastRefresh::none;
+    const auto directory = defer ? std::nullopt : podcastDirectory();
+    if (!defer && !directory) return;
     auto* list = sidebar_->downloadList();
     std::vector<PodcastRow> downloads;
     for (const auto& row : rows) {
@@ -11100,12 +11153,22 @@ void Window::downloadPodcastRows(std::vector<PodcastRow> rows) {
         const auto title = QString::fromStdString(episode.title.empty() ? feed->title : episode.title);
         auto* item = new QListWidgetItem(title, list);
         item->setToolTip(QString::fromStdString(feed->title) + QLatin1Char('\n') + title);
-        item->setData(Qt::UserRole, static_cast<int>(download_rows_.size()));
+        item->setData(Qt::UserRole, static_cast<int>(defer ? deferred_downloads_.size() : download_rows_.size()));
         item->setData(Qt::UserRole + 1, text("Wartet", "Queued"));
         item->setData(Qt::UserRole + 2, -3);
         podcast_tree_->setTransferProgress(row.feed, row.episode, -3);
-        downloads.push_back(row);
-        download_rows_.push_back(row);
+        if (defer) {
+            deferred_downloads_.emplace_back(feed->feed_url, podcast_episode_id(episode));
+        } else {
+            downloads.push_back(row);
+            download_rows_.push_back(row);
+        }
+    }
+    if (defer) {
+        // The refresh keeps its own progress indicator until the catalogue is saved.
+        sidebar_->setDownloadCounts(0, list->count());
+        podcast_tree_view_->viewport()->update();
+        return;
     }
     if (downloads.empty()) {
         if (!podcast_download_running_)
@@ -11137,7 +11200,7 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
     // expands to its episodes. Every entry stays in the menu and is only greyed out
     // (`setEnabled(false)`) when it cannot act, so the menu looks the same everywhere
     // and no entry pretends to work.
-    bool downloadable = false;
+    std::vector<PodcastKey> downloadable;
     bool has_download = false;
     const bool single = rows.size() == 1 && rows.front().episode >= 0;
     if (feed_row < 0 && !rows.empty()) feed_row = rows.front().feed;
@@ -11150,7 +11213,8 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
             row.episode >= static_cast<int>(entry->episodes.size()))
             continue;
         const auto& episode = entry->episodes[static_cast<std::size_t>(row.episode)];
-        if (entry->subscribed && podcast_episode_can_download(episode)) downloadable = true;
+        if (entry->subscribed && podcast_episode_can_download(episode))
+            downloadable.emplace_back(entry->feed_url, podcast_episode_id(episode));
         if (podcast_episode_has_download(episode)) has_download = true;
     }
     const PodcastEpisode* single_episode = nullptr;
@@ -11166,8 +11230,12 @@ void Window::addPodcastEpisodeActions(QMenu* menu, const std::vector<PodcastRow>
     }
     auto* download = menu->addAction(
         single ? text("Folge laden", "Load episode") : text("Folgen laden", "Load episodes"));
-    download->setEnabled(downloadable && !download_cancelling_ && (!active || podcast_download_running_));
-    connect(download, &QAction::triggered, this, [this, rows] { downloadPodcastRows(rows); });
+    download->setEnabled(!downloadable.empty() && canQueuePodcastDownloads());
+    // A modal menu can outlive the refresh that was active when it opened.
+    connect(download, &QAction::triggered, this,
+            [this, keys = std::move(downloadable), root = displayed_podcast_root_] {
+        if (root == displayed_podcast_root_) downloadPodcastRows(resolvePodcastDownloads(keys));
+    });
     auto* send = menu->addAction(whole_show ? text("Geladene Folgen auf den iPod…", "Send downloads to the iPod…")
         : rows.size() > 1 ? text("%L1 Folgen auf den iPod…", "Send %L1 episodes to the iPod…").arg(rows.size())
                           : text("Auf den iPod", "To the iPod"));

@@ -535,14 +535,10 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
     if (role == Qt::DecorationRole && index.column() == 0)
         return artwork_for ? QVariant::fromValue(artwork_for(feed)) : QVariant{};
     if (!show && role == DescriptionRole) {
-        // The notes of an episode row, painted as its second line
-        // (podcastShowDelegate.py:52-59).
+        // Inline episode notes (podcastShowDelegate.py:52-59).
         return plainDescription(place.feed, place.episode);
     }
-    // The flat presentations ("Neueste Podcasts", "Ungespielt", "Geladene
-    // Podcasts") have no show row above the episode, so the episode row itself
-    // is the card: show title over episode title, two elided preview lines,
-    // tap to expand. There is no hover popup anywhere on the device page.
+    // Notes expand on request. There is no hover popup on the device page.
     if (role == Qt::ToolTipRole) return {};
     const PodcastEpisode* episode = nullptr;
     if (!show) {
@@ -557,10 +553,8 @@ QVariant PodcastTreeModel::data(const QModelIndex& index, int role) const {
         const auto it = transfers_.find({place.feed, place.episode});
         return it == transfers_.end() ? -1 : it->second;
     }
-    // "Ungespielt", "Geladene Podcasts" and "Neueste Podcasts" are card lists: the
-    // row names its show on top, then the episode, then two elided preview
-    // lines; a tap expands the full notes. Only the grouped "Podcastreihen"
-    // keep the table rows (its columns carry the date).
+    // The delegate places the episode title first in Latest and the show first
+    // in Unplayed and Downloaded. Grouped rows use separate date and duration columns.
     const bool cards = presentation_ != PodcastPresentation::shows;
     if (!show && cards) {
         // The flat list has no show row above the episode, so the row itself names

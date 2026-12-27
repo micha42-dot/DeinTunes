@@ -222,11 +222,10 @@ void checks() {
     require(!model.data(model.index(1, 0), PodcastTreeModel::PlayableRole).toBool() &&
                 model.data(model.index(1, 0), PodcastTreeModel::DownloadableRole).toBool(),
             "an iPod copy without a PC download must offer a download instead of local playback");
-    // The flat "Neueste Podcasts" list is a card list too: show over episode,
-    // two elided preview lines, click expands, no hover popup.
+    // Latest leads with the episode, followed by its show and date.
     model.presentation(PodcastPresentation::latest);
     require(model.data(model.index(0, 0), PodcastTreeModel::ShowTitleRole).toString() == "Show A",
-            "a latest card must name its show above the episode");
+            "a latest card must include its show name");
     require(shown(model, model.index(0, 0)) == "A1",
             "a latest card keeps the episode title");
     require(!model.data(model.index(0, 0), Qt::ToolTipRole).isValid(),

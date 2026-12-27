@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFontDatabase>
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QImage>
@@ -81,6 +82,65 @@ void cover_icons() {
     require(thumbnail.deviceIndependentSize() == QSizeF(40, 20), "Cover aspect ratio changed");
 }
 
+void latest_row_text(QStyleOptionViewItem option, bool captures) {
+    // Match ui_shots.cpp. The offscreen default can pick Noto Emoji for dates and spaces.
+    if (QApplication::platformName() == QStringLiteral("offscreen") &&
+        QFontDatabase::hasFamily(QStringLiteral("Noto Sans")))
+        option.font.setFamily(QStringLiteral("Noto Sans"));
+    QStandardItemModel model(1, 1);
+    const auto row = model.index(0, 0);
+    model.setData(row, "Ein Blick hinter die Kulissen", PodcastRowDelegate::DescriptionRole);
+    model.setData(row, "25 Min.", PodcastRowDelegate::DurationTextRole);
+    model.setData(row, true, PodcastRowDelegate::DownloadableRole);
+    PodcastRowDelegate delegate;
+    delegate.latest_list = true;
+    const auto height = delegate.sizeHint(option, row).height();
+    const auto render = [&] {
+        QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        delegate.paint(&painter, option, row);
+        painter.end();
+        return image;
+    };
+    for (const int width : {240, 430, 900}) {
+        option.rect = QRect(0, 0, width, height);
+        model.setData(row, QStringLiteral("Wie ein Orchester seine erste gemeinsame Tournee vorbereitet "
+                                          "und warum die Kontrabässe einen eigenen Bus brauchen"));
+        model.setData(row, QStringLiteral("Musik und Menschen aus aller Welt · Gespräche mit den Künstlerinnen "
+                                          "und Künstlern des internationalen Sommerfestivals"),
+                      PodcastRowDelegate::ShowTitleRole);
+        model.setData(row, "09.11.2026", PodcastRowDelegate::DateTextRole);
+        const auto original = render();
+        if (captures)
+            original.save(QStringLiteral("ui-shots/review/podcast-latest-%1-%2.png")
+                              .arg(style::active_theme == style::Theme::light ? "light" : "dark").arg(width));
+        model.setData(row, "24.12.2026", PodcastRowDelegate::DateTextRole);
+        const auto new_date = render();
+        model.setData(row, "Jazz", PodcastRowDelegate::ShowTitleRole);
+        const auto short_show = render();
+        model.setData(row, QVariant{}, PodcastRowDelegate::DateTextRole);
+        const auto undated = render();
+        model.setData(row, "Kurz");
+        const auto short_episode = render();
+
+        // Compare corresponding bands across repaints instead of relying on
+        // exact glyph widths in the platform's font.
+        const QRect heading(70, 0, width - 70, height / 3);
+        const QRect metadata(70, height / 3, width - 70, height / 3);
+        require(original.copy(heading) == undated.copy(heading) &&
+                    original.copy(heading) != short_episode.copy(heading) &&
+                    ink(original, heading, QColor(style::text_primary())) > 10,
+                "The Latest episode title is not first or loses space to the show and date");
+        require(new_date.copy(metadata) != short_show.copy(metadata) &&
+                    ink(original, metadata, QColor(style::text_secondary())) > 5,
+                "The Latest row lost the show name on its second line");
+        if (width >= 430)
+            require(original.copy(metadata) != new_date.copy(metadata),
+                    "A long show name hides the publication date on the second line of Latest");
+    }
+}
+
 void paint_and_interaction(bool captures) {
     for (const auto theme : {style::Theme::light, style::Theme::dark}) {
         QStandardItemModel model(1, 4);
@@ -121,6 +181,7 @@ void paint_and_interaction(bool captures) {
                 "Selected podcast title does not use its contrast-safe foreground");
         require(ink(image, QRect(95, 7, 400, 15), QColor(style::text_secondary())) > 5,
                 "Selected podcast date is not readable");
+        latest_row_text(option, captures);
         int notes = 0, actions = 0;
         delegate.toggle_notes = [&](const QModelIndex&) { ++notes; };
         delegate.play_requested = [&](const QModelIndex&) { ++actions; };

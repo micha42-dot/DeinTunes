@@ -403,10 +403,15 @@ void PodcastCatalog::refresh_all() {
     if (feed_count() == 0) return;
     launch(PodcastTask::fetching, -1, -1, [this](std::stop_token stop) {
         auto feeds = snapshot_feeds();
-        int refreshed = 0, total = 0;
+        const auto total = std::count_if(feeds.begin(), feeds.end(),
+                                         [](const PodcastFeed& feed) { return feed.has_subscription(); });
+        {
+            std::lock_guard lock(mutex_);
+            progress_.total = total;
+        }
+        int refreshed = 0;
         for (auto& wanted : feeds) {
             if (!wanted.has_subscription()) continue;
-            ++total;
             if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
             try {
                 auto fetched = fetch_feed(wanted.feed_url, wanted);
@@ -419,6 +424,8 @@ void PodcastCatalog::refresh_all() {
                 // "Failed to refresh %s" (podcastBrowser.py:2621): one dead feed does not
                 // abort the others, and the count reports how many worked.
             }
+            std::lock_guard lock(mutex_);
+            ++progress_.received;
         }
         if (stop.stop_requested()) throw std::runtime_error("Abgebrochen");
         publish(PodcastTask::saving);
